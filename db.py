@@ -1,0 +1,336 @@
+"""Persistent SQLite job queue and user rate-limiting."""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import aiosqlite
+
+logger = logging.getLogger(__name__)
+
+VALID_STATUSES = ("pending", "processing", "done", "failed")
+
+
+@dataclass(frozen=True)
+class Job:
+    """Represents a single video-editing job in the SQLite queue."""
+
+    id: int
+    user_id: int
+    chat_id: int
+    status_message_id: int | None
+    file_id: str
+    file_unique_id: str | None
+    file_size_bytes: int
+    duration_sec: float
+    style: str
+    status: str
+    error_message: str | None
+    created_at: float
+    started_at: float | None
+    finished_at: float | None
+
+
+@dataclass(frozen=True)
+class EnqueueCheck:
+    """Result of checking whether a user may enqueue a new job."""
+
+    allowed: bool
+    reason: str | None = None
+    active_for_user: int = 0
+    hourly_for_user: int = 0
+    total_queued: int = 0
+
+
+class JobDatabase:
+    """Async SQLite queue manager for sequential video processing."""
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = db_path
+        self._conn: aiosqlite.Connection | None = None
+
+    async def connect(self) -> None:
+        """Open SQLite connection and initialize schema."""
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = await aiosqlite.connect(self.db_path)
+        self._conn.row_factory = aiosqlite.Row
+        await self._conn.execute("PRAGMA journal_mode=WAL;")
+        await self._conn.execute("PRAGMA synchronous=NORMAL;")
+        await self._conn.execute("PRAGMA busy_timeout=5000;")
+        await self._create_schema()
+
+    async def close(self) -> None:
+        """Close the SQLite connection cleanly."""
+        if self._conn is not None:
+            await self._conn.close()
+            self._conn = None
+
+    def _require_conn(self) -> aiosqlite.Connection:
+        if self._conn is None:
+            raise RuntimeError("JobDatabase is not connected. Call connect() first.")
+        return self._conn
+
+    async def _create_schema(self) -> None:
+        conn = self._require_conn()
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS jobs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                chat_id INTEGER NOT NULL,
+                status_message_id INTEGER,
+                file_id TEXT NOT NULL,
+                file_unique_id TEXT,
+                file_size_bytes INTEGER NOT NULL,
+                duration_sec REAL NOT NULL,
+                style TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                error_message TEXT,
+                created_at REAL NOT NULL,
+                started_at REAL,
+                finished_at REAL
+            );
+            """
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs (status, created_at, id);"
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_jobs_user_created ON jobs (user_id, created_at);"
+        )
+        await conn.commit()
+
+    async def recover_stale_processing_jobs(self) -> int:
+        """Reset any jobs left in `processing` after an unclean shutdown back to `pending`."""
+        conn = self._require_conn()
+        cursor = await conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'pending', started_at = NULL
+            WHERE status = 'processing';
+            """
+        )
+        await conn.commit()
+        count = cursor.rowcount if cursor.rowcount is not None else 0
+        if count > 0:
+            logger.warning("Recovered %d interrupted 'processing' job(s) back to 'pending'.", count)
+        return count
+
+    async def check_enqueue_allowed(
+        self,
+        user_id: int,
+        *,
+        max_queue_size: int,
+        user_max_active_jobs: int,
+        user_hourly_limit: int,
+    ) -> EnqueueCheck:
+        """Validate user rate limits and global queue capacity."""
+        conn = self._require_conn()
+        one_hour_ago = time.time() - 3600.0
+
+        async with conn.execute(
+            "SELECT COUNT(*) AS cnt FROM jobs WHERE user_id = ? AND status IN ('pending', 'processing');",
+            (user_id,),
+        ) as cur:
+            row = await cur.fetchone()
+            active_for_user = int(row["cnt"]) if row else 0
+
+        if active_for_user >= user_max_active_jobs:
+            return EnqueueCheck(
+                allowed=False,
+                reason="active_limit",
+                active_for_user=active_for_user,
+            )
+
+        async with conn.execute(
+            "SELECT COUNT(*) AS cnt FROM jobs WHERE user_id = ? AND created_at >= ?;",
+            (user_id, one_hour_ago),
+        ) as cur:
+            row = await cur.fetchone()
+            hourly_for_user = int(row["cnt"]) if row else 0
+
+        if hourly_for_user >= user_hourly_limit:
+            return EnqueueCheck(
+                allowed=False,
+                reason="hourly_limit",
+                active_for_user=active_for_user,
+                hourly_for_user=hourly_for_user,
+            )
+
+        async with conn.execute(
+            "SELECT COUNT(*) AS cnt FROM jobs WHERE status IN ('pending', 'processing');"
+        ) as cur:
+            row = await cur.fetchone()
+            total_queued = int(row["cnt"]) if row else 0
+
+        if total_queued >= max_queue_size:
+            return EnqueueCheck(
+                allowed=False,
+                reason="queue_full",
+                active_for_user=active_for_user,
+                hourly_for_user=hourly_for_user,
+                total_queued=total_queued,
+            )
+
+        return EnqueueCheck(
+            allowed=True,
+            active_for_user=active_for_user,
+            hourly_for_user=hourly_for_user,
+            total_queued=total_queued,
+        )
+
+    async def enqueue_job(
+        self,
+        *,
+        user_id: int,
+        chat_id: int,
+        file_id: str,
+        file_unique_id: str | None,
+        file_size_bytes: int,
+        duration_sec: float,
+        style: str,
+        status_message_id: int | None = None,
+    ) -> tuple[int, int]:
+        """Insert a new pending job and return `(job_id, queue_position)`."""
+        conn = self._require_conn()
+        now = time.time()
+        cursor = await conn.execute(
+            """
+            INSERT INTO jobs (
+                user_id, chat_id, status_message_id, file_id, file_unique_id,
+                file_size_bytes, duration_sec, style, status, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?);
+            """,
+            (
+                user_id,
+                chat_id,
+                status_message_id,
+                file_id,
+                file_unique_id,
+                file_size_bytes,
+                duration_sec,
+                style,
+                now,
+            ),
+        )
+        await conn.commit()
+        job_id = int(cursor.lastrowid)
+        position = await self.get_queue_position(job_id)
+        logger.info(
+            "Enqueued job_id=%d user_id=%d style=%s duration=%.1fs size=%.2fMB position=%d",
+            job_id,
+            user_id,
+            style,
+            duration_sec,
+            file_size_bytes / (1024 * 1024),
+            position,
+        )
+        return job_id, position
+
+    async def set_status_message_id(self, job_id: int, message_id: int) -> None:
+        conn = self._require_conn()
+        await conn.execute(
+            "UPDATE jobs SET status_message_id = ? WHERE id = ?;",
+            (message_id, job_id),
+        )
+        await conn.commit()
+
+    async def get_queue_position(self, job_id: int) -> int:
+        """Return 1-based position in the active queue (`pending` + `processing`)."""
+        conn = self._require_conn()
+        async with conn.execute("SELECT created_at FROM jobs WHERE id = ?;", (job_id,)) as cur:
+            row = await cur.fetchone()
+            if row is None:
+                return 0
+            created_at = float(row["created_at"])
+
+        async with conn.execute(
+            """
+            SELECT COUNT(*) AS cnt
+            FROM jobs
+            WHERE status IN ('pending', 'processing')
+              AND (created_at < ? OR (created_at = ? AND id <= ?));
+            """,
+            (created_at, created_at, job_id),
+        ) as cur:
+            row = await cur.fetchone()
+            return int(row["cnt"]) if row else 1
+
+    async def claim_next_job(self) -> Job | None:
+        """Atomically claim the oldest `pending` job and transition it to `processing`."""
+        conn = self._require_conn()
+        now = time.time()
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            async with conn.execute(
+                """
+                SELECT * FROM jobs
+                WHERE status = 'pending'
+                ORDER BY created_at ASC, id ASC
+                LIMIT 1;
+                """
+            ) as cur:
+                row = await cur.fetchone()
+
+            if row is None:
+                await conn.commit()
+                return None
+
+            job_id = int(row["id"])
+            await conn.execute(
+                "UPDATE jobs SET status = 'processing', started_at = ? WHERE id = ?;",
+                (now, job_id),
+            )
+            await conn.commit()
+
+            return Job(
+                id=job_id,
+                user_id=int(row["user_id"]),
+                chat_id=int(row["chat_id"]),
+                status_message_id=int(row["status_message_id"]) if row["status_message_id"] is not None else None,
+                file_id=str(row["file_id"]),
+                file_unique_id=str(row["file_unique_id"]) if row["file_unique_id"] is not None else None,
+                file_size_bytes=int(row["file_size_bytes"]),
+                duration_sec=float(row["duration_sec"]),
+                style=str(row["style"]),
+                status="processing",
+                error_message=None,
+                created_at=float(row["created_at"]),
+                started_at=now,
+                finished_at=None,
+            )
+        except Exception:
+            await conn.rollback()
+            raise
+
+    async def mark_done(self, job_id: int) -> None:
+        conn = self._require_conn()
+        await conn.execute(
+            "UPDATE jobs SET status = 'done', finished_at = ?, error_message = NULL WHERE id = ?;",
+            (time.time(), job_id),
+        )
+        await conn.commit()
+
+    async def mark_failed(self, job_id: int, error_message: str) -> None:
+        conn = self._require_conn()
+        await conn.execute(
+            "UPDATE jobs SET status = 'failed', finished_at = ?, error_message = ? WHERE id = ?;",
+            (time.time(), error_message[:1000], job_id),
+        )
+        await conn.commit()
+
+    async def get_stats(self) -> dict[str, int]:
+        """Return counts per status for monitoring/admin `/stats`."""
+        conn = self._require_conn()
+        stats = {status: 0 for status in VALID_STATUSES}
+        async with conn.execute("SELECT status, COUNT(*) AS cnt FROM jobs GROUP BY status;") as cur:
+            async for row in cur:
+                status = str(row["status"])
+                if status in stats:
+                    stats[status] = int(row["cnt"])
+        stats["total"] = sum(stats.values())
+        return stats
