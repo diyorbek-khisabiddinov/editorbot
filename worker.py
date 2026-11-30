@@ -119,15 +119,21 @@ class JobWorker:
                 style_key=style.key,
             )
 
+            cuts_info = f" | ✂️ {result.ai_cuts} AI cut(s)" if result.ai_cuts > 0 else ""
             caption = (
                 f"✅ Ready! Style: {style.title}\n"
                 f"⏱ {result.original_duration_sec:.1f}s → {result.edited_duration_sec:.1f}s | "
-                f"💬 {result.subtitle_count} subtitle lines"
+                f"💬 {result.subtitle_count} subtitle lines{cuts_info}"
             )
+            if result.ai_caption:
+                caption = f"{caption}\n\n{result.ai_caption}"[:1024]
             await self.bot.send_video(
                 chat_id=job.chat_id,
                 video=FSInputFile(result.output_path),
                 caption=caption,
+                width=1080,
+                height=1920,
+                duration=max(1, int(round(result.edited_duration_sec))),
                 supports_streaming=True,
             )
 

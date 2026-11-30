@@ -80,6 +80,7 @@ def create_router(
     db: JobDatabase,
     settings: Settings,
     pending: dict[str, PendingSelection],
+    key_manager: KeyManager | None = None,
 ) -> Router:
     """Create the main aiogram Router with command, video, and callback handlers."""
     router = Router()
@@ -116,13 +117,19 @@ def create_router(
             return
 
         stats = await db.get_stats()
+        keys_line = (
+            f"\n• API Keys: <code>{key_manager.available_count()}/{key_manager.total_count}</code> available"
+            if key_manager is not None
+            else ""
+        )
         await message.answer(
             "📊 <b>Queue Statistics</b>\n"
             f"• Pending: <code>{stats['pending']}</code>\n"
             f"• Processing: <code>{stats['processing']}</code>\n"
             f"• Done: <code>{stats['done']}</code>\n"
             f"• Failed: <code>{stats['failed']}</code>\n"
-            f"• Total: <code>{stats['total']}</code>",
+            f"• Total: <code>{stats['total']}</code>"
+            f"{keys_line}",
             parse_mode="HTML",
         )
 
@@ -221,12 +228,13 @@ def create_router(
             await callback.answer("Unknown style.", show_alert=True)
             return
 
-        item = pending.get(token)
+        item = pending.pop(token, None)
         if item is None:
             await callback.answer("This selection expired. Please send the video again.", show_alert=True)
             return
 
         if callback.from_user.id != item.user_id:
+            pending[token] = item
             await callback.answer("This button belongs to another user.", show_alert=True)
             return
 
@@ -237,10 +245,10 @@ def create_router(
             user_hourly_limit=settings.user_hourly_limit,
         )
         if not check.allowed:
+            pending[token] = item
             await callback.answer(_format_rejection(check, settings), show_alert=True)
             return
 
-        pending.pop(token, None)
         job_id, position = await db.enqueue_job(
             user_id=item.user_id,
             chat_id=item.chat_id,
@@ -274,13 +282,20 @@ async def main() -> None:
     await db.recover_stale_processing_jobs()
 
     key_manager = KeyManager(settings.api_keys, cooldown_sec=settings.key_cooldown_sec)
+    await key_manager.probe_unknown_keys(
+        default_base_url=settings.llm_api_base_url,
+        default_chat_model=settings.llm_model,
+        default_whisper_model=settings.whisper_api_model,
+    )
     editor = VideoEditor(settings=settings, key_manager=key_manager)
     bot = Bot(token=settings.bot_token)
     worker = JobWorker(bot=bot, db=db, editor=editor, settings=settings)
 
     dp = Dispatcher()
     pending: dict[str, PendingSelection] = {}
-    dp.include_router(create_router(db=db, settings=settings, pending=pending))
+    dp.include_router(
+        create_router(db=db, settings=settings, pending=pending, key_manager=key_manager)
+    )
 
     worker_task = asyncio.create_task(worker.run(), name="job-worker")
     logger.info("Bot polling started.")

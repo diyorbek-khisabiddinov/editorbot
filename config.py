@@ -31,7 +31,36 @@ def _parse_float(name: str, default: float) -> float:
 
 def _parse_csv(name: str) -> list[str]:
     raw = os.getenv(name, "")
-    return [item.strip() for item in raw.split(",") if item.strip()]
+    normalized = raw.replace("\n", ",").replace(";", ",")
+    return [item.strip() for item in normalized.split(",") if item.strip()]
+
+
+def _parse_api_keys() -> list[str]:
+    """Collect API keys from `API_KEYS` and numbered `API_KEY_1`, `API_KEY_2`, ... vars."""
+    keys: list[str] = list(_parse_csv("API_KEYS"))
+    numbered: list[tuple[int, str]] = []
+    for env_name, env_val in os.environ.items():
+        if env_name.startswith("API_KEY_") and env_val.strip():
+            suffix = env_name[len("API_KEY_"):]
+            if suffix.isdigit():
+                numbered.append((int(suffix), env_val.strip()))
+    for _, val in sorted(numbered, key=lambda item: item[0]):
+        keys.append(val)
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for key in keys:
+        if key not in seen:
+            seen.add(key)
+            deduped.append(key)
+    return deduped
+
+
+def _parse_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _parse_int_set(name: str) -> set[int]:
@@ -71,10 +100,12 @@ class Settings:
     ffmpeg_threads: int = 2
     ffmpeg_preset: str = "veryfast"
 
-    # Optional lightweight LLM API key rotation (for caption/subtitle polish)
+    # Optional lightweight LLM API key rotation (for transcription, subtitle polish, captions)
     api_keys: list[str] = field(default_factory=list)
     llm_api_base_url: str = "https://api.groq.com/openai/v1"
-    llm_model: str = "llama-3.1-8b-instant"
+    llm_model: str = "openai/gpt-oss-20b"
+    whisper_api_model: str = "whisper-large-v3-turbo"
+    use_api_transcription: bool = True
     key_cooldown_sec: int = 120
     llm_timeout_sec: float = 12.0
 
@@ -116,9 +147,11 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         whisper_language=whisper_lang,
         ffmpeg_threads=_parse_int("FFMPEG_THREADS", 2),
         ffmpeg_preset=os.getenv("FFMPEG_PRESET", "veryfast").strip(),
-        api_keys=_parse_csv("API_KEYS"),
+        api_keys=_parse_api_keys(),
         llm_api_base_url=os.getenv("LLM_API_BASE_URL", "https://api.groq.com/openai/v1").strip().rstrip("/"),
-        llm_model=os.getenv("LLM_MODEL", "llama-3.1-8b-instant").strip(),
+        llm_model=os.getenv("LLM_MODEL", "openai/gpt-oss-20b").strip(),
+        whisper_api_model=os.getenv("WHISPER_API_MODEL", "whisper-large-v3-turbo").strip(),
+        use_api_transcription=_parse_bool("USE_API_TRANSCRIPTION", True),
         key_cooldown_sec=_parse_int("KEY_COOLDOWN_SEC", 120),
         llm_timeout_sec=_parse_float("LLM_TIMEOUT_SEC", 12.0),
         admin_ids=_parse_int_set("ADMIN_IDS"),
