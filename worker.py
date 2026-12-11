@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import logging
 import shutil
@@ -13,20 +14,21 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import FSInputFile
 
-from config import Settings
+from config import LOCAL_API_WORKDIR, Settings
 from db import Job, JobDatabase
 from editor import VideoEditor
-from styles import CAPTION_STYLES, CUT_PROFILES, EditOptions, get_preset
+from i18n import fmt_dur, has, norm_lang, summary, t
+from styles import EditOptions, get_preset
 
 logger = logging.getLogger(__name__)
 
-# (label, start %, end %) for each pipeline stage, used to draw one smooth progress bar.
+# (i18n key, start %, end %) for each pipeline stage, used to draw one smooth progress bar.
 _STAGES: dict[str, tuple[str, float, float]] = {
-    "download": ("📥 Video yuklab olinmoqda", 0, 5),
-    "audio": ("🎧 Ovoz ajratilmoqda", 5, 8),
-    "transcribe": ("🧠 Nutq tanilmoqda (AI)", 8, 45),
-    "analyze": ("✂️ Montaj rejasi tuzilmoqda", 45, 55),
-    "render": ("🎬 Video yig'ilmoqda", 55, 100),
+    "download": ("st.download", 0, 5),
+    "audio": ("st.audio", 5, 8),
+    "transcribe": ("st.transcribe", 8, 45),
+    "analyze": ("st.analyze", 45, 55),
+    "render": ("st.render", 55, 100),
 }
 
 
@@ -35,33 +37,19 @@ def _bar(pct: float, width: int = 12) -> str:
     return "▰" * filled + "▱" * (width - filled)
 
 
-def describe_options(opts: EditOptions) -> str:
-    flags = []
-    if opts.smart_cut:
-        flags.append("aqlli kesish")
-    if opts.fillers:
-        flags.append("ee-mm yo'q")
-    if opts.zoom:
-        flags.append("zoom")
-    if opts.audio_fix:
-        flags.append("ovoz tozalash")
-    if opts.color:
-        flags.append("rang")
-    extra = f" · {', '.join(flags)}" if flags else ""
-    return (
-        f"{CAPTION_STYLES[opts.captions].title} · {CUT_PROFILES[opts.cut].title} · {opts.aspect}{extra}"
-    )
+def describe_options(opts: EditOptions, lang: str | None = None) -> str:
+    return summary(opts, lang)
 
 
-def format_error(exc: BaseException, settings: Settings) -> str:
+def format_error(exc: BaseException, settings: Settings, lang: str | None = None) -> str:
     text = str(exc)
     if isinstance(exc, ValueError) and "exceeds limit" in text:
-        return f"Video juda uzun. Maksimal: {settings.max_duration_sec} soniya."
+        return t(lang, "e.too_long", max_dur=fmt_dur(settings.max_duration_sec))
     if "No video stream" in text:
-        return "Faylda video topilmadi."
+        return t(lang, "e.no_video")
     if "file is too big" in text.lower():
-        return f"Fayl Telegram limitidan katta ({settings.max_file_mb} MB)."
-    return "Montajda xatolik yuz berdi. Boshqa video bilan urinib ko'ring."
+        return t(lang, "e.too_big", max_mb=settings.max_file_mb)
+    return t(lang, "e.generic")
 
 
 class JobWorker:
@@ -129,6 +117,11 @@ class JobWorker:
         if not tg_file.file_path:
             raise RuntimeError("Telegram did not return a downloadable file path.")
         local = Path(tg_file.file_path)
+        files_dir = self.settings.bot_api_files_dir
+        if self.settings.bot_api_url and files_dir and local.is_absolute():
+            # The server runs in Docker: map its working dir onto the mounted host folder.
+            with contextlib.suppress(ValueError):
+                local = files_dir / local.relative_to(LOCAL_API_WORKDIR)
         if self.settings.bot_api_url and local.is_absolute() and local.exists():
             # Local Bot API server (--local) returns a path on this machine.
             await asyncio.to_thread(shutil.copyfile, local, destination)
@@ -138,7 +131,8 @@ class JobWorker:
     async def _execute_job(self, job: Job) -> None:
         job_dir: Path = self.settings.tmp_dir / f"job_{job.id}"
         options = EditOptions.from_json(job.options_json) if job.options_json else get_preset(job.style).options
-        summary = html.escape(describe_options(options))
+        lang = norm_lang(await self.db.get_ui_lang(job.user_id))
+        summary = html.escape(describe_options(options, lang))
         logger.info(
             "Starting job_id=%d user_id=%d options=%s duration=%.1fs",
             job.id, job.user_id, options.to_json(), job.duration_sec,
@@ -147,7 +141,8 @@ class JobWorker:
         last_edit = [0.0, ""]
 
         async def progress(stage: str, frac: float) -> None:
-            label, lo, hi = _STAGES.get(stage, ("⚙️ Ishlanmoqda", 0, 100))
+            key, lo, hi = _STAGES.get(stage, ("st.other", 0, 100))
+            label = t(lang, key)
             pct = lo + (hi - lo) * max(0.0, min(1.0, frac))
             text = f"<b>#{job.id}</b> · {summary}\n\n{label}…\n{_bar(pct)} {pct:.0f}%"
             now = time.monotonic()
@@ -173,18 +168,18 @@ class JobWorker:
 
             saved = result.original_duration_sec - result.edited_duration_sec
             lines = [
-                "✅ <b>Tayyor!</b>",
-                f"⏱ {result.original_duration_sec:.1f}s → {result.edited_duration_sec:.1f}s"
-                + (f" (−{saved:.1f}s)" if saved > 0.3 else ""),
+                t(lang, "done.title"),
+                f"⏱ {fmt_dur(result.original_duration_sec)} → {fmt_dur(result.edited_duration_sec)}"
+                + (f" (−{fmt_dur(saved)})" if saved >= 1.0 else ""),
             ]
             if result.cut_count:
-                lines.append(f"✂️ Kesishlar: {result.cut_count}")
+                lines.append(t(lang, "done.cuts", n=result.cut_count))
             if result.removed_sentences:
-                lines.append(f"🔁 Olib tashlangan takror/xato gaplar: {result.removed_sentences}")
+                lines.append(t(lang, "done.retakes", n=result.removed_sentences))
             if result.subtitle_count:
-                lines.append(f"💬 Subtitrlar: {result.subtitle_count}")
+                lines.append(t(lang, "done.subs", n=result.subtitle_count))
             for note in result.notes:
-                lines.append(f"ℹ️ {html.escape(note)}")
+                lines.append(f"ℹ️ {html.escape(t(lang, note) if has(note) else note)}")
 
             await self.bot.send_video(
                 chat_id=job.chat_id,
@@ -200,19 +195,19 @@ class JobWorker:
                 await self.bot.send_document(
                     chat_id=job.chat_id,
                     document=FSInputFile(result.srt_path),
-                    caption="📄 Subtitr fayli (.srt)",
+                    caption=t(lang, "done.srt"),
                 )
             if result.post_caption:
                 await self.bot.send_message(
                     chat_id=job.chat_id,
-                    text="📝 <b>Post uchun tayyor matn:</b>\n\n<code>"
+                    text=t(lang, "done.post") + "\n\n<code>"
                     + html.escape(result.post_caption[:3500])
                     + "</code>",
                     parse_mode="HTML",
                 )
 
             await self.db.mark_done(job.id)
-            await self._safe_edit_status(job, f"✅ <b>#{job.id}</b> tayyor · {summary}")
+            await self._safe_edit_status(job, t(lang, "done.status", job_id=job.id, summary=summary))
             logger.info(
                 "Completed job_id=%d (%.1fs -> %.1fs, cuts=%d, subtitles=%d).",
                 job.id, result.original_duration_sec, result.edited_duration_sec,
@@ -221,16 +216,13 @@ class JobWorker:
 
         except TimeoutError:
             logger.error("Job #%d timed out.", job.id)
-            await self.db.mark_failed(job.id, f"Job timed out after {self.settings.job_timeout_sec}s.")
-            await self._safe_edit_status(
-                job,
-                f"⏱ <b>#{job.id}</b>: vaqt limiti ({self.settings.job_timeout_sec}s) tugadi. "
-                "Qisqaroq video yuboring.",
-            )
+            limit = self.settings.timeout_for(job.duration_sec)
+            await self.db.mark_failed(job.id, f"Job timed out after {limit}s.")
+            await self._safe_edit_status(job, t(lang, "timeout", job_id=job.id, limit=limit))
         except Exception as exc:
             logger.exception("Job #%d failed: %s", job.id, exc)
             await self.db.mark_failed(job.id, str(exc))
-            await self._safe_edit_status(job, f"❌ <b>#{job.id}</b>: {html.escape(format_error(exc, self.settings))}")
+            await self._safe_edit_status(job, f"❌ <b>#{job.id}</b>: {html.escape(format_error(exc, self.settings, lang))}")
         finally:
             shutil.rmtree(job_dir, ignore_errors=True)
             logger.debug("Cleaned up temp directory %s", job_dir)

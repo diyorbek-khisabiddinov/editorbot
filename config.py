@@ -57,6 +57,18 @@ def _parse_int_set(name: str) -> set[int]:
     return result
 
 
+# Telegram file limits for bots: cloud Bot API vs a local Bot API server in --local mode.
+CLOUD_API_DOWNLOAD_MB = 20
+CLOUD_API_OUTPUT_MB = 48
+LOCAL_API_MAX_MB = 2000
+LOCAL_API_OUTPUT_MB = 1900
+# Working directory of the official telegram-bot-api server (paths returned by getFile start here).
+LOCAL_API_WORKDIR = Path("/var/lib/telegram-bot-api")
+
+# Processing budget per second of input (transcribe + face track + full render on a weak CPU).
+JOB_SEC_PER_VIDEO_SEC = 10
+
+
 @dataclass(frozen=True)
 class Settings:
     """Runtime settings loaded from environment variables."""
@@ -69,13 +81,14 @@ class Settings:
 
     # Resource & queue limits (tuned for 8 GB RAM, 7th-gen CPU)
     max_duration_sec: int = 120
-    # Telegram Bot API: bots can download <= 20 MB and upload <= 50 MB unless a local
-    # Bot API server (BOT_API_URL) is used.
+    # Telegram's cloud Bot API lets bots download <= 20 MB and upload <= 50 MB. With a local
+    # Bot API server (BOT_API_URL, --local mode) both go up to Telegram's 2000 MB maximum,
+    # so the only practical limit left is MAX_DURATION_SEC.
     max_file_mb: int = 20
     max_output_mb: int = 48
     max_queue_size: int = 25
     user_max_active_jobs: int = 1
-    user_hourly_limit: int = 4
+    user_hourly_limit: int = 1
     job_timeout_sec: int = 600
     worker_poll_interval_sec: float = 1.5
 
@@ -95,6 +108,8 @@ class Settings:
     transcribe_backend: str = "auto"
     api_transcribe_model: str = "whisper-large-v3"
     bot_api_url: str = ""
+    # Host folder where the local Bot API server's working dir (/var/lib/telegram-bot-api) is mounted.
+    bot_api_files_dir: Path | None = None
 
     # Optional lightweight LLM API key rotation (for caption/subtitle polish)
     api_keys: list[str] = field(default_factory=list)
@@ -105,6 +120,23 @@ class Settings:
 
     # Optional admin user IDs for /stats
     admin_ids: set[int] = field(default_factory=set)
+    # Users without per-user limits: Telegram usernames (without @, any case) or numeric user IDs.
+    unlimited_users: frozenset[str] = frozenset({"khissab"})
+
+    def is_unlimited(self, user_id: int, username: str | None) -> bool:
+        """True for users exempt from per-user limits (matched by username or numeric ID)."""
+        return str(user_id) in self.unlimited_users or (
+            bool(username) and username.lower() in self.unlimited_users  # type: ignore[union-attr]
+        )
+
+    @property
+    def duration_limit_with_grace(self) -> float:
+        """Duration actually enforced: Telegram rounds durations, so a 120.6s clip reports 121s."""
+        return self.max_duration_sec + 2.0
+
+    def timeout_for(self, duration_sec: float) -> int:
+        """Job timeout scaled to the clip: JOB_TIMEOUT_SEC is the floor, ~10 s of work per second of video."""
+        return max(self.job_timeout_sec, int(duration_sec * JOB_SEC_PER_VIDEO_SEC))
 
     @property
     def max_file_bytes(self) -> int:
@@ -121,6 +153,8 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         raise ValueError("BOT_TOKEN is required. Set it in .env or environment variables.")
 
     whisper_lang = os.getenv("WHISPER_LANGUAGE", "").strip() or None
+    local_api = os.getenv("BOT_API_URL", "").strip().rstrip("/")
+    files_dir = os.getenv("BOT_API_FILES_DIR", "").strip()
 
     return Settings(
         bot_token=bot_token,
@@ -129,11 +163,11 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         log_dir=Path(os.getenv("LOG_DIR", "logs")),
         log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper(),
         max_duration_sec=_parse_int("MAX_DURATION_SEC", 120),
-        max_file_mb=_parse_int("MAX_FILE_MB", 20),
-        max_output_mb=_parse_int("MAX_OUTPUT_MB", 48),
+        max_file_mb=_parse_int("MAX_FILE_MB", LOCAL_API_MAX_MB if local_api else CLOUD_API_DOWNLOAD_MB),
+        max_output_mb=_parse_int("MAX_OUTPUT_MB", LOCAL_API_OUTPUT_MB if local_api else CLOUD_API_OUTPUT_MB),
         max_queue_size=_parse_int("MAX_QUEUE_SIZE", 25),
         user_max_active_jobs=_parse_int("USER_MAX_ACTIVE_JOBS", 1),
-        user_hourly_limit=_parse_int("USER_HOURLY_LIMIT", 4),
+        user_hourly_limit=_parse_int("USER_HOURLY_LIMIT", 1),
         job_timeout_sec=_parse_int("JOB_TIMEOUT_SEC", 600),
         worker_poll_interval_sec=_parse_float("WORKER_POLL_INTERVAL_SEC", 1.5),
         whisper_model=os.getenv("WHISPER_MODEL", "small").strip(),
@@ -149,13 +183,17 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         fonts_dir=Path(os.getenv("FONTS_DIR", "fonts")),
         transcribe_backend=os.getenv("TRANSCRIBE_BACKEND", "auto").strip().lower(),
         api_transcribe_model=os.getenv("API_TRANSCRIBE_MODEL", "whisper-large-v3").strip(),
-        bot_api_url=os.getenv("BOT_API_URL", "").strip().rstrip("/"),
+        bot_api_url=local_api,
+        bot_api_files_dir=Path(files_dir).expanduser().resolve() if files_dir else None,
         api_keys=_parse_csv("API_KEYS"),
         llm_api_base_url=os.getenv("LLM_API_BASE_URL", "https://api.groq.com/openai/v1").strip().rstrip("/"),
         llm_model=os.getenv("LLM_MODEL", "llama-3.3-70b-versatile").strip(),
         key_cooldown_sec=_parse_int("KEY_COOLDOWN_SEC", 120),
         llm_timeout_sec=_parse_float("LLM_TIMEOUT_SEC", 25.0),
         admin_ids=_parse_int_set("ADMIN_IDS"),
+        unlimited_users=frozenset(
+            u.lstrip("@").lower() for u in _parse_csv("UNLIMITED_USERS") or ["khissab"]
+        ),
     )
 
 

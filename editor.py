@@ -1015,6 +1015,7 @@ _INITIAL_PROMPTS = {
     "uz": "Assalomu alaykum, do'stlar! Bugun sizga bir muhim narsa haqida gapirib beraman.",
     "ru": "Привет, друзья! Сегодня я расскажу вам об одной важной вещи.",
     "en": "Hi everyone! Today I'm going to tell you about something important.",
+    "kk": "Сәлеметсіздер ме, достар! Бүгін сіздерге бір маңызды нәрсе туралы айтып беремін.",
 }
 
 
@@ -1492,7 +1493,8 @@ class VideoEditor:
         options: EditOptions,
         progress: ProgressCallback | None = None,
     ) -> EditResult:
-        """Process a video end-to-end inside `job_dir` with `JOB_TIMEOUT_SEC` protection."""
+        """Process a video end-to-end inside `job_dir`, bounded by a duration-scaled timeout."""
+        probe = await probe_video(input_path, self.settings.ffprobe_bin)
         return await asyncio.wait_for(
             self._process_impl(
                 job_id=job_id,
@@ -1501,7 +1503,7 @@ class VideoEditor:
                 options=options.normalized(),
                 progress=progress,
             ),
-            timeout=self.settings.job_timeout_sec,
+            timeout=self.settings.timeout_for(probe.duration_sec),
         )
 
     async def _report(self, progress: ProgressCallback | None, stage: str, frac: float) -> None:
@@ -1575,7 +1577,7 @@ class VideoEditor:
         probe = await probe_video(input_path, self.settings.ffprobe_bin)
         if probe.duration_sec <= 0:
             raise RuntimeError("Could not determine video duration.")
-        if probe.duration_sec > self.settings.max_duration_sec + 1:
+        if probe.duration_sec > self.settings.duration_limit_with_grace:
             raise ValueError(
                 f"Video duration {probe.duration_sec:.1f}s exceeds limit of {self.settings.max_duration_sec}s."
             )
@@ -1677,7 +1679,7 @@ class VideoEditor:
         post_caption: str | None = None
         if options.hook:
             if not self.key_manager.has_keys:
-                notes.append("Hook uchun API kalit sozlanmagan (API_KEYS).")
+                notes.append("note.hook_no_keys")  # i18n key, translated by the worker
             elif words:
                 hook = await generate_hook(" ".join(w.text for w in words), language=language, cfg=self.ai)
                 if hook:

@@ -30,6 +30,8 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 **Bot**
 - Uzbek UI with one settings panel per video: 4 presets, captions, highlight colour, position, cut level,
   9:16 / 4:5 / 1:1, language, toggles. Choices are remembered per user (`/settings`).
+- Interface in Uzbek, Russian, Kazakh and English: chosen on first `/start`, changed with `/language`.
+- Simple settings: one tap on a style, or "More settings" with one screen per option and a short explanation for each choice.
 - Progress bar while editing, `/cancel`, `/stats` for admins.
 - Rotation-aware (iPhone portrait), blurred backdrop for landscape input, denoise + compressor + loudness,
   bitrate capped to stay under Telegram's 50 MB bot upload limit.
@@ -92,6 +94,21 @@ Run unit tests:
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## Large Videos (no 20 MB limit)
+
+The bot itself limits only the video length (`MAX_DURATION_SEC`, 2:00 by default). Telegram's
+cloud Bot API, however, lets bots download at most 20 MB and upload 50 MB. To lift that to 2 GB,
+run the official Bot API server locally (`docker-compose.yml`):
+
+1. Get `api_id` and `api_hash` at <https://my.telegram.org> → *API development tools*.
+2. In `.env` set `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `BOT_API_URL=http://localhost:8081`
+   and `BOT_API_FILES_DIR=./data/bot-api`. Remove any old `MAX_FILE_MB=20` / `MAX_OUTPUT_MB=48` lines.
+3. Once, log the bot out of the cloud server: `curl https://api.telegram.org/bot<BOT_TOKEN>/logOut`.
+4. `docker compose up -d`, then start the bot. File limits become 2000 MB automatically.
+
+If the bot logs `Permission denied` when reading a download, make `data/bot-api` readable
+for the user running the bot (e.g. `sudo chmod -R a+rX data/bot-api`).
 
 ## 24/7 Production Deployment
 

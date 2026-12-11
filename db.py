@@ -44,6 +44,7 @@ class EnqueueCheck:
     active_for_user: int = 0
     hourly_for_user: int = 0
     total_queued: int = 0
+    retry_after_sec: float = 0.0  # for hourly_limit: when the oldest counted job leaves the window
 
 
 class JobDatabase:
@@ -111,6 +112,15 @@ class JobDatabase:
             """
         )
         await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_lang (
+                user_id INTEGER PRIMARY KEY,
+                lang TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            """
+        )
+        await conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs (status, created_at, id);"
         )
         await conn.execute(
@@ -141,10 +151,15 @@ class JobDatabase:
         max_queue_size: int,
         user_max_active_jobs: int,
         user_hourly_limit: int,
+        unlimited: bool = False,
     ) -> EnqueueCheck:
-        """Validate user rate limits and global queue capacity."""
+        """Validate user rate limits and global queue capacity.
+
+        `unlimited` users skip the per-user limits; the global queue capacity still applies.
+        """
         conn = self._require_conn()
-        one_hour_ago = time.time() - 3600.0
+        now = time.time()
+        one_hour_ago = now - 3600.0
 
         async with conn.execute(
             "SELECT COUNT(*) AS cnt FROM jobs WHERE user_id = ? AND status IN ('pending', 'processing');",
@@ -153,26 +168,31 @@ class JobDatabase:
             row = await cur.fetchone()
             active_for_user = int(row["cnt"]) if row else 0
 
-        if active_for_user >= user_max_active_jobs:
+        if not unlimited and active_for_user >= user_max_active_jobs:
             return EnqueueCheck(
                 allowed=False,
                 reason="active_limit",
                 active_for_user=active_for_user,
             )
 
+        # Failed and cancelled jobs do not use up the hourly allowance.
         async with conn.execute(
-            "SELECT COUNT(*) AS cnt FROM jobs WHERE user_id = ? AND created_at >= ?;",
+            "SELECT created_at FROM jobs WHERE user_id = ? AND created_at >= ? AND status != 'failed' "
+            "ORDER BY created_at;",
             (user_id, one_hour_ago),
         ) as cur:
-            row = await cur.fetchone()
-            hourly_for_user = int(row["cnt"]) if row else 0
+            recent = [float(r["created_at"]) async for r in cur]
+        hourly_for_user = len(recent)
 
-        if hourly_for_user >= user_hourly_limit:
+        if not unlimited and hourly_for_user >= user_hourly_limit:
+            # The next slot frees up when enough of the oldest jobs leave the one-hour window.
+            oldest_blocking = recent[hourly_for_user - user_hourly_limit] if user_hourly_limit > 0 else now
             return EnqueueCheck(
                 allowed=False,
                 reason="hourly_limit",
                 active_for_user=active_for_user,
                 hourly_for_user=hourly_for_user,
+                retry_after_sec=max(0.0, oldest_blocking + 3600.0 - now),
             )
 
         async with conn.execute(
@@ -387,5 +407,23 @@ class JobDatabase:
             ON CONFLICT(user_id) DO UPDATE SET options = excluded.options, updated_at = excluded.updated_at;
             """,
             (user_id, options_json, time.time()),
+        )
+        await conn.commit()
+
+    async def get_ui_lang(self, user_id: int) -> str | None:
+        """Interface language the user picked, or None if they never chose one."""
+        conn = self._require_conn()
+        async with conn.execute("SELECT lang FROM user_lang WHERE user_id = ?;", (user_id,)) as cur:
+            row = await cur.fetchone()
+        return str(row["lang"]) if row else None
+
+    async def set_ui_lang(self, user_id: int, lang: str) -> None:
+        conn = self._require_conn()
+        await conn.execute(
+            """
+            INSERT INTO user_lang (user_id, lang, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET lang = excluded.lang, updated_at = excluded.updated_at;
+            """,
+            (user_id, lang, time.time()),
         )
         await conn.commit()

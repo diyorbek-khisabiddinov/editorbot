@@ -205,6 +205,7 @@ LANGUAGES: dict[str, str] = {
     "auto": "Avto",
     "uz": "O'zbek",
     "ru": "Rus",
+    "kk": "Qozoq",
     "en": "Ingliz",
 }
 

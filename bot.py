@@ -1,4 +1,4 @@
-"""Telegram bot entrypoint (`aiogram` v3): upload validation, settings panel, queueing."""
+"""Telegram bot entrypoint (`aiogram` v3): language choice, settings panel, upload validation, queueing."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import dataclasses
 import logging
+import math
 import secrets
 import subprocess
 import time
@@ -13,7 +14,7 @@ from dataclasses import dataclass
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.session.aiohttp import AiohttpSession
-from aiogram.client.telegram import TelegramAPIServer
+from aiogram.client.telegram import SimpleFilesPathWrapper, TelegramAPIServer
 from aiogram.filters import Command
 from aiogram.types import (
     BotCommand,
@@ -21,11 +22,24 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
+    User,
 )
 
-from config import Settings, load_settings, setup_logging
+from config import LOCAL_API_WORKDIR, Settings, load_settings, setup_logging
 from db import EnqueueCheck, JobDatabase
 from editor import VideoEditor, cleanup_stale_tmp
+from i18n import (
+    LANG_NAMES,
+    LANGS,
+    TOGGLES,
+    fmt_dur,
+    guess_lang,
+    norm_lang,
+    option_title,
+    settings_block,
+    summary,
+    t,
+)
 from key_manager import KeyManager
 from styles import (
     CAPTION_STYLES,
@@ -38,30 +52,25 @@ from styles import (
     EditOptions,
     get_preset,
 )
-from worker import JobWorker, describe_options
+from worker import JobWorker
 
 logger = logging.getLogger(__name__)
 
 PENDING_TTL_SEC = 1800.0  # 30 minutes to configure and start
 
-# Fields that cycle through a list of values when their button is tapped.
-CYCLE_FIELDS: dict[str, tuple[str, list[str]]] = {
-    "captions": ("💬 Subtitr", list(CAPTION_STYLES)),
-    "highlight": ("🎨 Rang", list(HIGHLIGHT_COLORS)),
-    "cut": ("✂️ Kesish", list(CUT_PROFILES)),
-    "aspect": ("📐 Format", list(FORMATS)),
-    "position": ("📍 Joyi", list(POSITIONS)),
-    "language": ("🌐 Til", list(LANGUAGES)),
+# Options chosen from a list on their own screen, in the order they are shown.
+PICK_FIELDS: dict[str, list[str]] = {
+    "captions": list(CAPTION_STYLES),
+    "highlight": list(HIGHLIGHT_COLORS),
+    "position": list(POSITIONS),
+    "cut": list(CUT_PROFILES),
+    "aspect": list(FORMATS),
+    "language": list(LANGUAGES),
 }
-TOGGLE_FIELDS: dict[str, str] = {
-    "smart_cut": "🧠 Aqlli kesish",
-    "fillers": "🗣 Ee-mm'siz",
-    "zoom": "🔍 Zoom",
-    "audio_fix": "🎧 Toza ovoz",
-    "color": "🌈 Rang+",
-    "srt": "📄 SRT fayl",
-    "hook": "🪝 Hook + post matni",
-}
+# Fields whose values get a one-line explanation on their screen.
+DESCRIBED_FIELDS = {"captions": "capd", "cut": "cutd"}
+# How many choice buttons per row on a pick screen.
+PICK_ROW_WIDTH = {"highlight": 2, "position": 3}
 
 
 @dataclass
@@ -76,22 +85,8 @@ class PendingSelection:
     duration_sec: float
     created_at: float
     options: EditOptions
-
-
-def _value_title(field: str, value: str) -> str:
-    if field == "captions":
-        return CAPTION_STYLES[value].title
-    if field == "highlight":
-        return HIGHLIGHT_COLORS[value][0]
-    if field == "cut":
-        return CUT_PROFILES[value].title
-    if field == "aspect":
-        return value
-    if field == "position":
-        return POSITIONS[value]
-    if field == "language":
-        return LANGUAGES[value]
-    return value
+    lang: str = "uz"
+    screen: str = "main"  # main | more | extras | uilang | pick:<field>
 
 
 def matching_preset(opts: EditOptions) -> str | None:
@@ -104,72 +99,129 @@ def matching_preset(opts: EditOptions) -> str | None:
     return None
 
 
-def build_panel(token: str, opts: EditOptions, *, has_ai: bool, save_mode: bool) -> InlineKeyboardMarkup:
+def visible_toggles(has_ai: bool) -> list[str]:
+    return [f for f in TOGGLES if f != "hook" or has_ai]
+
+
+def language_keyboard(prefix: str, current: str | None = None) -> list[list[InlineKeyboardButton]]:
+    buttons = [
+        InlineKeyboardButton(
+            text=("✅ " if code == current else "") + LANG_NAMES[code], callback_data=f"{prefix}{code}"
+        )
+        for code in LANGS
+    ]
+    return [buttons[0:2], buttons[2:4]]
+
+
+LANGUAGE_PROMPT = "🌍 Tilni tanlang · Выберите язык\n🌍 Тілді таңдаңыз · Choose your language"
+
+
+def render_panel(token: str, item: PendingSelection, *, has_ai: bool) -> tuple[str, InlineKeyboardMarkup]:
+    """Text and keyboard for the item's current settings screen."""
+    lang, opts = item.lang, item.options
+    save_mode = item.file_id is None
+    action = InlineKeyboardButton(
+        text=t(lang, "btn.save" if save_mode else "btn.start"), callback_data=f"go:{token}"
+    )
     rows: list[list[InlineKeyboardButton]] = []
-    current = matching_preset(opts)
-    preset_buttons = [
-        InlineKeyboardButton(
-            text=("• " if key == current else "") + preset.title,
-            callback_data=f"p:{token}:{key}",
-        )
-        for key, preset in PRESETS.items()
-    ]
-    rows += [preset_buttons[i : i + 2] for i in range(0, len(preset_buttons), 2)]
 
-    def cycle_btn(field: str) -> InlineKeyboardButton:
-        label, _values = CYCLE_FIELDS[field]
-        return InlineKeyboardButton(
-            text=f"{label}: {_value_title(field, getattr(opts, field))} ▸",
-            callback_data=f"c:{token}:{field}",
-        )
+    def nav(screen: str, text: str) -> InlineKeyboardButton:
+        return InlineKeyboardButton(text=text, callback_data=f"m:{token}:{screen}")
 
-    rows.append([cycle_btn("captions")])
-    if CAPTION_STYLES[opts.captions].mode in ("karaoke", "word"):
-        rows.append([cycle_btn("highlight"), cycle_btn("position")])
-    elif opts.captions != "none":
-        rows.append([cycle_btn("position")])
-    rows.append([cycle_btn("cut")])
-    rows.append([cycle_btn("aspect"), cycle_btn("language")])
+    screen = item.screen
+    if screen == "more":
+        text = f"{t(lang, 'more.head')}\n\n{settings_block(opts, lang)}"
 
-    toggles = [f for f in TOGGLE_FIELDS if f != "hook" or has_ai]
-    toggle_buttons = [
-        InlineKeyboardButton(
-            text=("✅ " if getattr(opts, f) else "⬜ ") + TOGGLE_FIELDS[f],
-            callback_data=f"t:{token}:{f}",
-        )
-        for f in toggles
-    ]
-    rows += [toggle_buttons[i : i + 2] for i in range(0, len(toggle_buttons), 2)]
-    rows.append(
-        [
+        def field_btn(field: str) -> list[InlineKeyboardButton]:
+            value = option_title(lang, field, getattr(opts, field))
+            return [nav(f"pick:{field}", f"{t(lang, f'f.{field}')}: {value}")]
+
+        rows.append(field_btn("captions"))
+        if CAPTION_STYLES[opts.captions].mode in ("karaoke", "word"):
+            rows.append(field_btn("highlight"))
+        if opts.captions != "none":
+            rows.append(field_btn("position"))
+        rows.append(field_btn("cut"))
+        rows.append(field_btn("aspect"))
+        rows.append(field_btn("language"))
+        on = sum(1 for f in visible_toggles(has_ai) if getattr(opts, f))
+        rows.append([nav("extras", f"{t(lang, 'f.extras')}: {on}/{len(visible_toggles(has_ai))}")])
+        rows.append([nav("uilang", f"{t(lang, 'f.ui_lang')}: {LANG_NAMES[lang]}")])
+        rows.append([nav("main", t(lang, "btn.back")), action])
+
+    elif screen.startswith("pick:") and screen[5:] in PICK_FIELDS:
+        field = screen[5:]
+        text = f"<b>{t(lang, f'f.{field}')}</b>\n{t(lang, f'h.{field}')}"
+        if field in DESCRIBED_FIELDS:
+            desc = DESCRIBED_FIELDS[field]
+            text += "\n\n" + "\n".join(
+                f"• <b>{option_title(lang, field, v)}</b> — {t(lang, f'{desc}.{v}')}" for v in PICK_FIELDS[field]
+            )
+        current = getattr(opts, field)
+        buttons = [
             InlineKeyboardButton(
-                text="💾 Saqlash" if save_mode else "▶️ Boshlash", callback_data=f"go:{token}"
-            ),
-            InlineKeyboardButton(text="❌ Bekor", callback_data=f"x:{token}"),
+                text=("✅ " if v == current else "") + option_title(lang, field, v),
+                callback_data=f"s:{token}:{field}:{v}",
+            )
+            for v in PICK_FIELDS[field]
         ]
-    )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+        width = PICK_ROW_WIDTH.get(field, 1)
+        rows += [buttons[i : i + width] for i in range(0, len(buttons), width)]
+        rows.append([nav("more", t(lang, "btn.back"))])
+
+    elif screen == "extras":
+        toggles = visible_toggles(has_ai)
+        text = f"<b>{t(lang, 'f.extras')}</b>\n{t(lang, 'h.extras')}\n\n" + "\n".join(
+            f"• <b>{t(lang, f'tg.{f}')}</b> — {t(lang, f'tgd.{f}')}" for f in toggles
+        )
+        rows += [
+            [
+                InlineKeyboardButton(
+                    text=("✅ " if getattr(opts, f) else "⬜ ") + t(lang, f"tg.{f}"),
+                    callback_data=f"t:{token}:{f}",
+                )
+            ]
+            for f in toggles
+        ]
+        rows.append([nav("more", t(lang, "btn.back"))])
+
+    elif screen == "uilang":
+        text = f"<b>{t(lang, 'f.ui_lang')}</b>\n{t(lang, 'h.ui_lang')}"
+        rows += language_keyboard(f"u:{token}:", current=lang)
+        rows.append([nav("more", t(lang, "btn.back"))])
+
+    else:  # main
+        item.screen = "main"
+        if save_mode:
+            head = t(lang, "panel.settings")
+        else:
+            dur = f" · {fmt_dur(item.duration_sec)}" if item.duration_sec else ""
+            head = t(lang, "panel.video", dur=dur)
+        styles = "\n".join(f"• <b>{t(lang, f'pr.{k}')}</b> — {t(lang, f'prd.{k}')}" for k in PRESETS)
+        text = f"{head}\n\n{t(lang, 'panel.styles')}\n{styles}\n\n{settings_block(opts, lang)}"
+        current = matching_preset(opts)
+        preset_buttons = [
+            InlineKeyboardButton(
+                text=("✅ " if key == current else "") + t(lang, f"pr.{key}"), callback_data=f"p:{token}:{key}"
+            )
+            for key in PRESETS
+        ]
+        rows += [preset_buttons[i : i + 2] for i in range(0, len(preset_buttons), 2)]
+        rows.append([nav("more", t(lang, "btn.more"))])
+        rows.append([action, InlineKeyboardButton(text=t(lang, "btn.cancel"), callback_data=f"x:{token}")])
+
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def panel_text(item: PendingSelection) -> str:
-    head = (
-        "⚙️ <b>Standart sozlamalar</b>\nBu sozlamalar keyingi videolaringizga qo'llanadi."
-        if item.file_id is None
-        else "🎬 <b>Video qabul qilindi</b>"
-        + (f" ({item.duration_sec:.0f}s)" if item.duration_sec else "")
-        + "\nShablonni tanlang yoki o'zingiz sozlang, so'ng <b>▶️ Boshlash</b>ni bosing."
-    )
-    return f"{head}\n\n<i>{describe_options(item.options)}</i>"
-
-
-def _format_rejection(check: EnqueueCheck, settings: Settings) -> str:
+def _format_rejection(check: EnqueueCheck, settings: Settings, lang: str) -> str:
     if check.reason == "active_limit":
-        return "⏳ Navbatda videongiz bor. U tayyor bo'lgach keyingisini yuboring."
+        return t(lang, "rej.active")
     if check.reason == "hourly_limit":
-        return f"🚫 Soatlik limit tugadi ({settings.user_hourly_limit} ta video/soat). Keyinroq urinib ko'ring."
+        minutes = max(1, math.ceil(check.retry_after_sec / 60))
+        return t(lang, "rej.hourly", limit=settings.user_hourly_limit, wait=minutes)
     if check.reason == "queue_full":
-        return "🚦 Server navbati to'la. Bir necha daqiqadan so'ng urinib ko'ring."
-    return "❌ Hozir videoni qabul qila olmayman. Keyinroq urinib ko'ring."
+        return t(lang, "rej.queue_full")
+    return t(lang, "rej.other")
 
 
 def create_router(
@@ -186,6 +238,11 @@ def create_router(
         cutoff = time.monotonic() - PENDING_TTL_SEC
         for k in [k for k, v in pending.items() if v.created_at < cutoff]:
             pending.pop(k, None)
+
+    async def _lang(user: User | None) -> str:
+        if user is None:
+            return norm_lang(None)
+        return norm_lang(await db.get_ui_lang(user.id) or guess_lang(user.language_code))
 
     async def _user_options(user_id: int) -> EditOptions:
         raw = await db.get_user_prefs(user_id)
@@ -205,27 +262,47 @@ def create_router(
             options_json=item.options.to_json(),
         )
 
+    def _welcome(lang: str) -> str:
+        return t(
+            lang,
+            "start",
+            ai_line=t(lang, "ai.on" if has_ai else "ai.off"),
+            max_dur=fmt_dur(settings.max_duration_sec),
+            hourly=settings.user_hourly_limit,
+        )
+
+    async def _ask_language(message: Message) -> None:
+        current = await db.get_ui_lang(message.from_user.id) if message.from_user else None
+        await message.answer(
+            LANGUAGE_PROMPT, reply_markup=InlineKeyboardMarkup(inline_keyboard=language_keyboard("L:", current))
+        )
+
     @router.message(Command("start", "help"))
     async def cmd_start(message: Message) -> None:
-        presets = "\n".join(f"• <b>{p.title}</b> — {p.description}" for p in PRESETS.values())
-        ai_line = (
-            "🧠 AI yoqilgan: nutq aniq taniladi, takror/xato gaplar ma'nosiga qarab kesiladi, subtitr imlosi tuzatiladi.\n"
-            if has_ai
-            else "🧠 Lokal rejim: takrorlar algoritm bilan topiladi (AI uchun API_KEYS sozlang).\n"
-        )
-        await message.answer(
-            "👋 <b>Reels &amp; Stories Avto-Montaj</b>\n\n"
-            "Menga video yuboring, men:\n"
-            "• uzun pauzalar, «eee/mmm» va qayta olingan gaplarni kesaman (tabiiy pauzalar qoladi)\n"
-            "• karaoke uslubidagi subtitr qo'shaman (so'zlar ovoz bilan sinxron yonadi)\n"
-            "• 9:16 / 4:5 / 1:1 formatga keltiraman, zoom va ovozni tozalayman\n\n"
-            f"{ai_line}\n"
-            f"<b>Shablonlar:</b>\n{presets}\n\n"
-            "Buyruqlar: /settings — standart sozlamalar, /cancel — navbatdagi videoni bekor qilish\n\n"
-            f"<b>Limitlar:</b> {settings.max_duration_sec}s gacha, {settings.max_file_mb} MB gacha, "
-            f"soatiga {settings.user_hourly_limit} ta video.",
-            parse_mode="HTML",
-        )
+        if message.from_user is None:
+            return
+        # First visit: choose the interface language before anything else.
+        if await db.get_ui_lang(message.from_user.id) is None:
+            await _ask_language(message)
+            return
+        await message.answer(_welcome(await _lang(message.from_user)), parse_mode="HTML")
+
+    @router.message(Command("language", "lang"))
+    async def cmd_language(message: Message) -> None:
+        await _ask_language(message)
+
+    @router.callback_query(F.data.startswith("L:"))
+    async def handle_language(callback: CallbackQuery) -> None:
+        code = (callback.data or "").split(":", 1)[1]
+        if code not in LANGS:
+            await callback.answer()
+            return
+        await db.set_ui_lang(callback.from_user.id, code)
+        await callback.answer(t(code, "lang.saved"))
+        if callback.message is not None:
+            with contextlib.suppress(Exception):
+                await callback.message.edit_text(t(code, "lang.saved"))  # type: ignore[union-attr]
+            await callback.message.answer(_welcome(code), parse_mode="HTML")  # type: ignore[union-attr]
 
     @router.message(Command("settings"))
     async def cmd_settings(message: Message) -> None:
@@ -242,44 +319,43 @@ def create_router(
             duration_sec=0.0,
             created_at=time.monotonic(),
             options=await _user_options(message.from_user.id),
+            lang=await _lang(message.from_user),
         )
         pending[token] = item
-        await message.answer(
-            panel_text(item),
-            parse_mode="HTML",
-            reply_markup=build_panel(token, item.options, has_ai=has_ai, save_mode=True),
-        )
+        text, markup = render_panel(token, item, has_ai=has_ai)
+        await message.answer(text, parse_mode="HTML", reply_markup=markup)
 
     @router.message(Command("cancel"))
     async def cmd_cancel(message: Message) -> None:
         if message.from_user is None:
             return
+        lang = await _lang(message.from_user)
         rows = await db.cancel_pending_jobs(message.from_user.id)
         if not rows:
-            await message.answer("Navbatda kutayotgan videongiz yo'q (ishlanayotgan video to'xtatilmaydi).")
+            await message.answer(t(lang, "cancel.none"))
             return
         for job_id, chat_id, status_id in rows:
             if status_id:
                 with contextlib.suppress(Exception):
                     await message.bot.edit_message_text(  # type: ignore[union-attr]
-                        chat_id=chat_id, message_id=status_id, text=f"🚫 #{job_id} bekor qilindi."
+                        chat_id=chat_id, message_id=status_id, text=t(lang, "cancel.job", job_id=job_id)
                     )
-        await message.answer(f"🚫 {len(rows)} ta video navbatdan olib tashlandi.")
+        await message.answer(t(lang, "cancel.done", n=len(rows)))
 
     @router.message(Command("stats"))
     async def cmd_stats(message: Message) -> None:
         user_id = message.from_user.id if message.from_user else 0
         if not settings.admin_ids or user_id not in settings.admin_ids:
-            await message.answer("⛔ Bu buyruq faqat adminlar uchun.")
+            await message.answer(t(await _lang(message.from_user), "admin_only"))
             return
         stats = await db.get_stats()
         await message.answer(
-            "📊 <b>Navbat statistikasi</b>\n"
-            f"• Kutmoqda: <code>{stats['pending']}</code>\n"
-            f"• Ishlanmoqda: <code>{stats['processing']}</code>\n"
-            f"• Tayyor: <code>{stats['done']}</code>\n"
-            f"• Xato: <code>{stats['failed']}</code>\n"
-            f"• Jami: <code>{stats['total']}</code>",
+            "📊 <b>Queue</b>\n"
+            f"• pending: <code>{stats['pending']}</code>\n"
+            f"• processing: <code>{stats['processing']}</code>\n"
+            f"• done: <code>{stats['done']}</code>\n"
+            f"• failed: <code>{stats['failed']}</code>\n"
+            f"• total: <code>{stats['total']}</code>",
             parse_mode="HTML",
         )
 
@@ -289,6 +365,7 @@ def create_router(
             return
         _prune_pending()
         user_id = message.from_user.id
+        lang = await _lang(message.from_user)
 
         media = message.video or message.video_note or message.document
         if media is None:
@@ -297,16 +374,10 @@ def create_router(
         duration = float(getattr(media, "duration", 0) or 0.0)
 
         if file_size > settings.max_file_bytes:
-            await message.reply(
-                f"❌ Video juda katta ({file_size / (1024 * 1024):.1f} MB). "
-                f"Maksimal: {settings.max_file_mb} MB.\n"
-                "💡 Telegram'da «Siqish» (compress) yoqilgan holda yuboring."
-            )
+            await message.reply(t(lang, "too_big", size=file_size / (1024 * 1024), max_mb=settings.max_file_mb))
             return
-        if duration > settings.max_duration_sec:
-            await message.reply(
-                f"❌ Video juda uzun ({duration:.0f}s). Maksimal: {settings.max_duration_sec}s."
-            )
+        if duration > settings.duration_limit_with_grace:
+            await message.reply(t(lang, "too_long", dur=fmt_dur(duration), max_dur=fmt_dur(settings.max_duration_sec)))
             return
 
         check = await db.check_enqueue_allowed(
@@ -314,9 +385,10 @@ def create_router(
             max_queue_size=settings.max_queue_size,
             user_max_active_jobs=settings.user_max_active_jobs,
             user_hourly_limit=settings.user_hourly_limit,
+            unlimited=settings.is_unlimited(user_id, message.from_user.username),
         )
         if not check.allowed:
-            await message.reply(_format_rejection(check, settings))
+            await message.reply(_format_rejection(check, settings, lang))
             return
 
         options = await _user_options(user_id)
@@ -329,6 +401,7 @@ def create_router(
             duration_sec=duration,
             created_at=time.monotonic(),
             options=options,
+            lang=lang,
         )
 
         # Shortcut: caption with a preset key (e.g. "reels_dynamic") starts immediately.
@@ -337,40 +410,37 @@ def create_router(
             item.options = dataclasses.replace(
                 PRESETS[caption_key].options, language=options.language, highlight=options.highlight
             )
-            status = await message.reply("⏳ Navbatga qo'shilmoqda...")
+            status = await message.reply(t(lang, "queuing"))
             job_id, position = await _enqueue(item, status.message_id)
-            await status.edit_text(f"📥 #{job_id} navbatda ({PRESETS[caption_key].title}). O'rni: {position}")
+            await status.edit_text(
+                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)),
+                parse_mode="HTML",
+            )
             return
 
         token = secrets.token_urlsafe(6)
         pending[token] = item
-        await message.reply(
-            panel_text(item),
-            parse_mode="HTML",
-            reply_markup=build_panel(token, item.options, has_ai=has_ai, save_mode=False),
-        )
+        text, markup = render_panel(token, item, has_ai=has_ai)
+        await message.reply(text, parse_mode="HTML", reply_markup=markup)
 
     async def _get_item(callback: CallbackQuery, token: str) -> PendingSelection | None:
         item = pending.get(token)
         if item is None:
-            await callback.answer("Bu menyu eskirgan. Videoni qayta yuboring.", show_alert=True)
+            await callback.answer(t(await _lang(callback.from_user), "err.expired"), show_alert=True)
             return None
         if callback.from_user.id != item.user_id:
-            await callback.answer("Bu tugmalar boshqa foydalanuvchiniki.", show_alert=True)
+            await callback.answer(t(await _lang(callback.from_user), "err.not_yours"), show_alert=True)
             return None
         return item
 
     async def _refresh(callback: CallbackQuery, token: str, item: PendingSelection) -> None:
         if callback.message is None:
             return
+        text, markup = render_panel(token, item, has_ai=has_ai)
         with contextlib.suppress(Exception):
-            await callback.message.edit_text(  # type: ignore[union-attr]
-                panel_text(item),
-                parse_mode="HTML",
-                reply_markup=build_panel(token, item.options, has_ai=has_ai, save_mode=item.file_id is None),
-            )
+            await callback.message.edit_text(text, parse_mode="HTML", reply_markup=markup)  # type: ignore[union-attr]
 
-    @router.callback_query(F.data.regexp(r"^[pct]:"))
+    @router.callback_query(F.data.regexp(r"^[pmstu]:"))
     async def handle_option(callback: CallbackQuery) -> None:
         parts = (callback.data or "").split(":", 2)
         if len(parts) != 3:
@@ -380,7 +450,8 @@ def create_router(
         item = await _get_item(callback, token)
         if item is None:
             return
-        opts = item.options
+        opts, lang = item.options, item.lang
+        toast = ""
         if kind == "p" and arg in PRESETS:
             # Presets change the editing look but keep personal choices (language, colour, format).
             item.options = dataclasses.replace(
@@ -388,22 +459,32 @@ def create_router(
                 language=opts.language,
                 highlight=opts.highlight,
                 aspect=opts.aspect,
+                audio_fix=opts.audio_fix,
                 srt=opts.srt,
                 hook=opts.hook,
             )
-            await callback.answer(PRESETS[arg].title)
-        elif kind == "c" and arg in CYCLE_FIELDS:
-            values = CYCLE_FIELDS[arg][1]
-            cur = getattr(opts, arg)
-            nxt = values[(values.index(cur) + 1) % len(values)] if cur in values else values[0]
-            item.options = dataclasses.replace(opts, **{arg: nxt})
-            await callback.answer(_value_title(arg, nxt))
-        elif kind == "t" and arg in TOGGLE_FIELDS:
+            toast = t(lang, f"pr.{arg}")
+        elif kind == "m":
+            item.screen = arg
+        elif kind == "s":
+            field, _, value = arg.partition(":")
+            if field not in PICK_FIELDS or value not in PICK_FIELDS[field]:
+                await callback.answer()
+                return
+            item.options = dataclasses.replace(opts, **{field: value})
+            item.screen = "more"
+            toast = option_title(lang, field, value)
+        elif kind == "t" and arg in TOGGLES:
             item.options = dataclasses.replace(opts, **{arg: not getattr(opts, arg)})
-            await callback.answer()
+        elif kind == "u" and arg in LANGS:
+            item.lang = arg
+            await db.set_ui_lang(item.user_id, arg)
+            item.screen = "more"
+            toast = t(arg, "lang.saved")
         else:
             await callback.answer()
             return
+        await callback.answer(toast)
         await _refresh(callback, token, item)
 
     @router.callback_query(F.data.startswith("x:"))
@@ -413,10 +494,10 @@ def create_router(
         if item is None:
             return
         pending.pop(token, None)
-        await callback.answer("Bekor qilindi")
+        await callback.answer()
         if callback.message is not None:
             with contextlib.suppress(Exception):
-                await callback.message.edit_text("❌ Bekor qilindi.")  # type: ignore[union-attr]
+                await callback.message.edit_text(t(item.lang, "cancelled"))  # type: ignore[union-attr]
 
     @router.callback_query(F.data.startswith("go:"))
     async def handle_go(callback: CallbackQuery) -> None:
@@ -424,14 +505,15 @@ def create_router(
         item = await _get_item(callback, token)
         if item is None or callback.message is None:
             return
+        lang = item.lang
 
         await db.save_user_prefs(item.user_id, item.options.to_json())
         if item.file_id is None:
             pending.pop(token, None)
-            await callback.answer("Saqlandi")
+            await callback.answer(t(lang, "saved"))
             with contextlib.suppress(Exception):
                 await callback.message.edit_text(  # type: ignore[union-attr]
-                    f"💾 Saqlandi.\n<i>{describe_options(item.options)}</i>", parse_mode="HTML"
+                    f"{t(lang, 'saved')}\n\n{settings_block(item.options, lang)}", parse_mode="HTML"
                 )
             return
 
@@ -440,22 +522,35 @@ def create_router(
             max_queue_size=settings.max_queue_size,
             user_max_active_jobs=settings.user_max_active_jobs,
             user_hourly_limit=settings.user_hourly_limit,
+            unlimited=settings.is_unlimited(item.user_id, callback.from_user.username),
         )
         if not check.allowed:
-            await callback.answer(_format_rejection(check, settings), show_alert=True)
+            await callback.answer(_format_rejection(check, settings, lang), show_alert=True)
             return
 
         pending.pop(token, None)
         job_id, position = await _enqueue(item, callback.message.message_id)
-        await callback.answer("Navbatga qo'shildi")
+        await callback.answer(t(lang, "queued.toast"))
         with contextlib.suppress(Exception):
             await callback.message.edit_text(  # type: ignore[union-attr]
-                f"📥 <b>#{job_id}</b> navbatda · o'rni: {position}\n"
-                f"<i>{describe_options(item.options)}</i>\n\nTayyor bo'lishi bilan shu yerga yuboraman.",
+                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)),
                 parse_mode="HTML",
             )
 
     return router
+
+
+async def set_bot_commands(bot: Bot) -> None:
+    """Menu commands in every interface language (Uzbek is the fallback)."""
+    for code in LANGS:
+        commands = [
+            BotCommand(command=name, description=t(code, f"cmd.{name}"))
+            for name in ("start", "settings", "language", "cancel")
+        ]
+        with contextlib.suppress(Exception):
+            await bot.set_my_commands(commands, language_code=code)
+            if code == "uz":
+                await bot.set_my_commands(commands)
 
 
 def check_ffmpeg(settings: Settings) -> None:
@@ -490,7 +585,13 @@ async def main() -> None:
 
     session = None
     if settings.bot_api_url:
-        session = AiohttpSession(api=TelegramAPIServer.from_base(settings.bot_api_url, is_local=True))
+        wrapper = (
+            SimpleFilesPathWrapper(server_path=LOCAL_API_WORKDIR, local_path=settings.bot_api_files_dir)
+            if settings.bot_api_files_dir
+            else None
+        )
+        api = TelegramAPIServer.from_base(settings.bot_api_url, is_local=True, wrap_local_file=wrapper)
+        session = AiohttpSession(api=api)
     bot = Bot(token=settings.bot_token, session=session)
     worker = JobWorker(bot=bot, db=db, editor=editor, settings=settings)
 
@@ -498,16 +599,14 @@ async def main() -> None:
     pending: dict[str, PendingSelection] = {}
     dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=key_manager.has_keys))
 
-    with contextlib.suppress(Exception):
-        await bot.set_my_commands(
-            [
-                BotCommand(command="start", description="Bot haqida"),
-                BotCommand(command="settings", description="Standart sozlamalar"),
-                BotCommand(command="cancel", description="Navbatdagi videoni bekor qilish"),
-            ]
-        )
+    await set_bot_commands(bot)
 
     worker_task = asyncio.create_task(worker.run(), name="job-worker")
+    if not settings.bot_api_url:
+        logger.warning(
+            "Cloud Bot API: Telegram limits bot downloads to %d MB. Set BOT_API_URL to a local "
+            "Bot API server (see README) to accept files up to 2 GB.", settings.max_file_mb,
+        )
     logger.info(
         "Bot polling started (AI keys: %d, transcribe=%s, ffmpeg=%s).",
         len(settings.api_keys), settings.transcribe_backend, settings.ffmpeg_bin,
