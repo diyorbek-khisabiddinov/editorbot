@@ -4,15 +4,37 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 
 ## Features
 
-- **Natural Silence Trimming:** Preserves natural short pauses (`0.28s–0.42s`) and only shortens overly long silences, avoiding robotic jump-cuts.
-- **Local AI Transcription & Subtitles:** Uses `faster-whisper` (`small`/`base`, `int8`) + `FFmpeg` to generate and burn clean 9:16 vertical subtitles.
-- **3 Built-in Style Presets (`styles.py`):**
-  - `reels_dynamic` — tighter rhythm, bold punchy subtitles
-  - `reels_clean` — balanced pacing, minimal clean subtitles
-  - `stories_natural` — conversational pacing, compact boxed subtitles
-- **Persistent SQLite Queue (`db.py`):** Sequential single-worker processing (`pending` → `processing` → `done`/`failed`) with crash recovery on startup, user active-job & hourly rate limits, and max queue depth protection.
-- **API Key Rotator (`key_manager.py`):** Optional lightweight LLM subtitle punctuation polish across multiple `API_KEYS` with per-key `429`/quota cooldown and safe local fallback.
-- **Resource & Temp Safety:** Enforces `MAX_DURATION_SEC`, `MAX_FILE_MB`, `JOB_TIMEOUT_SEC`, per-job `tmp/job_<id>/` cleanup in `finally`, and startup cleanup of leftover temp directories.
+**Cutting that sounds natural**
+- Speech map from Silero VAD refined with an RMS energy envelope, so word endings are never clipped.
+- Long silences shortened to a natural pause (more room after a word than before the next); short pauses kept.
+- Filler sounds ("eee", "mmm", "uh", "эээ") removed, including the ones Whisper does not transcribe.
+- Spoken fillers that are also real words ("haligi", "anu", "anaqa", "xullas", "ну", "короче") are cut only
+  when the speaker hesitates: the word stands alone between pauses or is doubled. "Anu odam keldi" stays.
+- **Meaning-aware cuts:** immediately repeated phrases and retaken sentences drop the earlier take; with
+  `API_KEYS` an LLM also removes false starts and off-script talk ("is it recording?", "qaytadan").
+  Plans that would delete over 40% of the speech are rejected.
+- Cut points snapped to the frame grid (no A/V drift), 15 ms audio fades at every cut (no clicks).
+- Optional punch-in zoom on cuts and sentence starts that hides jump cuts.
+- **Face-aware framing:** the speaker's face is tracked (YuNet on onnxruntime, ~2 s per 2-minute video);
+  the 9:16 crop and the punch-in zoom follow it, so an off-centre speaker stays in frame.
+
+**Subtitles that are correct and in sync**
+- Captions are built *after* cutting from per-word timestamps, which are tightened to the voiced audio.
+- Styles: karaoke (active word lights up), single big word, clean phrases, boxed. Montserrat font bundled (OFL).
+- Whisper hallucination filter ("Субтитры сделал…", "thanks for watching"), Uzbek Cyrillic → Latin.
+- With `API_KEYS`: cloud `whisper-large-v3` transcription and LLM spelling/punctuation fixes, aligned back
+  onto word timings with difflib so the text never drifts.
+- Optional `.srt` export and AI hook title + ready-to-post caption. Multi-line hook titles and boxed
+  captions get one even background box (libass >= 0.17; older libass draws an outline instead).
+
+**Bot**
+- Uzbek UI with one settings panel per video: 4 presets, captions, highlight colour, position, cut level,
+  9:16 / 4:5 / 1:1, language, toggles. Choices are remembered per user (`/settings`).
+- Progress bar while editing, `/cancel`, `/stats` for admins.
+- Rotation-aware (iPhone portrait), blurred backdrop for landscape input, denoise + compressor + loudness,
+  bitrate capped to stay under Telegram's 50 MB bot upload limit.
+- Persistent SQLite queue with one sequential worker, rate limits and crash recovery; API key rotation with
+  cooldown and full local fallback.
 
 ## Project Structure
 
@@ -20,10 +42,12 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 editorbot/
 ├── bot.py            # aiogram v3 Telegram bot, validation, inline style picker, startup/shutdown
 ├── worker.py         # Single sequential background worker consuming SQLite jobs
-├── editor.py         # FFmpeg + faster-whisper pipeline, natural silence trimming, ASS subtitles
-├── styles.py         # Style presets (reels_dynamic, reels_clean, stories_natural)
+├── editor.py         # VAD/energy cutting, retake removal, word-synced ASS captions, FFmpeg render
+├── styles.py         # Cut profiles, caption styles, formats, EditOptions and presets
 ├── db.py             # Async SQLite queue, rate-limiting, queue stats, crash recovery
-├── key_manager.py    # Multi-key rotation with cooldown and safe local fallback
+├── key_manager.py    # Key rotation + AI: cloud transcription, semantic cuts, subtitle fixes, hooks
+├── fonts/            # Montserrat (SIL OFL) used for captions
+├── models/           # YuNet face detector (MIT, OpenCV Zoo) for face-aware framing
 ├── config.py         # .env loader, Settings dataclass, rotating file + console logging
 ├── requirements.txt  # Python dependencies
 ├── .env.example      # Environment configuration template
@@ -34,10 +58,12 @@ editorbot/
 ## Prerequisites
 
 1. **Python 3.11+**
-2. **FFmpeg & FFprobe** installed and available on `PATH`:
+2. **FFmpeg & FFprobe built with libass** (needed to burn subtitles):
    - **Ubuntu/Debian:** `sudo apt update && sudo apt install -y ffmpeg`
-   - **macOS:** `brew install ffmpeg`
+   - **macOS:** `brew install ffmpeg-full` (the plain `ffmpeg` formula has no libass; the bot auto-detects ffmpeg-full)
    - **Windows:** `winget install Gyan.FFmpeg` (restart terminal after install)
+   The bot logs an error at startup if the `ass` filter is missing.
+3. **Recommended:** free Groq API key(s) in `API_KEYS` for accurate transcription and AI editing.
 
 ## Setup
 

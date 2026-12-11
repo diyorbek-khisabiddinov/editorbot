@@ -32,6 +32,7 @@ class Job:
     created_at: float
     started_at: float | None
     finished_at: float | None
+    options_json: str | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,20 @@ class JobDatabase:
                 created_at REAL NOT NULL,
                 started_at REAL,
                 finished_at REAL
+            );
+            """
+        )
+        # Migration for databases created by older versions of the bot.
+        async with conn.execute("PRAGMA table_info(jobs);") as cur:
+            columns = {str(row["name"]) async for row in cur}
+        if "options" not in columns:
+            await conn.execute("ALTER TABLE jobs ADD COLUMN options TEXT;")
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_prefs (
+                user_id INTEGER PRIMARY KEY,
+                options TEXT NOT NULL,
+                updated_at REAL NOT NULL
             );
             """
         )
@@ -193,6 +208,7 @@ class JobDatabase:
         duration_sec: float,
         style: str,
         status_message_id: int | None = None,
+        options_json: str | None = None,
     ) -> tuple[int, int]:
         """Insert a new pending job and return `(job_id, queue_position)`."""
         conn = self._require_conn()
@@ -201,9 +217,9 @@ class JobDatabase:
             """
             INSERT INTO jobs (
                 user_id, chat_id, status_message_id, file_id, file_unique_id,
-                file_size_bytes, duration_sec, style, status, created_at
+                file_size_bytes, duration_sec, style, status, created_at, options
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?);
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?);
             """,
             (
                 user_id,
@@ -215,6 +231,7 @@ class JobDatabase:
                 duration_sec,
                 style,
                 now,
+                options_json,
             ),
         )
         await conn.commit()
@@ -302,6 +319,7 @@ class JobDatabase:
                 created_at=float(row["created_at"]),
                 started_at=now,
                 finished_at=None,
+                options_json=str(row["options"]) if row["options"] is not None else None,
             )
         except Exception:
             await conn.rollback()
@@ -334,3 +352,40 @@ class JobDatabase:
                     stats[status] = int(row["cnt"])
         stats["total"] = sum(stats.values())
         return stats
+
+    async def cancel_pending_jobs(self, user_id: int) -> list[tuple[int, int, int | None]]:
+        """Cancel the user's not-yet-started jobs. Returns (job_id, chat_id, status_message_id)."""
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT id, chat_id, status_message_id FROM jobs WHERE user_id = ? AND status = 'pending';",
+            (user_id,),
+        ) as cur:
+            rows = [
+                (int(r["id"]), int(r["chat_id"]), int(r["status_message_id"]) if r["status_message_id"] else None)
+                async for r in cur
+            ]
+        if rows:
+            await conn.execute(
+                "UPDATE jobs SET status = 'failed', finished_at = ?, error_message = 'cancelled by user' "
+                "WHERE user_id = ? AND status = 'pending';",
+                (time.time(), user_id),
+            )
+            await conn.commit()
+        return rows
+
+    async def get_user_prefs(self, user_id: int) -> str | None:
+        conn = self._require_conn()
+        async with conn.execute("SELECT options FROM user_prefs WHERE user_id = ?;", (user_id,)) as cur:
+            row = await cur.fetchone()
+        return str(row["options"]) if row else None
+
+    async def save_user_prefs(self, user_id: int, options_json: str) -> None:
+        conn = self._require_conn()
+        await conn.execute(
+            """
+            INSERT INTO user_prefs (user_id, options, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET options = excluded.options, updated_at = excluded.updated_at;
+            """,
+            (user_id, options_json, time.time()),
+        )
+        await conn.commit()

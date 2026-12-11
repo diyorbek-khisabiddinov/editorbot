@@ -1,42 +1,104 @@
-"""Local video editor powered by FFmpeg and faster-whisper."""
+"""Local video editor powered by FFmpeg, faster-whisper and Silero VAD.
+
+Pipeline
+--------
+1. ``ffprobe``  -> size (rotation aware), fps, duration, audio presence.
+2. Extract 16 kHz mono WAV.
+3. ``faster-whisper`` -> word timestamps (+ hallucination filtering).
+4. Speech map: Silero VAD (fine grained) refined with an RMS energy envelope so word
+   tails are never clipped. Filler sounds ("eee", "mmm", "uh") are treated as silence.
+5. Keep-intervals: long silences shortened to a natural pause, short pauses kept,
+   boundaries snapped to the video frame grid (keeps A/V in sync after many cuts).
+6. Words are remapped onto the new timeline -> captions are built *after* cutting, so they
+   stay perfectly in sync.
+7. Face tracking (YuNet) picks the crop and zoom anchor, then one FFmpeg pass: per-piece trim ->
+   fit to frame -> optional punch-in zoom -> concat ->
+   colour -> ASS captions; audio gets micro-fades at cuts, denoise, compression, loudness.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import difflib
 import json
 import logging
+import math
+import os
+import re
 import shutil
-from dataclasses import dataclass
+import wave
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from config import Settings
-from key_manager import KeyManager, polish_subtitle_lines
-from styles import StylePreset, get_style
+from key_manager import (
+    AiConfig,
+    KeyManager,
+    correct_subtitle_lines,
+    generate_hook,
+    plan_semantic_cuts,
+    transcribe_via_api,
+)
+from styles import CaptionStyle, CutProfile, EditOptions
 
 logger = logging.getLogger(__name__)
+
+ProgressCallback = Callable[[str, float], Awaitable[None]]
+
+SAMPLE_RATE = 16000
+ENERGY_HOP_SEC = 0.01
+CUT_FADE_SEC = 0.015
+ZOOM_FACTOR = 1.10
+
+
+# ---------------------------------------------------------------------------
+# Data classes
+# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class VideoProbe:
-    """Basic media metadata extracted via ffprobe."""
+    """Basic media metadata extracted via ffprobe (display orientation)."""
 
     duration_sec: float
     width: int
     height: int
     has_audio: bool
+    fps: float = 30.0
 
 
 @dataclass(frozen=True)
-class SubtitleCue:
-    """A single timed subtitle caption."""
-
+class Word:
     start: float
     end: float
     text: str
 
 
 @dataclass(frozen=True)
+class SubtitleCue:
+    """A timed caption made of one or more words."""
+
+    start: float
+    end: float
+    text: str
+    words: tuple[Word, ...] = ()
+
+
+@dataclass(frozen=True)
+class Piece:
+    """A slice of the source video kept in the output."""
+
+    start: float
+    end: float
+    zoom: bool = False
+    fade_in: bool = False
+    fade_out: bool = False
+    center: tuple[float, float] | None = None  # speaker's face, normalised to the source frame
+
+
+@dataclass
 class EditResult:
     """Outcome of editing a single video job."""
 
@@ -44,30 +106,19 @@ class EditResult:
     original_duration_sec: float
     edited_duration_sec: float
     subtitle_count: int
+    cut_count: int = 0
+    width: int = 1080
+    height: int = 1920
+    language: str | None = None
+    srt_path: Path | None = None
+    post_caption: str | None = None
+    notes: list[str] = field(default_factory=list)
+    removed_sentences: int = 0
 
 
-_whisper_model_cache: dict[tuple[str, str, int], Any] = {}
-
-
-def _get_whisper_model(settings: Settings) -> Any:
-    """Lazily load and cache the faster-whisper model in memory."""
-    cache_key = (settings.whisper_model, settings.whisper_compute_type, settings.whisper_threads)
-    if cache_key not in _whisper_model_cache:
-        from faster_whisper import WhisperModel
-
-        logger.info(
-            "Loading faster-whisper model=%s compute_type=%s cpu_threads=%d",
-            settings.whisper_model,
-            settings.whisper_compute_type,
-            settings.whisper_threads,
-        )
-        _whisper_model_cache[cache_key] = WhisperModel(
-            settings.whisper_model,
-            device="cpu",
-            compute_type=settings.whisper_compute_type,
-            cpu_threads=settings.whisper_threads,
-        )
-    return _whisper_model_cache[cache_key]
+# ---------------------------------------------------------------------------
+# Helpers: temp dirs, subprocess, probe
+# ---------------------------------------------------------------------------
 
 
 def cleanup_stale_tmp(tmp_dir: Path) -> int:
@@ -84,161 +135,12 @@ def cleanup_stale_tmp(tmp_dir: Path) -> int:
     return removed
 
 
-def compute_keep_intervals(
-    speech_intervals: list[tuple[float, float]],
-    total_duration: float,
-    style: StylePreset,
-) -> list[tuple[float, float]]:
-    """Compute timeline intervals to keep, trimming only overly long silences.
-
-    Short natural pauses (< `style.min_silence_to_trim_sec`) are preserved intact.
-    Longer silences are shortened to `style.keep_pause_sec` instead of hard-cut to 0s,
-    preventing robotic/over-edited speech.
-    """
-    if total_duration <= 0:
-        return []
-    if not speech_intervals:
-        return [(0.0, total_duration)]
-
-    # Sort and merge overlapping speech intervals
-    sorted_speech = sorted(
-        (max(0.0, s), min(total_duration, e))
-        for s, e in speech_intervals
-        if e > s
-    )
-    if not sorted_speech:
-        return [(0.0, total_duration)]
-
-    merged: list[tuple[float, float]] = [sorted_speech[0]]
-    for start, end in sorted_speech[1:]:
-        prev_start, prev_end = merged[-1]
-        gap = start - prev_end
-        if gap <= style.min_silence_to_trim_sec:
-            merged[-1] = (prev_start, max(prev_end, end))
-        else:
-            merged.append((start, end))
-
-    half_pause = style.keep_pause_sec / 2.0
-    padded: list[tuple[float, float]] = []
-    for idx, (start, end) in enumerate(merged):
-        pad_left = style.edge_pad_sec if idx == 0 else half_pause
-        pad_right = style.edge_pad_sec if idx == len(merged) - 1 else half_pause
-        new_start = max(0.0, start - pad_left)
-        new_end = min(total_duration, end + pad_right)
-        if padded and new_start <= padded[-1][1]:
-            padded[-1] = (padded[-1][0], max(padded[-1][1], new_end))
-        else:
-            padded.append((new_start, new_end))
-
-    return padded
-
-
-def remap_timestamp(t: float, keep_intervals: list[tuple[float, float]]) -> float:
-    """Map an original-timeline timestamp `t` into the trimmed-timeline coordinate."""
-    elapsed = 0.0
-    for start, end in keep_intervals:
-        if t <= start:
-            return elapsed
-        if t <= end:
-            return elapsed + (t - start)
-        elapsed += end - start
-    return elapsed
-
-
-def remap_cues(
-    cues: list[SubtitleCue],
-    keep_intervals: list[tuple[float, float]],
-) -> list[SubtitleCue]:
-    """Remap subtitle cues onto the trimmed timeline, dropping empty cues."""
-    remapped: list[SubtitleCue] = []
-    for cue in cues:
-        new_start = remap_timestamp(cue.start, keep_intervals)
-        new_end = remap_timestamp(cue.end, keep_intervals)
-        if new_end - new_start >= 0.12 and cue.text.strip():
-            remapped.append(SubtitleCue(start=new_start, end=new_end, text=cue.text.strip()))
-    return remapped
-
-
-def _format_ass_time(seconds: float) -> str:
-    seconds = max(0.0, seconds)
-    hours = int(seconds // 3600)
-    minutes = int((seconds % 3600) // 60)
-    secs = seconds % 60
-    centis = int(round((secs - int(secs)) * 100))
-    whole_secs = int(secs)
-    if centis == 100:
-        centis = 0
-        whole_secs += 1
-    return f"{hours}:{minutes:02d}:{whole_secs:02d}.{centis:02d}"
-
-
-def _escape_ass_text(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}").replace("\n", "\\N")
-
-
-def write_ass_subtitles(cues: list[SubtitleCue], style: StylePreset, path: Path) -> None:
-    """Write an ASS subtitle file tuned for 1080x1920 vertical video."""
-    bold_flag = -1 if style.bold else 0
-    header = (
-        "[Script Info]\n"
-        "ScriptType: v4.00+\n"
-        "PlayResX: 1080\n"
-        "PlayResY: 1920\n"
-        "WrapStyle: 1\n"
-        "ScaledBorderAndShadow: yes\n\n"
-        "[V4+ Styles]\n"
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
-        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
-        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,{style.font_name},{style.font_size},{style.primary_color},&H000000FF,"
-        f"{style.outline_color},{style.back_color},{bold_flag},0,0,0,100,100,0,0,"
-        f"{style.border_style},{style.outline_width},{style.shadow_depth},2,70,70,{style.margin_v},1\n\n"
-        "[Events]\n"
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-    )
-    lines = [header]
-    for cue in cues:
-        text = cue.text.upper() if style.uppercase_captions else cue.text
-        lines.append(
-            f"Dialogue: 0,{_format_ass_time(cue.start)},{_format_ass_time(cue.end)},"
-            f"Default,,0,0,0,,{_escape_ass_text(text)}\n"
-        )
-    path.write_text("".join(lines), encoding="utf-8")
-
-
-def _build_subtitle_cues_from_words(
-    words: list[tuple[float, float, str]],
-    max_words: int,
-) -> list[SubtitleCue]:
-    """Group word timestamps into readable multi-word subtitle cues."""
-    cues: list[SubtitleCue] = []
-    bucket: list[tuple[float, float, str]] = []
-
-    def flush() -> None:
-        if not bucket:
-            return
-        text = " ".join(w[2].strip() for w in bucket if w[2].strip()).strip()
-        if text:
-            cues.append(SubtitleCue(start=bucket[0][0], end=bucket[-1][1], text=text))
-        bucket.clear()
-
-    for start, end, word in words:
-        if bucket:
-            gap = start - bucket[-1][1]
-            prev_word = bucket[-1][2].strip()
-            ends_sentence = prev_word.endswith((".", "!", "?"))
-            if len(bucket) >= max_words or gap > 0.65 or ends_sentence:
-                flush()
-        bucket.append((start, end, word))
-    flush()
-    return cues
-
-
-async def _run_subprocess(cmd: list[str]) -> tuple[int, str, str]:
+async def _run_subprocess(cmd: list[str], cwd: Path | None = None) -> tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        cwd=str(cwd) if cwd else None,
     )
     try:
         stdout_b, stderr_b = await proc.communicate()
@@ -253,26 +155,87 @@ async def _run_subprocess(cmd: list[str]) -> tuple[int, str, str]:
     )
 
 
-async def probe_video(input_path: Path) -> VideoProbe:
-    """Inspect video duration, resolution, and audio presence with ffprobe."""
-    cmd = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-print_format",
-        "json",
-        "-show_format",
-        "-show_streams",
-        str(input_path),
-    ]
-    rc, stdout, stderr = await _run_subprocess(cmd)
-    if rc != 0:
-        raise RuntimeError(f"ffprobe failed (rc={rc}): {stderr.strip()}")
+async def _run_ffmpeg_with_progress(
+    cmd: list[str],
+    *,
+    total_sec: float,
+    cwd: Path | None,
+    on_progress: Callable[[float], Awaitable[None]] | None,
+) -> tuple[int, str]:
+    """Run ffmpeg with `-progress pipe:1`, reporting 0..1 progress while draining stderr."""
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=str(cwd) if cwd else None,
+    )
+    stderr_chunks: list[bytes] = []
 
-    data = json.loads(stdout)
+    async def drain_stderr() -> None:
+        assert proc.stderr is not None
+        while True:
+            chunk = await proc.stderr.read(8192)
+            if not chunk:
+                break
+            stderr_chunks.append(chunk)
+            # Keep memory bounded; only the tail matters for error messages.
+            if len(stderr_chunks) > 64:
+                del stderr_chunks[:32]
+
+    async def read_progress() -> None:
+        assert proc.stdout is not None
+        while True:
+            line = await proc.stdout.readline()
+            if not line:
+                break
+            text = line.decode("utf-8", errors="replace").strip()
+            if text.startswith("out_time_us="):
+                try:
+                    us = int(text.split("=", 1)[1])
+                except ValueError:
+                    continue
+                if on_progress and total_sec > 0:
+                    await on_progress(min(1.0, max(0.0, us / 1_000_000 / total_sec)))
+
+    try:
+        await asyncio.gather(drain_stderr(), read_progress())
+        rc = await proc.wait()
+    except asyncio.CancelledError:
+        proc.kill()
+        await proc.wait()
+        raise
+    return rc or 0, b"".join(stderr_chunks).decode("utf-8", errors="replace")
+
+
+def _parse_fps(raw: str | None) -> float:
+    if not raw or raw in ("0/0", "0"):
+        return 0.0
+    try:
+        if "/" in raw:
+            num, den = raw.split("/", 1)
+            return float(num) / float(den) if float(den) else 0.0
+        return float(raw)
+    except ValueError:
+        return 0.0
+
+
+def _stream_rotation(stream: dict[str, Any]) -> int:
+    for sd in stream.get("side_data_list") or []:
+        if "rotation" in sd:
+            try:
+                return int(float(sd["rotation"]))
+            except (TypeError, ValueError):
+                pass
+    tag = (stream.get("tags") or {}).get("rotate")
+    try:
+        return int(float(tag)) if tag is not None else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def parse_probe_json(data: dict[str, Any]) -> VideoProbe:
     streams = data.get("streams", [])
     fmt = data.get("format", {})
-
     video_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
     if video_stream is None:
         raise RuntimeError("No video stream found in uploaded file.")
@@ -281,132 +244,1244 @@ async def probe_video(input_path: Path) -> VideoProbe:
     duration = float(fmt.get("duration") or video_stream.get("duration") or 0.0)
     width = int(video_stream.get("width") or 0)
     height = int(video_stream.get("height") or 0)
+    # Phones store portrait video as landscape + rotation metadata; ffmpeg auto-rotates
+    # when decoding, so we must reason about the *displayed* orientation.
+    if abs(_stream_rotation(video_stream)) % 180 == 90:
+        width, height = height, width
 
-    return VideoProbe(duration_sec=duration, width=width, height=height, has_audio=has_audio)
+    fps = _parse_fps(video_stream.get("avg_frame_rate")) or _parse_fps(video_stream.get("r_frame_rate"))
+    if not (5.0 <= fps <= 240.0):
+        fps = 30.0
+    return VideoProbe(duration_sec=duration, width=width, height=height, has_audio=has_audio, fps=fps)
+
+
+async def probe_video(input_path: Path, ffprobe_bin: str = "ffprobe") -> VideoProbe:
+    """Inspect video duration, resolution, fps and audio presence with ffprobe."""
+    cmd = [
+        ffprobe_bin, "-v", "error", "-print_format", "json",
+        "-show_format", "-show_streams", str(input_path),
+    ]
+    rc, stdout, stderr = await _run_subprocess(cmd)
+    if rc != 0:
+        raise RuntimeError(f"ffprobe failed (rc={rc}): {stderr.strip()}")
+    return parse_probe_json(json.loads(stdout))
+
+
+# ---------------------------------------------------------------------------
+# Subject tracking: where is the speaker's face? (YuNet face detector on onnxruntime)
+# ---------------------------------------------------------------------------
+
+FACE_MODEL_PATH = Path(__file__).resolve().parent / "models" / "face_detection_yunet_2023mar.onnx"
+FACE_INPUT = 640  # the bundled YuNet model takes a fixed 640x640 BGR image
+FaceSample = tuple[float, float, float]  # (time, cx, cy), centre normalised to the display frame
+_face_session: Any = None
+
+
+def _get_face_session() -> Any:
+    global _face_session
+    if _face_session is None:
+        import onnxruntime as ort  # ships with faster-whisper
+
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 2
+        opts.log_severity_level = 3
+        _face_session = ort.InferenceSession(str(FACE_MODEL_PATH), opts, providers=["CPUExecutionProvider"])
+    return _face_session
+
+
+def decode_yunet(outputs: dict[str, Any], size: int = FACE_INPUT, threshold: float = 0.6) -> list[tuple[float, ...]]:
+    """Decode raw YuNet heads into (x, y, w, h, score) boxes in input pixels (same maths as OpenCV)."""
+    import numpy as np
+
+    boxes: list[tuple[float, ...]] = []
+    for stride in (8, 16, 32):
+        cols = size // stride
+        cls = np.clip(outputs[f"cls_{stride}"].reshape(-1), 0.0, 1.0)
+        obj = np.clip(outputs[f"obj_{stride}"].reshape(-1), 0.0, 1.0)
+        score = np.sqrt(cls * obj)
+        bbox = outputs[f"bbox_{stride}"].reshape(-1, 4)
+        for idx in np.nonzero(score >= threshold)[0]:
+            r, c = divmod(int(idx), cols)
+            cx = (c + bbox[idx, 0]) * stride
+            cy = (r + bbox[idx, 1]) * stride
+            w = math.exp(float(bbox[idx, 2])) * stride
+            h = math.exp(float(bbox[idx, 3])) * stride
+            boxes.append((float(cx - w / 2), float(cy - h / 2), w, h, float(score[idx])))
+    return boxes
+
+
+def _detect_faces_in_frames(raw: bytes, fw: int, fh: int, rate: float) -> list[FaceSample]:
+    """Frames are fw x fh content padded (right/bottom) to FACE_INPUT x FACE_INPUT, bgr24."""
+    import numpy as np
+
+    session = _get_face_session()
+    names = [o.name for o in session.get_outputs()]
+    input_name = session.get_inputs()[0].name
+    frame_bytes = FACE_INPUT * FACE_INPUT * 3
+    samples: list[FaceSample] = []
+    for k in range(len(raw) // frame_bytes):
+        img = np.frombuffer(raw, dtype=np.uint8, count=frame_bytes, offset=k * frame_bytes)
+        blob = img.reshape(1, FACE_INPUT, FACE_INPUT, 3).transpose(0, 3, 1, 2).astype(np.float32)
+        outputs = dict(zip(names, session.run(None, {input_name: blob})))
+        boxes = [b for b in decode_yunet(outputs) if b[2] * b[3] >= fw * fh * 0.004]
+        if not boxes:
+            continue
+        # The speaker is the biggest confident face (overlapping boxes of one face agree anyway).
+        best = max(b[4] for b in boxes)
+        x, y, bw, bh, _s = max((b for b in boxes if b[4] >= best * 0.8), key=lambda b: b[2] * b[3])
+        cx = min(1.0, max(0.0, (x + bw / 2) / fw))
+        cy = min(1.0, max(0.0, (y + bh / 2) / fh))
+        samples.append(((k + 0.5) / rate, cx, cy))
+    return samples
+
+
+async def detect_face_track(input_path: Path, probe: VideoProbe, ffmpeg_bin: str) -> list[FaceSample]:
+    """Sample frames and return the speaker's face centre over time (empty if no face)."""
+    if not FACE_MODEL_PATH.is_file() or probe.width <= 0 or probe.height <= 0:
+        return []
+    fit = FACE_INPUT / max(probe.width, probe.height)
+    fw = max(2, int(probe.width * fit) // 2 * 2)
+    fh = max(2, int(probe.height * fit) // 2 * 2)
+    rate = 2.0 if probe.duration_sec <= 30 else max(0.5, 60.0 / probe.duration_sec)
+    cmd = [
+        ffmpeg_bin, "-v", "error", "-i", str(input_path), "-an",
+        "-vf", f"fps={rate:.4f},scale={fw}:{fh},pad={FACE_INPUT}:{FACE_INPUT}:0:0",
+        "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
+    ]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    raw, err = await proc.communicate()
+    if proc.returncode != 0:
+        logger.warning("face sampling failed: %s", err.decode("utf-8", "replace").strip()[-200:])
+        return []
+    try:
+        samples = await asyncio.to_thread(_detect_faces_in_frames, raw, fw, fh, rate)
+    except Exception:  # noqa: BLE001 - framing is a nicety, never fail the job for it
+        logger.exception("face detection failed")
+        return []
+    n_frames = max(1, len(raw) // (FACE_INPUT * FACE_INPUT * 3))
+    # A face in only a few frames is probably a poster or a passer-by, not the speaker.
+    return samples if len(samples) >= max(2, n_frames * 0.3) else []
+
+
+def _median(values: list[float]) -> float:
+    s = sorted(values)
+    mid = len(s) // 2
+    return s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2.0
+
+
+def subject_center(
+    track: list[FaceSample], start: float | None = None, end: float | None = None
+) -> tuple[float, float] | None:
+    """Median face centre inside [start, end] (whole video when no samples fall inside)."""
+    if not track:
+        return None
+    overall = (_median([s[1] for s in track]), _median([s[2] for s in track]))
+    if start is None or end is None:
+        return overall
+    inside = [s for s in track if start - 0.25 <= s[0] <= end + 0.25]
+    if not inside:
+        return overall
+    local = (_median([s[1] for s in inside]), _median([s[2] for s in inside]))
+    # Ignore small wobble so the framing does not twitch between pieces.
+    if abs(local[0] - overall[0]) < 0.04 and abs(local[1] - overall[1]) < 0.04:
+        return overall
+    return local
+
+
+# ---------------------------------------------------------------------------
+# Audio analysis: energy envelope + VAD
+# ---------------------------------------------------------------------------
+
+
+def load_wav_mono(path: Path) -> Any:
+    """Load a 16-bit mono WAV into a float32 numpy array in [-1, 1]."""
+    import numpy as np
+
+    with wave.open(str(path), "rb") as wf:
+        frames = wf.readframes(wf.getnframes())
+    return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def energy_envelope_db(audio: Any, sr: int = SAMPLE_RATE, hop_sec: float = ENERGY_HOP_SEC) -> Any:
+    """Frame RMS level in dBFS, one value per `hop_sec`."""
+    import numpy as np
+
+    hop = max(1, int(sr * hop_sec))
+    n = len(audio) // hop
+    if n == 0:
+        return np.zeros(0, dtype=np.float32)
+    frames = audio[: n * hop].reshape(n, hop)
+    rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
+    return 20.0 * np.log10(rms + 1e-9)
+
+
+def detect_speech_vad(audio: Any, sr: int = SAMPLE_RATE) -> list[tuple[float, float]] | None:
+    """Fine-grained speech intervals from Silero VAD (bundled with faster-whisper)."""
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+    except Exception:  # pragma: no cover - depends on installed version
+        return None
+    try:
+        opts = VadOptions(
+            threshold=0.45,
+            min_speech_duration_ms=80,
+            min_silence_duration_ms=120,
+            speech_pad_ms=30,
+        )
+        stamps = get_speech_timestamps(audio, vad_options=opts, sampling_rate=sr)
+    except Exception:
+        logger.warning("Silero VAD failed; falling back to word timestamps.", exc_info=True)
+        return None
+    return [(s["start"] / sr, s["end"] / sr) for s in stamps if s["end"] > s["start"]]
+
+
+def refine_with_energy(
+    intervals: list[tuple[float, float]],
+    env_db: Any,
+    *,
+    hop_sec: float = ENERGY_HOP_SEC,
+    max_extend_end: float = 0.30,
+    max_extend_start: float = 0.15,
+) -> list[tuple[float, float]]:
+    """Grow speech boundaries while the signal is still clearly above the noise floor.
+
+    VAD tends to cut decaying consonants ("s", "t", breathy endings); this keeps them.
+    """
+    import numpy as np
+
+    if len(env_db) == 0 or not intervals:
+        return intervals
+    floor = float(np.percentile(env_db, 15))
+    peak = float(np.percentile(env_db, 95))
+    # Threshold sits between floor and speech level, but never too close to the floor.
+    thresh = max(floor + 8.0, floor + (peak - floor) * 0.25)
+    n = len(env_db)
+    out: list[tuple[float, float]] = []
+    for start, end in intervals:
+        i_end = min(n - 1, int(end / hop_sec))
+        limit = min(n - 1, int((end + max_extend_end) / hop_sec))
+        while i_end < limit and env_db[i_end] > thresh:
+            i_end += 1
+        i_start = max(0, int(start / hop_sec))
+        limit_s = max(0, int((start - max_extend_start) / hop_sec))
+        while i_start > limit_s and env_db[i_start - 1] > thresh:
+            i_start -= 1
+        out.append((min(start, i_start * hop_sec), max(end, i_end * hop_sec)))
+    return _merge_overlapping(out)
+
+
+def _merge_overlapping(intervals: list[tuple[float, float]], gap: float = 0.0) -> list[tuple[float, float]]:
+    items = sorted((s, e) for s, e in intervals if e > s)
+    if not items:
+        return []
+    merged = [items[0]]
+    for s, e in items[1:]:
+        ps, pe = merged[-1]
+        if s <= pe + gap:
+            merged[-1] = (ps, max(pe, e))
+        else:
+            merged.append((s, e))
+    return merged
+
+
+def subtract_spans(
+    intervals: list[tuple[float, float]],
+    spans: list[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """Remove `spans` from `intervals` (both lists of (start, end))."""
+    result = list(intervals)
+    for cs, ce in spans:
+        nxt: list[tuple[float, float]] = []
+        for s, e in result:
+            if ce <= s or cs >= e:
+                nxt.append((s, e))
+                continue
+            if cs > s:
+                nxt.append((s, cs))
+            if ce < e:
+                nxt.append((ce, e))
+        result = nxt
+    # Slivers left next to a removed span are breath/decay noise, never real speech.
+    return [(s, e) for s, e in result if e - s >= 0.15]
+
+
+# ---------------------------------------------------------------------------
+# Fillers & hallucinations
+# ---------------------------------------------------------------------------
+
+_FILLER_RE = re.compile(
+    r"^(?:"
+    r"e{2,}|э+|ээ+|a{2,}|а{2,}|m{2,}|м{2,}|mhm+|hm+|hmm+|хм+|uh+|um+|uhm+|umm+|erm+|"
+    r"ehm+|эм+|эмм+|ммм+|aha|ага"
+    r")$",
+    re.IGNORECASE,
+)
+
+_HALLUCINATION_PATTERNS = re.compile(
+    r"(субтитр|subtitles? by|amara\.org|продолжение следует|thanks? for watching|"
+    r"спасибо за просмотр|подпишитесь на канал|dimatorzok|редактор субтитров|"
+    r"obuna bo'ling|like and subscribe)",
+    re.IGNORECASE,
+)
+
+
+def _clean_token(text: str) -> str:
+    return re.sub(r"[^\w]+", "", text, flags=re.UNICODE).lower()
+
+
+def is_filler(text: str) -> bool:
+    token = _clean_token(text)
+    return bool(token) and bool(_FILLER_RE.match(token))
+
+
+# Spoken fillers that are also real words ("anu odam" = "that person"). They are cut only when
+# they stand alone between pauses or are doubled ("haligi... haligi"), i.e. the speaker hesitates.
+VERBAL_FILLERS = frozenset({
+    "haligi", "haligina", "anu", "anuv", "anaqa", "anaqangi", "xullas", "xullasi",
+    "халиги", "ану", "анув", "анақа", "хуллас",
+    "ну", "короче", "типа",
+})
+
+
+def find_verbal_fillers(words: list[Word], min_pause: float = 0.18) -> list[int]:
+    """Indices of hesitation fillers: isolated by pauses on both sides, or immediately doubled."""
+    out: list[int] = []
+    for i, w in enumerate(words):
+        token = _clean_token(w.text)
+        if token not in VERBAL_FILLERS:
+            continue
+        prev_w = words[i - 1] if i > 0 else None
+        next_w = words[i + 1] if i + 1 < len(words) else None
+        doubled = next_w is not None and _clean_token(next_w.text) == token
+        gap_before = w.start - prev_w.end if prev_w else math.inf
+        gap_after = next_w.start - w.end if next_w else math.inf
+        if doubled or (gap_before >= min_pause and gap_after >= min_pause):
+            out.append(i)
+    return out
+
+
+def is_hallucination(text: str) -> bool:
+    return bool(_HALLUCINATION_PATTERNS.search(text))
+
+
+# ---------------------------------------------------------------------------
+# Uzbek Cyrillic -> Latin (Whisper often writes Uzbek in Cyrillic)
+# ---------------------------------------------------------------------------
+
+_UZ_MAP = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "ё": "yo", "ж": "j", "з": "z",
+    "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p",
+    "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "x", "ц": "s", "ч": "ch",
+    "ш": "sh", "щ": "sh", "ъ": "'", "ы": "i", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+    "ў": "o'", "қ": "q", "ғ": "g'", "ҳ": "h",
+}
+_VOWELS_CYR = set("аеёиоуэюяўы")
+
+
+def uz_cyr_to_lat(text: str) -> str:
+    if not re.search(r"[\u0400-\u04FF]", text):
+        return text
+    out: list[str] = []
+    prev = ""
+    for ch in text:
+        low = ch.lower()
+        if low == "е":
+            lat = "ye" if (not prev or not prev.isalpha() or prev.lower() in _VOWELS_CYR or prev in "ъь") else "e"
+        else:
+            lat = _UZ_MAP.get(low)
+        if lat is None:
+            out.append(ch)
+        else:
+            out.append(lat.capitalize() if ch.isupper() and lat else lat)
+        prev = ch
+    return "".join(out)
+
+
+# ---------------------------------------------------------------------------
+# Cutting
+# ---------------------------------------------------------------------------
+
+
+def compute_keep_intervals(
+    speech_intervals: list[tuple[float, float]],
+    total_duration: float,
+    profile: CutProfile,
+    filler_spans: list[tuple[float, float]] | None = None,
+) -> list[tuple[float, float]]:
+    """Timeline intervals to keep.
+
+    * gaps shorter than ``min_silence_to_trim_sec`` are natural pauses -> kept untouched;
+    * longer gaps are shortened to ``keep_pause_sec`` (split ~55% after the previous word,
+      ~45% before the next one, because word endings decay slower than onsets);
+    * gaps that contain a filler sound are always tightened;
+    * kept pieces shorter than ``min_segment_sec`` are merged into a neighbour.
+    """
+    if total_duration <= 0:
+        return []
+    if not profile.enabled:
+        return [(0.0, total_duration)]
+
+    fillers = filler_spans or []
+    speech = [(max(0.0, s), min(total_duration, e)) for s, e in speech_intervals]
+    speech = subtract_spans(_merge_overlapping(speech), fillers)
+    if not speech:
+        return [(0.0, total_duration)]
+
+    def gap_has_filler(a: float, b: float) -> bool:
+        return any(fs < b and fe > a for fs, fe in fillers)
+
+    keep: list[list[float]] = [[max(0.0, speech[0][0] - profile.lead_in_sec), speech[0][1]]]
+    for start, end in speech[1:]:
+        prev_end = keep[-1][1]
+        gap = start - prev_end
+        forced = gap_has_filler(prev_end, start)
+        if gap <= profile.min_silence_to_trim_sec and not forced:
+            keep[-1][1] = end
+            continue
+        pause = min(profile.keep_pause_sec, 0.15) if forced else profile.keep_pause_sec
+        if gap <= pause:
+            keep[-1][1] = end
+            continue
+        keep[-1][1] = prev_end + pause * 0.55
+        keep.append([start - pause * 0.45, end])
+    keep[-1][1] = min(total_duration, keep[-1][1] + profile.tail_out_sec)
+
+    # Merge micro pieces into a *close* neighbour so the viewer never sees a flash frame.
+    # A short piece far from both neighbours (e.g. a lone "Yes.") stays as it is.
+    near = profile.keep_pause_sec * 2.5
+    changed = True
+    while changed and len(keep) > 1:
+        changed = False
+        for i, (s, e) in enumerate(keep):
+            if e - s >= profile.min_segment_sec:
+                continue
+            gap_prev = s - keep[i - 1][1] if i > 0 else math.inf
+            gap_next = keep[i + 1][0] - e if i + 1 < len(keep) else math.inf
+            if min(gap_prev, gap_next) > near:
+                continue
+            if gap_next <= gap_prev:
+                keep[i + 1][0] = s
+            else:
+                keep[i - 1][1] = e
+            del keep[i]
+            changed = True
+            break
+
+    return [(round(s, 4), round(e, 4)) for s, e in keep if e - s > 0.02]
+
+
+def snap_to_frames(
+    intervals: list[tuple[float, float]],
+    fps: float,
+    total_duration: float,
+) -> list[tuple[float, float]]:
+    """Align cut points with the frame grid so audio and video pieces have equal length."""
+    if fps <= 0:
+        return intervals
+    out: list[tuple[float, float]] = []
+    for s, e in intervals:
+        ss = round(s * fps) / fps
+        ee = min(total_duration, round(e * fps) / fps)
+        if out and ss < out[-1][1]:
+            ss = out[-1][1]
+        if ee - ss >= 1.0 / fps:
+            out.append((ss, ee))
+    return out
+
+
+def plan_pieces(
+    keep_intervals: list[tuple[float, float]],
+    words: list[Word],
+    *,
+    zoom: bool,
+    fps: float,
+    min_shot_sec: float = 2.4,
+) -> list[Piece]:
+    """Turn keep intervals into render pieces.
+
+    With ``zoom`` on, the frame alternates between normal and punched-in framing on every
+    cut and additionally on sentence boundaries inside long takes, which hides jump cuts
+    and keeps talking-head videos lively.
+    """
+    pieces: list[Piece] = []
+    zoomed = False
+    for idx, (start, end) in enumerate(keep_intervals):
+        is_cut_before = idx > 0
+        is_cut_after = idx < len(keep_intervals) - 1
+        if not zoom:
+            pieces.append(Piece(start, end, False, is_cut_before, is_cut_after))
+            continue
+
+        if is_cut_before:
+            zoomed = not zoomed
+        # Candidate split points: between sentences (or longer breaths) inside this interval.
+        splits: list[float] = []
+        last = start
+        for a, b in zip(words, words[1:]):
+            if not (start + 0.2 < a.end and b.start < end - 0.2):
+                continue
+            boundary = (a.end + b.start) / 2.0
+            sentence_end = a.text.rstrip().endswith((".", "!", "?", "…"))
+            breath = b.start - a.end > 0.22
+            if (sentence_end and boundary - last >= min_shot_sec) or (
+                breath and boundary - last >= min_shot_sec * 1.6
+            ):
+                if end - boundary >= 1.2:
+                    snapped = round(boundary * fps) / fps if fps > 0 else boundary
+                    if last < snapped < end:
+                        splits.append(snapped)
+                        last = snapped
+        bounds = [start, *splits, end]
+        for j in range(len(bounds) - 1):
+            if j > 0:
+                zoomed = not zoomed
+            pieces.append(
+                Piece(
+                    bounds[j],
+                    bounds[j + 1],
+                    zoomed,
+                    fade_in=is_cut_before and j == 0,
+                    fade_out=is_cut_after and j == len(bounds) - 2,
+                )
+            )
+    return pieces
+
+
+def remap_timestamp(t: float, keep_intervals: list[tuple[float, float]]) -> float:
+    """Map an original-timeline timestamp `t` into the trimmed-timeline coordinate."""
+    elapsed = 0.0
+    for start, end in keep_intervals:
+        if t <= start:
+            return elapsed
+        if t <= end:
+            return elapsed + (t - start)
+        elapsed += end - start
+    return elapsed
+
+
+def remap_words(words: list[Word], keep_intervals: list[tuple[float, float]]) -> list[Word]:
+    """Move words onto the edited timeline; words whose centre was cut out are dropped."""
+    out: list[Word] = []
+    for w in words:
+        mid = (w.start + w.end) / 2.0
+        host = next(((s, e) for s, e in keep_intervals if s <= mid <= e), None)
+        if host is None:
+            continue
+        s = remap_timestamp(max(w.start, host[0]), keep_intervals)
+        e = remap_timestamp(min(w.end, host[1]), keep_intervals)
+        if e - s < 0.04:
+            e = s + 0.04
+        out.append(Word(s, e, w.text))
+    return out
+
+
+def remap_cues(cues: list[SubtitleCue], keep_intervals: list[tuple[float, float]]) -> list[SubtitleCue]:
+    """Remap whole cues onto the trimmed timeline (used only when no word timing exists)."""
+    remapped: list[SubtitleCue] = []
+    for cue in cues:
+        new_start = remap_timestamp(cue.start, keep_intervals)
+        new_end = remap_timestamp(cue.end, keep_intervals)
+        if new_end - new_start >= 0.12 and cue.text.strip():
+            remapped.append(SubtitleCue(start=new_start, end=new_end, text=cue.text.strip()))
+    return remapped
+
+
+# ---------------------------------------------------------------------------
+# Captions
+# ---------------------------------------------------------------------------
+
+
+def _split_lines(tokens: list[str], max_chars: int, max_lines: int) -> list[list[int]]:
+    """Split word indices into up to `max_lines` lines with the most balanced lengths."""
+    n = len(tokens)
+    if max_lines <= 1 or n <= 1:
+        return [list(range(n))]
+    total = len(" ".join(tokens))
+    if total <= max_chars:
+        return [list(range(n))]
+    best: tuple[float, int] | None = None
+    for cut in range(1, n):
+        a = len(" ".join(tokens[:cut]))
+        b = len(" ".join(tokens[cut:]))
+        # Prefer a slightly shorter top line (pyramid shape reads better).
+        score = max(a, b) + (0.3 if a > b else 0.0)
+        if best is None or score < best[0]:
+            best = (score, cut)
+    assert best is not None
+    cut = best[1]
+    return [list(range(cut)), list(range(cut, n))]
+
+
+def build_cues(words: list[Word], style: CaptionStyle, total_duration: float) -> list[SubtitleCue]:
+    """Group timed words into readable caption cues."""
+    if not words:
+        return []
+    max_total_chars = style.max_chars_per_line * style.max_lines
+    groups: list[list[Word]] = []
+    cur: list[Word] = []
+    for w in words:
+        if cur:
+            prev = cur[-1]
+            text_len = len(" ".join(x.text for x in cur)) + 1 + len(w.text)
+            gap = w.start - prev.end
+            prev_txt = prev.text.rstrip()
+            if (
+                len(cur) >= style.max_words
+                or text_len > max_total_chars
+                or gap > 0.6
+                or prev_txt.endswith((".", "!", "?", "…"))
+                or (prev_txt.endswith((",", ";", ":")) and len(cur) >= 2 and style.mode != "phrase")
+            ):
+                groups.append(cur)
+                cur = []
+        cur.append(w)
+    if cur:
+        groups.append(cur)
+
+    cues: list[SubtitleCue] = []
+    for i, g in enumerate(groups):
+        start = g[0].start
+        end = g[-1].end
+        next_start = groups[i + 1][0].start if i + 1 < len(groups) else total_duration
+        hold = 0.5 if style.mode == "word" else 0.35
+        if next_start - end <= hold:
+            end = next_start  # no flicker between consecutive captions
+        else:
+            end = min(next_start, end + 0.25)
+        end = max(end, min(next_start, start + 0.3))
+        cues.append(SubtitleCue(start=start, end=end, text=" ".join(w.text for w in g), words=tuple(g)))
+    return cues
+
+
+def _format_ass_time(seconds: float) -> str:
+    cs_total = int(round(max(0.0, seconds) * 100))
+    hours, rem = divmod(cs_total, 360000)
+    minutes, rem = divmod(rem, 6000)
+    secs, centis = divmod(rem, 100)
+    return f"{hours}:{minutes:02d}:{secs:02d}.{centis:02d}"
+
+
+def _format_srt_time(seconds: float) -> str:
+    ms_total = int(round(max(0.0, seconds) * 1000))
+    hours, rem = divmod(ms_total, 3600000)
+    minutes, rem = divmod(rem, 60000)
+    secs, ms = divmod(rem, 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d},{ms:03d}"
+
+
+def _escape_ass_text(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}").replace("\n", "\\N")
+
+
+def _caption_alignment(position: str, height: int) -> tuple[int, int]:
+    """Return (ASS alignment, MarginV) keeping clear of Reels/TikTok UI overlays."""
+    if position == "top":
+        return 8, int(height * 0.12)
+    if position == "middle":
+        return 2, int(height * 0.34)
+    return 2, int(height * 0.19)
+
+
+def _ass_header(style: CaptionStyle, width: int, height: int, position: str) -> str:
+    align, margin_v = _caption_alignment(position, height)
+    bold = -1 if style.bold else 0
+    fmt = (
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+    )
+    caption = (
+        f"Style: Default,{style.font_name},{style.font_size},{style.primary_color},&H000000FF,"
+        f"{style.outline_color},{style.back_color},{bold},0,0,0,100,100,0,0,"
+        f"{style.border_style},{style.outline_width},{style.shadow_depth},{align},60,60,{margin_v},1\n"
+    )
+    title = (
+        "Style: Title,Montserrat ExtraBold,66,&H00111111,&H000000FF,&H0000E5FF,&H0000E5FF,"
+        f"0,0,0,0,100,100,0,0,4,18,0,8,80,80,{int(height * 0.09)},1\n"
+    )
+    return (
+        "[Script Info]\n"
+        "ScriptType: v4.00+\n"
+        f"PlayResX: {width}\n"
+        f"PlayResY: {height}\n"
+        "WrapStyle: 2\n"
+        "ScaledBorderAndShadow: yes\n"
+        "YCbCr Matrix: TV.709\n\n"
+        "[V4+ Styles]\n" + fmt + caption + title + "\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+
+
+def _dialogue(start: float, end: float, text: str, style: str = "Default", layer: int = 0) -> str:
+    return f"Dialogue: {layer},{_format_ass_time(start)},{_format_ass_time(end)},{style},,0,0,0,,{text}\n"
+
+
+def _ass_color_tag(color: str) -> str:
+    # Style colours are &HAABBGGRR; inline \1c wants &HBBGGRR&.
+    return "&H" + color[-6:] + "&"
+
+
+def _render_words(tokens: list[str], lines: list[list[int]], active: int | None, style: CaptionStyle) -> str:
+    hi = _ass_color_tag(style.highlight_color)
+    base = _ass_color_tag(style.primary_color)
+    rendered_lines: list[str] = []
+    for line in lines:
+        parts: list[str] = []
+        for idx in line:
+            tok = _escape_ass_text(tokens[idx])
+            if active is not None and idx == active:
+                parts.append(f"{{\\1c{hi}}}{tok}{{\\1c{base}}}")
+            else:
+                parts.append(tok)
+        rendered_lines.append(" ".join(parts))
+    return "\\N".join(rendered_lines)
+
+
+def write_ass_subtitles(
+    cues: list[SubtitleCue],
+    style: CaptionStyle,
+    path: Path,
+    *,
+    width: int = 1080,
+    height: int = 1920,
+    position: str = "bottom",
+    title: str | None = None,
+    title_duration: float = 3.2,
+) -> None:
+    """Write an ASS file: karaoke word highlight, single-word pop, or phrase captions."""
+    out = [_ass_header(style, width, height, position)]
+    pop = "{\\fscx80\\fscy80\\t(0,110,\\fscx100\\fscy100)}" if style.pop_animation else ""
+    fade = f"{{\\fad({style.fade_ms},{style.fade_ms})}}" if style.fade_ms > 0 else ""
+
+    def fmt_token(t: str) -> str:
+        return t.upper() if style.uppercase else t
+
+    if style.mode != "none":
+        for cue in cues:
+            words = list(cue.words) or [Word(cue.start, cue.end, cue.text)]
+            tokens = [fmt_token(w.text.strip()) for w in words]
+            lines = _split_lines(tokens, style.max_chars_per_line, style.max_lines)
+
+            if style.mode == "karaoke" and len(words) > 1:
+                for k, w in enumerate(words):
+                    ev_start = cue.start if k == 0 else w.start
+                    ev_end = cue.end if k == len(words) - 1 else words[k + 1].start
+                    if ev_end - ev_start < 0.01:
+                        continue
+                    prefix = pop if k == 0 else ""
+                    out.append(_dialogue(ev_start, ev_end, prefix + _render_words(tokens, lines, k, style)))
+            elif style.mode == "word":
+                text = _render_words(tokens, lines, None, style)
+                emphasise = any(len(_clean_token(t)) >= 7 or any(c.isdigit() for c in t) for t in tokens)
+                color = f"{{\\1c{_ass_color_tag(style.highlight_color)}}}" if emphasise else ""
+                out.append(_dialogue(cue.start, cue.end, pop + color + text))
+            else:
+                out.append(_dialogue(cue.start, cue.end, fade + pop + _render_words(tokens, lines, None, style)))
+
+    if title:
+        t_end = title_duration
+        wrapped = _split_lines(title.split(), 18, 2)
+        title_tokens = title.split()
+        title_text = "\\N".join(" ".join(_escape_ass_text(title_tokens[i]) for i in line) for line in wrapped)
+        out.append(
+            _dialogue(
+                0.0,
+                t_end,
+                "{\\fad(0,200)\\fscx70\\fscy70\\t(0,140,\\fscx100\\fscy100)}" + title_text,
+                style="Title",
+                layer=1,
+            )
+        )
+    path.write_text("".join(out), encoding="utf-8")
+
+
+def write_srt(cues: list[SubtitleCue], path: Path) -> None:
+    blocks = []
+    for i, cue in enumerate(cues, start=1):
+        blocks.append(f"{i}\n{_format_srt_time(cue.start)} --> {_format_srt_time(cue.end)}\n{cue.text}\n")
+    path.write_text("\n".join(blocks), encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Whisper
+# ---------------------------------------------------------------------------
+
+_whisper_model_cache: dict[tuple[str, str, int], Any] = {}
+
+_INITIAL_PROMPTS = {
+    "uz": "Assalomu alaykum, do'stlar! Bugun sizga bir muhim narsa haqida gapirib beraman.",
+    "ru": "Привет, друзья! Сегодня я расскажу вам об одной важной вещи.",
+    "en": "Hi everyone! Today I'm going to tell you about something important.",
+}
+
+
+def _get_whisper_model(settings: Settings) -> Any:
+    """Lazily load and cache the faster-whisper model in memory."""
+    cache_key = (settings.whisper_model, settings.whisper_compute_type, settings.whisper_threads)
+    if cache_key not in _whisper_model_cache:
+        from faster_whisper import WhisperModel
+
+        logger.info(
+            "Loading faster-whisper model=%s compute_type=%s cpu_threads=%d",
+            settings.whisper_model, settings.whisper_compute_type, settings.whisper_threads,
+        )
+        _whisper_model_cache.clear()  # never keep two models in 8 GB RAM
+        _whisper_model_cache[cache_key] = WhisperModel(
+            settings.whisper_model,
+            device="cpu",
+            compute_type=settings.whisper_compute_type,
+            cpu_threads=settings.whisper_threads,
+        )
+    return _whisper_model_cache[cache_key]
+
+
+@dataclass
+class Transcript:
+    words: list[Word]
+    segments: list[tuple[float, float, str]]
+    language: str | None
+    backend: str = "local"
+
+
+def _segment_is_noise(text: str, no_speech: float, logprob: float, compression: float) -> bool:
+    if not text or is_hallucination(text):
+        return True
+    if no_speech > 0.6 and logprob < -1.0:
+        return True
+    return compression > 2.6
+
+
+def _finalize_transcript(
+    words: list[Word],
+    segs: list[tuple[float, float, str]],
+    language: str | None,
+    backend: str,
+) -> Transcript:
+    words = sorted(words, key=lambda w: w.start)
+    if language == "uz":
+        words = [Word(w.start, w.end, uz_cyr_to_lat(w.text)) for w in words]
+        segs = [(s, e, uz_cyr_to_lat(t)) for s, e, t in segs]
+    return Transcript(words=words, segments=segs, language=language, backend=backend)
+
+
+def transcript_from_api(payload: dict[str, Any], language: str | None) -> Transcript:
+    """Convert an OpenAI/Groq `verbose_json` response into a filtered Transcript."""
+    segs: list[tuple[float, float, str]] = []
+    dropped: list[tuple[float, float]] = []
+    for seg in payload.get("segments") or []:
+        s, e = float(seg.get("start", 0.0)), float(seg.get("end", 0.0))
+        text = str(seg.get("text", "")).strip()
+        if _segment_is_noise(
+            text,
+            float(seg.get("no_speech_prob") or 0.0),
+            float(seg.get("avg_logprob") or 0.0),
+            float(seg.get("compression_ratio") or 0.0),
+        ):
+            dropped.append((s, e))
+            continue
+        segs.append((s, e, text))
+    words: list[Word] = []
+    for w in payload.get("words") or []:
+        text = str(w.get("word", "")).strip()
+        s, e = float(w.get("start", 0.0)), float(w.get("end", 0.0))
+        mid = (s + e) / 2
+        if not text or e <= s or any(ds <= mid <= de for ds, de in dropped):
+            continue
+        words.append(Word(s, e, text))
+    lang = language or payload.get("language") or None
+    return _finalize_transcript(words, segs, lang, "api")
 
 
 def _transcribe_sync(
     audio_path: Path,
     settings: Settings,
-    style: StylePreset,
-) -> tuple[list[tuple[float, float]], list[SubtitleCue]]:
-    """Run faster-whisper transcription synchronously (called via `asyncio.to_thread`)."""
+    language: str | None,
+    duration: float,
+    report: Callable[[float], None] | None = None,
+) -> Transcript:
+    """Run faster-whisper synchronously (call through `asyncio.to_thread`)."""
     model = _get_whisper_model(settings)
-    segments, _info = model.transcribe(
+    segments, info = model.transcribe(
         str(audio_path),
-        language=settings.whisper_language,
+        language=language,
+        beam_size=settings.whisper_beam_size,
         vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 400},
+        vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 200},
         word_timestamps=True,
+        condition_on_previous_text=False,
+        initial_prompt=_INITIAL_PROMPTS.get(language or ""),
+        temperature=(0.0, 0.2, 0.4),
     )
-
-    speech_intervals: list[tuple[float, float]] = []
-    words: list[tuple[float, float, str]] = []
-    fallback_cues: list[SubtitleCue] = []
-
+    detected = language or getattr(info, "language", None)
+    words: list[Word] = []
+    segs: list[tuple[float, float, str]] = []
     for seg in segments:
-        seg_start = float(seg.start)
-        seg_end = float(seg.end)
-        if seg_end > seg_start:
-            speech_intervals.append((seg_start, seg_end))
+        text = str(seg.text).strip()
+        if report and duration > 0:
+            report(min(1.0, float(seg.end) / duration))
+        if _segment_is_noise(
+            text,
+            float(getattr(seg, "no_speech_prob", 0.0) or 0.0),
+            float(getattr(seg, "avg_logprob", 0.0) or 0.0),
+            float(getattr(seg, "compression_ratio", 0.0) or 0.0),
+        ):
+            continue
+        segs.append((float(seg.start), float(seg.end), text))
+        for w in getattr(seg, "words", None) or []:
+            w_text = str(w.word).strip()
+            if w_text and float(w.end) > float(w.start):
+                words.append(Word(float(w.start), float(w.end), w_text))
+    return _finalize_transcript(words, segs, detected, "local")
 
-        seg_words = getattr(seg, "words", None)
-        if seg_words:
-            for w in seg_words:
-                w_text = str(w.word).strip()
-                if w_text:
-                    words.append((float(w.start), float(w.end), w_text))
+
+# ---------------------------------------------------------------------------
+# Meaning-aware editing: sentences, retakes, subtitle correction
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Sentence:
+    start: float
+    end: float
+    words: tuple[Word, ...]
+
+    @property
+    def text(self) -> str:
+        return " ".join(w.text for w in self.words)
+
+
+def split_sentences(words: list[Word], max_gap: float = 0.7, max_words: int = 40) -> list[Sentence]:
+    """Group words into sentences on punctuation, real pauses or excessive length."""
+    out: list[Sentence] = []
+    cur: list[Word] = []
+    for w in words:
+        if cur:
+            prev = cur[-1]
+            gap = w.start - prev.end
+            if (
+                prev.text.rstrip().endswith((".", "!", "?", "…"))
+                or gap > max_gap
+                or (gap > 0.35 and prev.text.rstrip().endswith((",", ";", ":", "—", "-")))
+                or len(cur) >= max_words
+            ):
+                out.append(Sentence(cur[0].start, cur[-1].end, tuple(cur)))
+                cur = []
+        cur.append(w)
+    if cur:
+        out.append(Sentence(cur[0].start, cur[-1].end, tuple(cur)))
+    return out
+
+
+def _norm_tokens(text: str) -> list[str]:
+    return [t for t in (_clean_token(x) for x in text.split()) if t]
+
+
+def snap_words_to_speech(words: list[Word], speech: list[tuple[float, float]]) -> list[Word]:
+    """Shrink word timings that Whisper stretched over silence to the actual voiced part.
+
+    Makes karaoke highlighting land on the syllable and exposes the real pauses between
+    words (needed to find sentence boundaries and retakes).
+    """
+    if not speech:
+        return words
+    out: list[Word] = []
+    for w in words:
+        overl = [(max(w.start, s), min(w.end, e)) for s, e in speech if s < w.end and e > w.start]
+        if not overl:
+            out.append(w)
+            continue
+        ns, ne = overl[0][0], overl[-1][1]
+        if ne - ns < 0.06:
+            out.append(w)
+            continue
+        out.append(Word(ns, ne, w.text))
+    return out
+
+
+def find_repeated_phrases(words: list[Word], min_len: int = 3, max_len: int = 12) -> list[tuple[int, int]]:
+    """Find immediately repeated phrases ("I want to show you, I want to show you ...").
+
+    Returns (first_index, end_index_exclusive) word ranges of the *earlier* copy, which is
+    the abandoned take. At most one word may sit between the two copies (e.g. "sorry").
+    """
+    toks = [_clean_token(w.text) for w in words]
+    n = len(toks)
+    ranges: list[tuple[int, int]] = []
+    i = 0
+    while i < n:
+        found = None
+        for length in range(min(max_len, (n - i) // 2), min_len - 1, -1):
+            a = toks[i : i + length]
+            if not all(a):
+                continue
+            for skip in (0, 1):
+                j = i + length + skip
+                if toks[j : j + length] == a:
+                    found = (i, i + length + skip)
+                    break
+            if found:
+                break
+        if found:
+            ranges.append(found)
+            i = found[1]
         else:
-            text = str(seg.text).strip()
-            if text:
-                fallback_cues.append(SubtitleCue(start=seg_start, end=seg_end, text=text))
+            i += 1
+    return ranges
 
-    cues = (
-        _build_subtitle_cues_from_words(words, style.max_words_per_caption)
-        if words
-        else fallback_cues
+
+def find_retakes_local(sentences: list[Sentence]) -> set[int]:
+    """Heuristic retake / false-start detector used when no AI key is available.
+
+    Sentence *i* is dropped when a following sentence (within two) restarts the same
+    thought: it begins with the same 3 words, contains *i* as its prefix, or is a
+    near-duplicate of it. The later take is kept because speakers retake to improve.
+    """
+    remove: set[int] = set()
+    norms = [_norm_tokens(s.text) for s in sentences]
+    for i, a in enumerate(norms):
+        if len(a) < 2:
+            continue
+        for j in range(i + 1, min(len(norms), i + 3)):
+            b = norms[j]
+            if len(b) < 2:
+                continue
+            same_start = len(a) >= 3 and len(b) >= 3 and a[:3] == b[:3]
+            prefix = len(a) < len(b) and b[: len(a)] == a
+            similar = difflib.SequenceMatcher(None, a, b).ratio() >= 0.75
+            if same_start or prefix or similar:
+                remove.add(i)
+                break
+    return remove
+
+
+def cap_removals(sentences: list[Sentence], remove: set[int], max_share: float = 0.4) -> set[int]:
+    """Refuse cut plans that would delete too much of the talk (protects against bad AI output)."""
+    total = sum(s.end - s.start for s in sentences) or 1.0
+    removed = sum(sentences[i].end - sentences[i].start for i in remove)
+    if removed / total > max_share or len(remove) >= len(sentences):
+        logger.warning("Cut plan removes %.0f%% of speech; ignoring it.", 100 * removed / total)
+        return set()
+    return remove
+
+
+def apply_text_corrections(original: list[Word], corrected_text: str) -> list[Word]:
+    """Transfer corrected text onto timed words.
+
+    Tokens are aligned with difflib on a normalised form, so changed punctuation/casing keeps
+    exact timing, replaced words inherit the time span of what they replace, and inserted
+    words are attached to their neighbour. Subtitles therefore never drift.
+    """
+    new_tokens = corrected_text.split()
+    if not original or not new_tokens:
+        return list(original)
+    a = [_clean_token(w.text) for w in original]
+    b = [_clean_token(t) for t in new_tokens]
+    out: list[Word] = []
+    pending_prefix: list[str] = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            for k in range(i2 - i1):
+                text = new_tokens[j1 + k]
+                if pending_prefix:
+                    text = " ".join([*pending_prefix, text])
+                    pending_prefix = []
+                w = original[i1 + k]
+                out.append(Word(w.start, w.end, text))
+        elif op == "replace":
+            span_s, span_e = original[i1].start, original[i2 - 1].end
+            toks = new_tokens[j1:j2]
+            if pending_prefix:
+                toks = [*pending_prefix, *toks]
+                pending_prefix = []
+            weights = [max(1, len(t)) for t in toks]
+            total = float(sum(weights))
+            t = span_s
+            for tok, wgt in zip(toks, weights):
+                dur = (span_e - span_s) * wgt / total
+                out.append(Word(t, t + dur, tok))
+                t += dur
+        elif op == "insert":
+            toks = new_tokens[j1:j2]
+            if out:
+                last = out[-1]
+                out[-1] = Word(last.start, last.end, " ".join([last.text, *toks]))
+            else:
+                pending_prefix.extend(toks)
+        # "delete": the word is dropped from captions (timing of others unchanged)
+    if pending_prefix and out:
+        first = out[0]
+        out[0] = Word(first.start, first.end, " ".join([*pending_prefix, first.text]))
+    return out or list(original)
+
+
+# ---------------------------------------------------------------------------
+# FFmpeg filtergraph
+# ---------------------------------------------------------------------------
+
+
+def _even(x: float) -> int:
+    return int(math.ceil(x / 2.0)) * 2
+
+
+def _filter_path(path: str) -> str:
+    """Escape a path for use inside a quoted filter option."""
+    return path.replace("\\", "/").replace("'", "'\\\\''").replace(":", "\\:")
+
+
+DEFAULT_SUBJECT_POS = (0.5, 0.35)  # no face found: punch in slightly above centre
+
+
+def _fit_chain(
+    probe: VideoProbe,
+    w: int,
+    h: int,
+    label_in: str,
+    label_out: str,
+    tag: str,
+    center: tuple[float, float] | None = None,
+) -> tuple[str, tuple[float, float]]:
+    """Fill a WxH frame: crop when the shapes are close, blurred backdrop when far apart.
+
+    The crop window follows ``center`` (the speaker's face) instead of the frame centre.
+    Returns the filter chain and where the face lands in the output frame (normalised).
+    """
+    src_ar = probe.width / probe.height if probe.width and probe.height else w / h
+    dst_ar = w / h
+    if src_ar <= dst_ar * 1.3:
+        if center is None or not (probe.width and probe.height):
+            chain = (
+                f"{label_in}scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop={w}:{h},setsar=1{label_out}"
+            )
+            return chain, DEFAULT_SUBJECT_POS
+        scale = max(w / probe.width, h / probe.height)
+        sw, sh = max(w, round(probe.width * scale)), max(h, round(probe.height * scale))
+        fx, fy = center[0] * sw, center[1] * sh
+        # Keep the face around 40% from the top, the usual talking-head composition.
+        x0 = int(min(max(fx - w / 2, 0), sw - w))
+        y0 = int(min(max(fy - h * 0.4, 0), sh - h))
+        chain = f"{label_in}scale={sw}:{sh}:flags=lanczos,crop={w}:{h}:{x0}:{y0},setsar=1{label_out}"
+        return chain, ((fx - x0) / w, (fy - y0) / h)
+    bw, bh = _even(w / 4), _even(h / 4)
+    chain = (
+        f"{label_in}split=2[bg{tag}][fg{tag}];"
+        f"[bg{tag}]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},"
+        f"boxblur=10:2,eq=brightness=-0.06,scale={w}:{h}[bb{tag}];"
+        f"[fg{tag}]scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos[ff{tag}];"
+        f"[bb{tag}][ff{tag}]overlay=(W-w)/2:(H-h)/2,setsar=1{label_out}"
     )
-    return speech_intervals, cues
+    if center is None:
+        return chain, DEFAULT_SUBJECT_POS
+    fg_h = w / src_ar
+    return chain, (center[0], ((h - fg_h) / 2 + center[1] * fg_h) / h)
 
 
-def _build_ffmpeg_filtergraph(
+def build_filtergraph(
     *,
     probe: VideoProbe,
-    keep_intervals: list[tuple[float, float]],
-    ass_path: Path | None,
+    pieces: list[Piece],
+    options: EditOptions,
+    ass_name: str | None,
+    fonts_dir: str | None,
 ) -> tuple[str, str, str]:
-    """Build FFmpeg `-filter_complex` and return `(filter_complex, v_label, a_label)`."""
+    """Return `(filter_complex, video_label, audio_label)` for a single render pass."""
+    w, h = options.frame_size
     parts: list[str] = []
+    concat_inputs: list[str] = []
+    zw, zh = _even(w * ZOOM_FACTOR), _even(h * ZOOM_FACTOR)
 
-    # 1. Trim & concat only if we actually have multiple segments or a meaningful cut
-    needs_trim = len(keep_intervals) > 1 or (
-        len(keep_intervals) == 1
-        and (keep_intervals[0][0] > 0.05 or keep_intervals[0][1] < probe.duration_sec - 0.05)
-    )
-
-    if needs_trim and keep_intervals:
-        concat_inputs: list[str] = []
-        for idx, (start, end) in enumerate(keep_intervals):
-            parts.append(f"[0:v]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS[v{idx}]")
-            concat_inputs.append(f"[v{idx}]")
-            if probe.has_audio:
-                parts.append(f"[0:a]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS[a{idx}]")
-                concat_inputs.append(f"[a{idx}]")
-
+    for i, p in enumerate(pieces):
+        dur = p.end - p.start
+        parts.append(f"[0:v]trim=start={p.start:.4f}:end={p.end:.4f},setpts=PTS-STARTPTS[t{i}]")
+        fit_out = f"[z{i}]" if p.zoom else f"[v{i}]"
+        fit, (ox, oy) = _fit_chain(probe, w, h, f"[t{i}]", fit_out, str(i), p.center)
+        parts.append(fit)
+        if p.zoom:
+            # Punch in anchored on the face: it stays where it was while the frame grows around it.
+            ox, oy = min(max(ox, 0.0), 1.0), min(max(oy, 0.0), 1.0)
+            x0, y0 = int(round(ox * (zw - w))), int(round(oy * (zh - h)))
+            parts.append(f"[z{i}]scale={zw}:{zh},crop={w}:{h}:{x0}:{y0},setsar=1[v{i}]")
+        concat_inputs.append(f"[v{i}]")
         if probe.has_audio:
-            parts.append(f"{''.join(concat_inputs)}concat=n={len(keep_intervals)}:v=1:a=1[vcat][acat]")
-            v_cur = "[vcat]"
-            a_cur = "[acat]"
+            chain = f"[0:a]atrim=start={p.start:.4f}:end={p.end:.4f},asetpts=PTS-STARTPTS"
+            if p.fade_in:
+                chain += f",afade=t=in:st=0:d={CUT_FADE_SEC}"
+            if p.fade_out and dur > CUT_FADE_SEC * 2:
+                chain += f",afade=t=out:st={dur - CUT_FADE_SEC:.4f}:d={CUT_FADE_SEC}"
+            parts.append(chain + f"[a{i}]")
+            concat_inputs.append(f"[a{i}]")
+
+    n = len(pieces)
+    if probe.has_audio:
+        parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=1[vc][ac]")
+    else:
+        parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0[vc]")
+
+    video_chain: list[str] = []
+    if options.color:
+        video_chain.append("eq=contrast=1.06:saturation=1.18:brightness=0.01:gamma=0.98")
+        video_chain.append("unsharp=5:5:0.35:5:5:0.0")
+    if ass_name:
+        ass_opt = f"ass=filename='{_filter_path(ass_name)}'"
+        if fonts_dir:
+            ass_opt += f":fontsdir='{_filter_path(fonts_dir)}'"
+        video_chain.append(ass_opt)
+    video_chain.append("format=yuv420p")
+    parts.append("[vc]" + ",".join(video_chain) + "[vout]")
+
+    a_out = ""
+    if probe.has_audio:
+        if options.audio_fix:
+            audio_chain = (
+                "highpass=f=70,afftdn=nf=-28:tn=1,"
+                "acompressor=threshold=-20dB:ratio=3:attack=5:release=150:makeup=2,"
+                "loudnorm=I=-14:TP=-1.5:LRA=9,aresample=48000"
+            )
         else:
-            parts.append(f"{''.join(concat_inputs)}concat=n={len(keep_intervals)}:v=1:a=0[vcat]")
-            v_cur = "[vcat]"
-            a_cur = ""
-    else:
-        v_cur = "[0:v]"
-        a_cur = "[0:a]" if probe.has_audio else ""
-
-    # 2. Format to 9:16 vertical (1080x1920)
-    if probe.width > probe.height and probe.width > 0 and probe.height > 0:
-        # Landscape input: blurred background + centered foreground to avoid cropping subjects
-        parts.append(
-            f"{v_cur}split=2[vbg_in][vfg_in];"
-            "[vbg_in]scale=1080:1920:force_original_aspect_ratio=increase,"
-            "crop=1080:1920,boxblur=20:5[vbg];"
-            "[vfg_in]scale=1080:1920:force_original_aspect_ratio=decrease[vfg];"
-            "[vbg][vfg]overlay=(W-w)/2:(H-h)/2,setsar=1[v916]"
-        )
-    else:
-        # Portrait or square input: clean full-bleed 9:16
-        parts.append(
-            f"{v_cur}scale=1080:1920:force_original_aspect_ratio=increase,"
-            "crop=1080:1920,setsar=1[v916]"
-        )
-    v_cur = "[v916]"
-
-    # 3. Burn in ASS subtitles if present
-    if ass_path is not None:
-        escaped_ass = str(ass_path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-        parts.append(f"{v_cur}ass='{escaped_ass}'[vout]")
-        v_out = "[vout]"
-    else:
-        v_out = v_cur
-
-    # 4. Gentle audio loudness normalization
-    if probe.has_audio and a_cur:
-        parts.append(f"{a_cur}loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+            audio_chain = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
+        parts.append(f"[ac]{audio_chain}[aout]")
         a_out = "[aout]"
-    else:
-        a_out = ""
 
-    return ";".join(parts), v_out, a_out
+    return ";".join(parts), "[vout]", a_out
+
+
+def video_bitrate_kbps(duration_sec: float, max_output_mb: int, audio_kbps: int = 160) -> int:
+    """Max video bitrate that keeps the file under Telegram's bot upload limit."""
+    if duration_sec <= 0:
+        return 8000
+    total_kbps = max_output_mb * 8 * 1024 * 1024 / 1000 / duration_sec * 0.92
+    return int(max(600, min(8000, total_kbps - audio_kbps)))
+
+
+# ---------------------------------------------------------------------------
+# Orchestration
+# ---------------------------------------------------------------------------
+
+# Phrase grouping used for the exported .srt file (sentence case, two lines of ~42 chars).
+CaptionStyleForSrt = CaptionStyle(
+    key="srt", title="srt", mode="phrase", font_name="", font_size=0, bold=False, uppercase=False,
+    primary_color="", highlight_color="", outline_color="", back_color="", outline_width=0,
+    shadow_depth=0, border_style=1, max_chars_per_line=42, max_lines=2, max_words=14,
+    pop_animation=False, fade_ms=0,
+)
 
 
 class VideoEditor:
-    """Coordinates local video analysis, transcription, subtitle polish, and rendering."""
+    """Coordinates analysis, transcription, AI editing, caption building and rendering."""
 
     def __init__(self, settings: Settings, key_manager: KeyManager) -> None:
         self.settings = settings
         self.key_manager = key_manager
+        self.ai = AiConfig(
+            key_manager=key_manager,
+            api_base_url=settings.llm_api_base_url,
+            model=settings.llm_model,
+            timeout_sec=settings.llm_timeout_sec,
+            transcribe_model=settings.api_transcribe_model,
+        )
 
     async def process_video(
         self,
@@ -414,18 +1489,79 @@ class VideoEditor:
         job_id: int,
         input_path: Path,
         job_dir: Path,
-        style_key: str,
+        options: EditOptions,
+        progress: ProgressCallback | None = None,
     ) -> EditResult:
         """Process a video end-to-end inside `job_dir` with `JOB_TIMEOUT_SEC` protection."""
         return await asyncio.wait_for(
             self._process_impl(
                 job_id=job_id,
-                input_path=input_path,
-                job_dir=job_dir,
-                style_key=style_key,
+                input_path=input_path.resolve(),
+                job_dir=job_dir.resolve(),
+                options=options.normalized(),
+                progress=progress,
             ),
             timeout=self.settings.job_timeout_sec,
         )
+
+    async def _report(self, progress: ProgressCallback | None, stage: str, frac: float) -> None:
+        if progress is None:
+            return
+        try:
+            await progress(stage, frac)
+        except Exception:  # progress must never break a render
+            logger.debug("progress callback failed", exc_info=True)
+
+    async def _transcribe(
+        self,
+        audio_wav: Path,
+        language: str | None,
+        duration: float,
+        progress: ProgressCallback | None,
+    ) -> Transcript:
+        backend = self.settings.transcribe_backend
+        if backend in ("auto", "api") and self.key_manager.has_keys:
+            payload = await transcribe_via_api(
+                audio_wav, language=language, prompt=_INITIAL_PROMPTS.get(language or ""), cfg=self.ai
+            )
+            if payload is not None:
+                t = transcript_from_api(payload, language)
+                if t.words:
+                    return t
+            logger.info("API transcription unavailable; using local faster-whisper.")
+
+        loop = asyncio.get_running_loop()
+        last_sent = [0.0]
+
+        def report_sync(frac: float) -> None:
+            if progress and frac - last_sent[0] >= 0.1:
+                last_sent[0] = frac
+                asyncio.run_coroutine_threadsafe(self._report(progress, "transcribe", frac), loop)
+
+        return await asyncio.to_thread(_transcribe_sync, audio_wav, self.settings, language, duration, report_sync)
+
+    async def _semantic_removals(self, sentences: list[Sentence], language: str | None) -> set[int]:
+        remove: set[int] | None = None
+        if self.key_manager.has_keys:
+            remove = await plan_semantic_cuts([s.text for s in sentences], language=language, cfg=self.ai)
+            if remove is not None:
+                remove = cap_removals(sentences, remove)
+        if remove is None:
+            remove = cap_removals(sentences, find_retakes_local(sentences))
+        return remove
+
+    async def _correct_words(self, words: list[Word], language: str | None) -> list[Word]:
+        """AI subtitle correction sentence by sentence, timing preserved via alignment."""
+        if not words or not self.key_manager.has_keys:
+            return words
+        sentences = split_sentences(words)
+        corrected = await correct_subtitle_lines([s.text for s in sentences], language=language, cfg=self.ai)
+        out: list[Word] = []
+        for sent, text in zip(sentences, corrected):
+            out.extend(apply_text_corrections(list(sent.words), text) if text != sent.text else sent.words)
+        if language == "uz":
+            out = [Word(w.start, w.end, uz_cyr_to_lat(w.text)) for w in out]
+        return out
 
     async def _process_impl(
         self,
@@ -433,118 +1569,218 @@ class VideoEditor:
         job_id: int,
         input_path: Path,
         job_dir: Path,
-        style_key: str,
+        options: EditOptions,
+        progress: ProgressCallback | None,
     ) -> EditResult:
-        style = get_style(style_key)
-        probe = await probe_video(input_path)
-
+        probe = await probe_video(input_path, self.settings.ffprobe_bin)
         if probe.duration_sec <= 0:
             raise RuntimeError("Could not determine video duration.")
-        if probe.duration_sec > self.settings.max_duration_sec:
+        if probe.duration_sec > self.settings.max_duration_sec + 1:
             raise ValueError(
-                f"Video duration {probe.duration_sec:.1f}s exceeds limit of "
-                f"{self.settings.max_duration_sec}s."
+                f"Video duration {probe.duration_sec:.1f}s exceeds limit of {self.settings.max_duration_sec}s."
             )
 
-        keep_intervals: list[tuple[float, float]] = [(0.0, probe.duration_sec)]
-        remapped_cues: list[SubtitleCue] = []
+        style = options.caption_style
+        profile = options.cut_profile
+        notes: list[str] = []
+        keep: list[tuple[float, float]] = [(0.0, probe.duration_sec)]
+        words: list[Word] = []
+        language: str | None = None
+        transcript: Transcript | None = None
+        removed_sentences = 0
 
-        if probe.has_audio:
+        needs_speech = probe.has_audio and (
+            profile.enabled or style.mode != "none" or options.srt or options.hook
+        )
+        if needs_speech:
+            await self._report(progress, "audio", 0.0)
             audio_wav = job_dir / "audio.wav"
             rc, _out, err = await _run_subprocess(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-i",
-                    str(input_path),
-                    "-vn",
-                    "-ac",
-                    "1",
-                    "-ar",
-                    "16000",
-                    "-c:a",
-                    "pcm_s16le",
-                    str(audio_wav),
-                ]
+                [self.settings.ffmpeg_bin, "-y", "-i", str(input_path), "-vn", "-ac", "1",
+                 "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le", str(audio_wav)]
             )
             if rc != 0:
-                raise RuntimeError(f"Audio extraction failed: {err.strip()}")
+                raise RuntimeError(f"Audio extraction failed: {err.strip()[-300:]}")
 
-            speech_intervals, raw_cues = await asyncio.to_thread(
-                _transcribe_sync,
-                audio_wav,
-                self.settings,
+            await self._report(progress, "transcribe", 0.0)
+            lang_arg = None if options.language == "auto" else options.language
+            lang_arg = lang_arg or self.settings.whisper_language
+            transcript = await self._transcribe(audio_wav, lang_arg, probe.duration_sec, progress)
+            language = transcript.language
+            await self._report(progress, "analyze", 0.0)
+
+            # Fine speech map (Silero VAD refined by energy) drives both cutting and timing.
+            audio = await asyncio.to_thread(load_wav_mono, audio_wav)
+            env = await asyncio.to_thread(energy_envelope_db, audio)
+            vad = await asyncio.to_thread(detect_speech_vad, audio)
+            speech = refine_with_energy(vad, env) if vad is not None else None
+
+            all_words = transcript.words
+            if speech:
+                all_words = snap_words_to_speech(all_words, speech)
+            cut_spans: list[tuple[float, float]] = []
+            if options.fillers:
+                cut_spans += [(w.start - 0.03, w.end + 0.03) for w in all_words if is_filler(w.text)]
+                all_words = [w for w in all_words if not is_filler(w.text)]
+                verbal = set(find_verbal_fillers(all_words))
+                if verbal:
+                    logger.info("job_id=%d drops %d verbal filler(s): %s", job_id, len(verbal),
+                                [all_words[i].text for i in sorted(verbal)])
+                    cut_spans += [(all_words[i].start - 0.02, all_words[i].end + 0.02) for i in verbal]
+                    all_words = [w for i, w in enumerate(all_words) if i not in verbal]
+
+            if profile.enabled and options.smart_cut and all_words:
+                # 1) phrase repeated right away -> earlier copy is the abandoned take
+                for i1, i2 in find_repeated_phrases(all_words):
+                    span = all_words[i1:i2]
+                    cut_spans.append((span[0].start - 0.02, span[-1].end + 0.02))
+                    removed_sentences += 1
+                    logger.info("job_id=%d drops repeated phrase: %r", job_id, " ".join(w.text for w in span))
+                    all_words = all_words[:i1] + [None] * (i2 - i1) + all_words[i2:]  # type: ignore[list-item]
+                all_words = [w for w in all_words if w is not None]
+                # 2) whole sentences: retakes, false starts, off-script talk (AI or heuristic)
+                sentences = split_sentences(all_words)
+                remove = await self._semantic_removals(sentences, language)
+                if remove:
+                    removed_sentences += len(remove)
+                    for i in sorted(remove):
+                        sent = sentences[i]
+                        cut_spans.append((sent.start - 0.02, sent.end + 0.02))
+                        logger.info("job_id=%d drops sentence: %r", job_id, sent.text)
+                    drop_ids = {id(w) for i in remove for w in sentences[i].words}
+                    all_words = [w for w in all_words if id(w) not in drop_ids]
+
+            if profile.enabled:
+                if speech is None:
+                    speech = [(w.start, w.end) for w in transcript.words] or [
+                        (s, e) for s, e, _t in transcript.segments
+                    ]
+                elif options.fillers and transcript.words:
+                    # Whisper usually skips "eee"/"mmm": short VAD blobs with no word are fillers.
+                    for s, e in speech:
+                        if e - s < 1.0 and not any(w.start < e and w.end > s for w in transcript.words):
+                            cut_spans.append((s, e))
+                keep = compute_keep_intervals(speech, probe.duration_sec, profile, cut_spans)
+                keep = snap_to_frames(keep, probe.fps, probe.duration_sec) or [(0.0, probe.duration_sec)]
+            source_words = all_words
+            words = remap_words(all_words, keep)
+        else:
+            source_words = []
+
+        edited_duration = sum(e - s for s, e in keep)
+
+        if words and (style.mode != "none" or options.srt):
+            words = await self._correct_words(words, language)
+        cues = build_cues(words, style, edited_duration)
+
+        title: str | None = None
+        post_caption: str | None = None
+        if options.hook:
+            if not self.key_manager.has_keys:
+                notes.append("Hook uchun API kalit sozlanmagan (API_KEYS).")
+            elif words:
+                hook = await generate_hook(" ".join(w.text for w in words), language=language, cfg=self.ai)
+                if hook:
+                    title, post_caption = hook
+
+        ass_name: str | None = None
+        w, h = options.frame_size
+        if (cues and style.mode != "none") or title:
+            ass_name = "captions.ass"
+            write_ass_subtitles(
+                cues if style.mode != "none" else [],
                 style,
+                job_dir / ass_name,
+                width=w,
+                height=h,
+                position=options.position,
+                title=title,
+                title_duration=min(3.2, edited_duration),
             )
-            keep_intervals = compute_keep_intervals(speech_intervals, probe.duration_sec, style)
-            remapped_cues = remap_cues(raw_cues, keep_intervals)
 
-            if remapped_cues:
-                polished_texts = await polish_subtitle_lines(
-                    [c.text for c in remapped_cues],
-                    key_manager=self.key_manager,
-                    api_base_url=self.settings.llm_api_base_url,
-                    model=self.settings.llm_model,
-                    timeout_sec=self.settings.llm_timeout_sec,
-                )
-                remapped_cues = [
-                    SubtitleCue(start=c.start, end=c.end, text=t)
-                    for c, t in zip(remapped_cues, polished_texts)
-                ]
+        srt_path: Path | None = None
+        if options.srt and words:
+            srt_path = job_dir / f"subtitles_{job_id}.srt"
+            write_srt(build_cues(words, CaptionStyleForSrt, edited_duration), srt_path)
 
-        ass_path: Path | None = None
-        if remapped_cues:
-            ass_path = job_dir / "subtitles.ass"
-            write_ass_subtitles(remapped_cues, style, ass_path)
-
-        filter_complex, v_label, a_label = _build_ffmpeg_filtergraph(
-            probe=probe,
-            keep_intervals=keep_intervals,
-            ass_path=ass_path,
+        pieces = plan_pieces(keep, source_words, zoom=options.zoom, fps=probe.fps)
+        if self._framing_matters(probe, options):
+            track = await detect_face_track(input_path, probe, self.settings.ffmpeg_bin)
+            if track:
+                pieces = [replace(p, center=subject_center(track, p.start, p.end)) for p in pieces]
+                logger.info("job_id=%d face tracked: %d samples, centre=%s", job_id, len(track),
+                            tuple(round(v, 2) for v in subject_center(track) or ()))
+        filter_complex, v_label, a_label = build_filtergraph(
+            probe=probe, pieces=pieces, options=options, ass_name=ass_name, fonts_dir=self._fonts_dir_rel(job_dir)
         )
 
         output_path = job_dir / f"edited_{job_id}.mp4"
-        ffmpeg_cmd = [
-            "ffmpeg",
-            "-y",
-            "-threads",
-            str(self.settings.ffmpeg_threads),
-            "-i",
-            str(input_path),
-            "-filter_complex",
-            filter_complex,
-            "-map",
-            v_label,
+        vkbps = video_bitrate_kbps(edited_duration, self.settings.max_output_mb)
+        cmd = [
+            self.settings.ffmpeg_bin, "-y", "-hide_banner", "-nostats", "-progress", "pipe:1",
+            "-i", str(input_path),
+            "-filter_complex", filter_complex,
+            "-filter_complex_threads", str(self.settings.ffmpeg_threads),
+            "-map", v_label,
         ]
         if a_label:
-            ffmpeg_cmd.extend(["-map", a_label, "-c:a", "aac", "-b:a", "128k"])
+            cmd += ["-map", a_label, "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
         else:
-            ffmpeg_cmd.append("-an")
+            cmd += ["-an"]
+        cmd += [
+            "-c:v", "libx264", "-preset", self.settings.ffmpeg_preset,
+            "-crf", str(self.settings.video_crf), "-profile:v", "high",
+            "-maxrate", f"{vkbps}k", "-bufsize", f"{vkbps * 2}k",
+            "-threads", str(self.settings.ffmpeg_threads),
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            str(output_path),
+        ]
 
-        ffmpeg_cmd.extend(
-            [
-                "-c:v",
-                "libx264",
-                "-preset",
-                self.settings.ffmpeg_preset,
-                "-crf",
-                "23",
-                "-pix_fmt",
-                "yuv420p",
-                "-movflags",
-                "+faststart",
-                str(output_path),
-            ]
-        )
+        await self._report(progress, "render", 0.0)
 
-        rc, _out, err = await _run_subprocess(ffmpeg_cmd)
+        async def on_render(frac: float) -> None:
+            await self._report(progress, "render", frac)
+
+        rc, err = await _run_ffmpeg_with_progress(cmd, total_sec=edited_duration, cwd=job_dir, on_progress=on_render)
         if rc != 0 or not output_path.exists():
-            raise RuntimeError(f"FFmpeg render failed (rc={rc}): {err.strip()[-500:]}")
+            raise RuntimeError(f"FFmpeg render failed (rc={rc}): {err.strip()[-800:]}")
 
-        edited_duration = sum(end - start for start, end in keep_intervals)
+        logger.info(
+            "job_id=%d rendered: %.1fs -> %.1fs pieces=%d cuts=%d retakes=%d cues=%d lang=%s backend=%s",
+            job_id, probe.duration_sec, edited_duration, len(pieces), max(0, len(keep) - 1),
+            removed_sentences, len(cues), language, transcript.backend if transcript else "-",
+        )
         return EditResult(
             output_path=output_path,
             original_duration_sec=probe.duration_sec,
             edited_duration_sec=edited_duration,
-            subtitle_count=len(remapped_cues),
+            subtitle_count=len(cues) if style.mode != "none" else 0,
+            cut_count=max(0, len(keep) - 1),
+            width=w,
+            height=h,
+            language=language,
+            srt_path=srt_path,
+            post_caption=post_caption,
+            notes=notes,
+            removed_sentences=removed_sentences,
         )
+
+    @staticmethod
+    def _framing_matters(probe: VideoProbe, options: EditOptions) -> bool:
+        """Face tracking only pays off when we zoom or the crop throws away part of the frame."""
+        if options.zoom:
+            return True
+        if not (probe.width and probe.height):
+            return False
+        w, h = options.frame_size
+        src_ar, dst_ar = probe.width / probe.height, w / h
+        return src_ar <= dst_ar * 1.3 and abs(src_ar - dst_ar) / dst_ar > 0.03
+
+    def _fonts_dir_rel(self, job_dir: Path) -> str | None:
+        fonts = self.settings.fonts_dir.resolve()
+        if not fonts.is_dir():
+            return None
+        try:
+            return os.path.relpath(fonts, job_dir)
+        except ValueError:  # different drive on Windows
+            return str(fonts)
