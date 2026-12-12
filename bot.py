@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import html
 import logging
 import math
 import secrets
@@ -40,7 +41,7 @@ from i18n import (
     summary,
     t,
 )
-from key_manager import KeyManager
+from ai_router import AiRouter
 from styles import (
     CAPTION_STYLES,
     CUT_PROFILES,
@@ -230,6 +231,7 @@ def create_router(
     settings: Settings,
     pending: dict[str, PendingSelection],
     has_ai: bool = False,
+    ai: AiRouter | None = None,
 ) -> Router:
     """Create the main aiogram Router with command, video, and callback handlers."""
     router = Router()
@@ -358,6 +360,16 @@ def create_router(
             f"• total: <code>{stats['total']}</code>",
             parse_mode="HTML",
         )
+
+    @router.message(Command("ai"))
+    async def cmd_ai(message: Message) -> None:
+        """Admin view of providers, model chains, startup check, cache hits and token use."""
+        user_id = message.from_user.id if message.from_user else 0
+        if not settings.admin_ids or user_id not in settings.admin_ids:
+            await message.answer(t(await _lang(message.from_user), "admin_only"))
+            return
+        text = ai.status_text() if ai is not None else "AI layer not initialised."
+        await message.answer(f"<pre>{html.escape(text)[:3900]}</pre>", parse_mode="HTML")
 
     @router.message(F.video | F.video_note | (F.document & F.document.mime_type.startswith("video/")))
     async def handle_video(message: Message) -> None:
@@ -580,8 +592,8 @@ async def main() -> None:
     await db.connect()
     await db.recover_stale_processing_jobs()
 
-    key_manager = KeyManager(settings.api_keys, cooldown_sec=settings.key_cooldown_sec)
-    editor = VideoEditor(settings=settings, key_manager=key_manager)
+    ai = AiRouter(settings.ai)
+    editor = VideoEditor(settings=settings, ai=ai)
 
     session = None
     if settings.bot_api_url:
@@ -597,7 +609,17 @@ async def main() -> None:
 
     dp = Dispatcher()
     pending: dict[str, PendingSelection] = {}
-    dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=key_manager.has_keys))
+    async def notify_admins(text: str) -> None:
+        for admin_id in settings.admin_ids:
+            with contextlib.suppress(Exception):
+                await bot.send_message(admin_id, text[:4000])
+
+    ai.set_notifier(notify_admins)
+    if ai.providers and settings.ai.check_models:
+        # Catch retired or misspelled models now instead of failing silently on every video.
+        await ai.verify_models()
+
+    dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai))
 
     await set_bot_commands(bot)
 
@@ -608,8 +630,8 @@ async def main() -> None:
             "Bot API server (see README) to accept files up to 2 GB.", settings.max_file_mb,
         )
     logger.info(
-        "Bot polling started (AI keys: %d, transcribe=%s, ffmpeg=%s).",
-        len(settings.api_keys), settings.transcribe_backend, settings.ffmpeg_bin,
+        "Bot polling started (AI providers: %s, transcribe=%s, ffmpeg=%s).",
+        ", ".join(ai.providers) or "none", settings.transcribe_backend, settings.ffmpeg_bin,
     )
     try:
         await dp.start_polling(bot)

@@ -11,7 +11,7 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 - Spoken fillers that are also real words ("haligi", "anu", "anaqa", "xullas", "ну", "короче") are cut only
   when the speaker hesitates: the word stands alone between pauses or is doubled. "Anu odam keldi" stays.
 - **Meaning-aware cuts:** immediately repeated phrases and retaken sentences drop the earlier take; with
-  `API_KEYS` an LLM also removes false starts and off-script talk ("is it recording?", "qaytadan").
+  an AI provider key an LLM also removes false starts and off-script talk ("is it recording?", "qaytadan").
   Plans that would delete over 40% of the speech are rejected.
 - Cut points snapped to the frame grid (no A/V drift), 15 ms audio fades at every cut (no clicks).
 - Optional punch-in zoom on cuts and sentence starts that hides jump cuts.
@@ -22,7 +22,7 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 - Captions are built *after* cutting from per-word timestamps, which are tightened to the voiced audio.
 - Styles: karaoke (active word lights up), single big word, clean phrases, boxed. Montserrat font bundled (OFL).
 - Whisper hallucination filter ("Субтитры сделал…", "thanks for watching"), Uzbek Cyrillic → Latin.
-- With `API_KEYS`: cloud `whisper-large-v3` transcription and LLM spelling/punctuation fixes, aligned back
+- With an AI provider key: cloud `whisper-large-v3` transcription and LLM spelling/punctuation fixes, aligned back
   onto word timings with difflib so the text never drifts.
 - Optional `.srt` export and AI hook title + ready-to-post caption. Multi-line hook titles and boxed
   captions get one even background box (libass >= 0.17; older libass draws an outline instead).
@@ -38,6 +38,12 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 - Persistent SQLite queue with one sequential worker, rate limits and crash recovery; API key rotation with
   cooldown and full local fallback.
 
+**AI: many providers, one config, low cost** (see *AI providers* below)
+- Groq, Gemini, Mistral, OpenRouter, OpenAI or any OpenAI-compatible API, each with its own rotated keys.
+- Per-job model chains with automatic fallback when a model is retired, rate-limited or answers badly.
+- Startup check of every model, admin alerts in Telegram instead of silent failures, `/ai` status command.
+- One AI request per video (cuts + subtitle fixes + hook), disk cache for transcripts and answers.
+
 ## Project Structure
 
 ```text
@@ -47,7 +53,9 @@ editorbot/
 ├── editor.py         # VAD/energy cutting, retake removal, word-synced ASS captions, FFmpeg render
 ├── styles.py         # Cut profiles, caption styles, formats, EditOptions and presets
 ├── db.py             # Async SQLite queue, rate-limiting, queue stats, crash recovery
-├── key_manager.py    # Key rotation + AI: cloud transcription, semantic cuts, subtitle fixes, hooks
+├── ai_router.py      # Providers, per-job model chains, fallback, model check, alerts, cache, usage
+├── ai_tasks.py       # AI jobs: cloud transcription, one-call edit (cuts + subtitle fixes + hook)
+├── key_manager.py    # Per-provider API key rotation and shared error types
 ├── fonts/            # Montserrat (SIL OFL) used for captions
 ├── models/           # YuNet face detector (MIT, OpenCV Zoo) for face-aware framing
 ├── config.py         # .env loader, Settings dataclass, rotating file + console logging
@@ -65,7 +73,8 @@ editorbot/
    - **macOS:** `brew install ffmpeg-full` (the plain `ffmpeg` formula has no libass; the bot auto-detects ffmpeg-full)
    - **Windows:** `winget install Gyan.FFmpeg` (restart terminal after install)
    The bot logs an error at startup if the `ass` filter is missing.
-3. **Recommended:** free Groq API key(s) in `API_KEYS` for accurate transcription and AI editing.
+3. **Recommended:** at least one AI provider key (free Groq key in `GROQ_API_KEYS` is enough) for accurate
+   transcription and AI editing. More providers = more free quota and automatic fallback.
 
 ## Setup
 
@@ -80,7 +89,7 @@ pip install -r requirements.txt
 
 # 3. Configure environment
 cp .env.example .env
-# Edit .env and set BOT_TOKEN (and optionally API_KEYS, ADMIN_IDS, WHISPER_LANGUAGE)
+# Edit .env and set BOT_TOKEN (and optionally GROQ_API_KEYS / other AI keys, ADMIN_IDS, WHISPER_LANGUAGE)
 ```
 
 ## Running the Bot
@@ -163,3 +172,29 @@ nssm start editorbot
 ```
 
 Logs are written to `logs/bot.log` (rotating 5 MB × 5 files) and stdout.
+
+
+## AI providers
+
+All AI settings are in `.env` (see `.env.example`).
+
+1. **Keys.** Put keys in `GROQ_API_KEYS`, `GEMINI_API_KEYS`, `MISTRAL_API_KEYS`, `OPENROUTER_API_KEYS`,
+   `OPENAI_API_KEYS` (comma-separated; several keys of one provider are rotated). Any other
+   OpenAI-compatible API: `AI_PROVIDER_<NAME>_URL=https://...` plus `<NAME>_API_KEYS`.
+2. **Chains.** `AI_TRANSCRIBE`, `AI_EDIT`, `AI_LIGHT` list `provider:model` entries tried in order.
+   Providers without keys are skipped. Extra request fields: `groq:openai/gpt-oss-120b?reasoning_effort=medium`.
+3. **Checks.** At start the bot lists each provider's models, skips the missing ones and tells the
+   admins. A model retired later is switched off at its first error and reported. `/ai` shows the
+   chains, cache hits and tokens used per model.
+
+**What it costs.** Chat models only read the transcript text, never video frames or audio, and all
+text jobs of one video go in one request. For one minute of speech (about 150 words):
+
+| Step | Model (default) | Tokens / audio | Paid price | Free tier |
+|---|---|---|---|---|
+| Transcription | Groq `whisper-large-v3` | 1 min audio | about $0.0019 | yes |
+| Edit (cuts + subtitle fixes + hook) | Groq `openai/gpt-oss-120b`, low reasoning | ~1,000 in + ~900 out | about $0.001 | yes |
+| Same video sent again | cache | 0 | $0 | - |
+
+So about **$0.003 per minute of video** at Groq's paid prices, and $0 within free-tier limits.
+Prices from Groq's model page (Dec 2026); they change, check before relying on them.

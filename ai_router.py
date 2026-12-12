@@ -1,0 +1,666 @@
+"""Provider-agnostic AI layer.
+
+One place decides which provider and model does each AI job:
+
+* **Providers** are OpenAI-compatible HTTP APIs (Groq, Gemini, Mistral, OpenRouter, OpenAI, or
+  any other one added with two env vars). Each provider has its own keys, rotated by
+  `KeyManager`.
+* **Chains** list, per job, the models to try in order (`provider:model`). When a model is
+  retired, rate-limited or returns garbage, the next one is tried; when all fail the bot
+  falls back to local processing, so a video is always produced.
+* A **startup check** asks every provider which models it serves and drops chain entries
+  that do not exist, so a retired model is caught at start instead of failing silently.
+* **Alerts**: retired models, rejected keys and jobs where every model failed are logged
+  as errors and sent to the Telegram admins (rate-limited).
+* **Efficiency**: responses are cached on disk (same audio/transcript => no new call),
+  requests are deterministic (temperature 0) and bounded (`max_tokens`), reasoning models
+  run at low effort, and token usage is counted per model (`/ai` admin command).
+
+Only text is ever sent to chat models (the transcript), never video frames.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+import sqlite3
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from key_manager import (
+    JsonModeUnsupportedError,
+    KeyManager,
+    KeysExhaustedError,
+    ModelUnavailableError,
+    ParamUnsupportedError,
+    PermanentApiError,
+    RetryableKeyError,
+    _parse_json_loose,
+)
+
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Defaults
+# ---------------------------------------------------------------------------
+
+# Base URLs of providers the bot knows by name. Others: AI_PROVIDER_<NAME>_URL=...
+KNOWN_PROVIDERS: dict[str, str] = {
+    "groq": "https://api.groq.com/openai/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "mistral": "https://api.mistral.ai/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
+    "openai": "https://api.openai.com/v1",
+}
+
+# Jobs:
+#   transcribe - speech to text with word timestamps (falls back to local faster-whisper)
+#   edit       - one call per video: retake/false-start cuts + subtitle fixes + hook
+#   light      - small jobs that need no strong model (hook alone)
+# Cheapest capable model first. Entries whose provider has no keys are skipped, and the
+# startup check removes models a provider no longer serves.
+DEFAULT_CHAINS: dict[str, str] = {
+    "transcribe": "groq:whisper-large-v3,groq:whisper-large-v3-turbo",
+    "edit": (
+        "groq:openai/gpt-oss-120b,gemini:gemini-3.5-flash-lite,"
+        "mistral:mistral-small-latest,openrouter:openai/gpt-oss-120b"
+    ),
+    "light": (
+        "groq:openai/gpt-oss-20b,gemini:gemini-3.5-flash-lite,"
+        "mistral:mistral-small-latest,openrouter:openai/gpt-oss-20b"
+    ),
+}
+JOBS = tuple(DEFAULT_CHAINS)
+
+
+def default_params(provider: str, model: str) -> dict[str, Any]:
+    """Extra request fields that keep reasoning models cheap. Override with `?key=value`."""
+    m = model.lower()
+    if provider == "groq" and "gpt-oss" in m:
+        return {"reasoning_effort": "low", "include_reasoning": False}
+    if provider == "openrouter" and "gpt-oss" in m:
+        return {"reasoning": {"effort": "low", "exclude": True}}
+    if provider == "gemini" and "gemini" in m:
+        return {"reasoning_effort": "low"}
+    if provider == "mistral" and "mistral-small" in m:
+        return {"reasoning_effort": "none"}  # Small 4 is hybrid; plain answers are enough here
+    return {}
+
+
+# ---------------------------------------------------------------------------
+# Chains
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ModelRef:
+    provider: str
+    model: str
+    params: dict[str, Any] = field(default_factory=dict)
+    dead_reason: str | None = None  # set when the provider does not serve the model
+    json_mode: bool = True
+    token_field: str = "max_tokens"  # becomes max_completion_tokens if the model asks for it
+    send_temperature: bool = True
+
+    def adapt(self, error_text: str) -> bool:
+        """Drop or rename the request field an error complains about. True if anything changed."""
+        low = error_text.lower()
+        if self.token_field == "max_tokens" and "max_completion_tokens" in low:
+            self.token_field = "max_completion_tokens"
+            return True
+        for key in list(self.params):
+            if key.lower() in low:
+                self.params.pop(key)
+                return True
+        if self.send_temperature and "temperature" in low:
+            self.send_temperature = False
+            return True
+        return False
+
+    @property
+    def label(self) -> str:
+        return f"{self.provider}:{self.model}"
+
+
+def _coerce(value: str) -> Any:
+    low = value.lower()
+    if low in ("true", "false"):
+        return low == "true"
+    for cast in (int, float):
+        try:
+            return cast(value)
+        except ValueError:
+            pass
+    return value
+
+
+def parse_chain(spec: str, known: set[str] | None = None) -> list[ModelRef]:
+    """Parse `provider:model[?k=v&k=v], ...` (model ids may contain ':' and '/')."""
+    refs: list[ModelRef] = []
+    seen: set[str] = set()
+    for raw in spec.split(","):
+        item = raw.strip()
+        if not item or ":" not in item:
+            if item:
+                logger.warning("Ignoring AI chain entry %r: expected provider:model.", item)
+            continue
+        provider, rest = item.split(":", 1)
+        provider = provider.strip().lower()
+        model, _, query = rest.strip().partition("?")
+        model = model.strip()
+        if not model:
+            continue
+        if known is not None and provider not in known:
+            logger.warning("AI chain entry %r names an unknown provider %r.", item, provider)
+        params = default_params(provider, model)
+        for pair in filter(None, query.split("&")):
+            k, _, v = pair.partition("=")
+            if k.strip():
+                params[k.strip()] = _coerce(v.strip())
+        ref = ModelRef(provider, model, params)
+        if ref.label not in seen:
+            seen.add(ref.label)
+            refs.append(ref)
+    return refs
+
+
+# ---------------------------------------------------------------------------
+# HTTP transport (httpx is imported lazily so the routing logic is testable without it)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class HttpResponse:
+    status: int
+    text: str
+
+    def json(self) -> Any:
+        return json.loads(self.text)
+
+
+class Transport(Protocol):
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        json_body: Any = None,
+        data: Any = None,
+        files: Any = None,
+        timeout: float,
+    ) -> HttpResponse: ...
+
+
+class HttpxTransport:
+    """Real network transport. Network failures become `RetryableKeyError`."""
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        json_body: Any = None,
+        data: Any = None,
+        files: Any = None,
+        timeout: float,
+    ) -> HttpResponse:
+        import httpx
+
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.request(method, url, headers=dict(headers), json=json_body, data=data, files=files)
+        except httpx.HTTPError as exc:
+            raise RetryableKeyError(f"network: {type(exc).__name__}: {exc}") from exc
+        return HttpResponse(resp.status_code, resp.text)
+
+
+_MODEL_GONE = re.compile(
+    r"decommission|model_not_found|model_decommissioned|no such model|unknown model|invalid model"
+    r"|model\W.{0,60}(not found|does not exist|no longer|not available|deprecated|retired|not supported)",
+    re.IGNORECASE | re.DOTALL,
+)
+_JSON_MODE = re.compile(r"response_format|json_object|json mode", re.IGNORECASE)
+_PARAM_REJECTED = re.compile(
+    r"(unsupported|not supported|unknown|unrecognized|not permitted|not allowed|does not support"
+    r"|only the default|extra inputs|invalid)\W.{0,80}?"
+    r"(parameter|argument|field|property|max_tokens|temperature|reasoning|include_reasoning)"
+    r"|(parameter|argument|field|property|max_tokens|temperature|reasoning)\W.{0,80}?"
+    r"(unsupported|not supported|unknown|unrecognized|not permitted|not allowed|does not support|only the default)",
+    re.IGNORECASE | re.DOTALL,
+)
+_BAD_KEY = re.compile(r"api[ _-]?key\W.{0,40}(not valid|invalid|expired)|invalid[ _]api[ _]key|API_KEY_INVALID",
+                      re.IGNORECASE | re.DOTALL)
+
+
+def classify_response(resp: HttpResponse) -> None:
+    """Raise the error type that tells the router what to try next."""
+    status, text = resp.status, resp.text[:600]
+    if 200 <= status < 300:
+        return
+    if status in (401, 402, 403, 408, 409, 429) or status >= 500:
+        raise RetryableKeyError(f"HTTP {status}: {text[:160]}", status_code=status)
+    if status == 400 and _BAD_KEY.search(text):  # Gemini answers a bad key with 400, not 401
+        raise RetryableKeyError(f"HTTP 401 (bad key, sent as 400): {text[:160]}", status_code=401)
+    if status in (400, 404, 422) and _JSON_MODE.search(text):
+        raise JsonModeUnsupportedError(f"HTTP {status}: {text[:200]}")
+    if status in (400, 422) and _PARAM_REJECTED.search(text):
+        raise ParamUnsupportedError(f"HTTP {status}: {text[:300]}")
+    if status == 404 or _MODEL_GONE.search(text):
+        raise ModelUnavailableError(f"HTTP {status}: {text[:200]}")
+    raise PermanentApiError(f"HTTP {status}: {text[:200]}")
+
+
+# ---------------------------------------------------------------------------
+# Cache
+# ---------------------------------------------------------------------------
+
+
+class ResponseCache:
+    """Small SQLite key/value cache for AI answers and transcripts (`AI_CACHE_DAYS=0` disables)."""
+
+    def __init__(self, path: Path | None, ttl_days: float) -> None:
+        self.path = path
+        self.ttl = ttl_days * 86400
+        self.enabled = bool(path) and ttl_days > 0
+        self._ready = False
+
+    def _connect(self) -> sqlite3.Connection:
+        assert self.path is not None
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.path, timeout=5)
+        if not self._ready:
+            conn.execute("CREATE TABLE IF NOT EXISTS cache (k TEXT PRIMARY KEY, v TEXT, ts REAL)")
+            conn.execute("DELETE FROM cache WHERE ts < ?", (time.time() - self.ttl,))
+            conn.commit()
+            self._ready = True
+        return conn
+
+    def _get(self, key: str) -> Any:
+        with self._connect() as conn:
+            row = conn.execute("SELECT v, ts FROM cache WHERE k = ?", (key,)).fetchone()
+        if not row or row[1] < time.time() - self.ttl:
+            return None
+        return json.loads(row[0])
+
+    def _set(self, key: str, value: Any) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO cache (k, v, ts) VALUES (?, ?, ?)",
+                (key, json.dumps(value, ensure_ascii=False), time.time()),
+            )
+
+    async def get(self, key: str) -> Any:
+        if not self.enabled:
+            return None
+        try:
+            return await asyncio.to_thread(self._get, key)
+        except Exception:
+            logger.warning("AI cache read failed", exc_info=True)
+            return None
+
+    async def set(self, key: str, value: Any) -> None:
+        if not self.enabled or value is None:
+            return
+        try:
+            await asyncio.to_thread(self._set, key, value)
+        except Exception:
+            logger.warning("AI cache write failed", exc_info=True)
+
+
+def cache_key(*parts: Any) -> str:
+    h = hashlib.sha256()
+    for part in parts:
+        h.update(part if isinstance(part, bytes) else str(part).encode("utf-8"))
+        h.update(b"\x1f")
+    return h.hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Router
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Provider:
+    name: str
+    base_url: str
+    keys: KeyManager
+
+
+@dataclass
+class ModelStats:
+    calls: int = 0
+    ok: int = 0
+    failed: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    audio_sec: float = 0.0
+
+
+Notifier = Callable[[str], Awaitable[None]]
+
+
+@dataclass
+class AiSettings:
+    """Everything the router needs, already parsed (see `config.load_settings`)."""
+
+    provider_urls: dict[str, str] = field(default_factory=dict)
+    provider_keys: dict[str, list[str]] = field(default_factory=dict)
+    chains: dict[str, str] = field(default_factory=dict)
+    timeout_sec: float = 25.0
+    key_cooldown_sec: int = 120
+    cache_path: Path | None = Path("data/ai_cache.db")
+    cache_days: float = 30.0
+    check_models: bool = True
+    alert_cooldown_sec: int = 3600
+
+
+class AiRouter:
+    def __init__(self, cfg: AiSettings, *, transport: Transport | None = None) -> None:
+        self.cfg = cfg
+        self.transport: Transport = transport or HttpxTransport()
+        self.cache = ResponseCache(cfg.cache_path, cfg.cache_days)
+        urls = {**KNOWN_PROVIDERS, **cfg.provider_urls}
+        self.providers: dict[str, Provider] = {}
+        for name, keys in cfg.provider_keys.items():
+            url = urls.get(name)
+            if not keys:
+                continue
+            if not url:
+                logger.warning("AI provider %r has keys but no URL (set AI_PROVIDER_%s_URL).", name, name.upper())
+                continue
+            self.providers[name] = Provider(name, url.rstrip("/"), KeyManager(keys, cooldown_sec=cfg.key_cooldown_sec))
+        known = set(urls)
+        self.chains: dict[str, list[ModelRef]] = {
+            job: parse_chain(cfg.chains.get(job) or DEFAULT_CHAINS[job], known) for job in JOBS
+        }
+        self.stats: dict[str, ModelStats] = {}
+        self.cache_hits = 0
+        self._notifier: Notifier | None = None
+        self._alerted: dict[str, float] = {}
+        self.last_check: str = ""
+
+    # -- status ---------------------------------------------------------------
+
+    def usable(self, job: str) -> list[ModelRef]:
+        return [r for r in self.chains.get(job, []) if r.dead_reason is None and r.provider in self.providers]
+
+    def enabled(self, job: str) -> bool:
+        return bool(self.usable(job))
+
+    @property
+    def has_any(self) -> bool:
+        return any(self.enabled(job) for job in ("edit", "light", "transcribe"))
+
+    def set_notifier(self, notifier: Notifier | None) -> None:
+        self._notifier = notifier
+
+    async def alert(self, key: str, text: str) -> None:
+        """Log an error and tell the admins, at most once per `alert_cooldown_sec` per key."""
+        logger.error("AI alert: %s", text)
+        now = time.monotonic()
+        if now - self._alerted.get(key, -1e18) < self.cfg.alert_cooldown_sec:
+            return
+        self._alerted[key] = now
+        if self._notifier is not None:
+            try:
+                await self._notifier(text)
+            except Exception:
+                logger.warning("Could not deliver AI alert", exc_info=True)
+
+    def _stat(self, ref: ModelRef) -> ModelStats:
+        return self.stats.setdefault(ref.label, ModelStats())
+
+    def status_text(self) -> str:
+        lines = ["AI status"]
+        lines.append("providers: " + (", ".join(
+            f"{p.name}({p.keys.available_count()}/{len(p.keys._states)} keys)" for p in self.providers.values()
+        ) or "none (local mode)"))
+        for job in JOBS:
+            parts = []
+            for ref in self.chains[job]:
+                if ref.provider not in self.providers:
+                    mark = "no key"
+                elif ref.dead_reason:
+                    mark = "OFF: " + ref.dead_reason
+                else:
+                    mark = "ok"
+                parts.append(f"{ref.label} [{mark}]")
+            lines.append(f"{job}: " + ("; ".join(parts) or "-"))
+        lines.append(f"cache hits: {self.cache_hits}")
+        for label, s in sorted(self.stats.items()):
+            lines.append(
+                f"{label}: {s.ok}/{s.calls} ok, {s.prompt_tokens} in + {s.completion_tokens} out tokens"
+                + (f", {s.audio_sec / 60:.1f} audio min" if s.audio_sec else "")
+            )
+        if self.last_check:
+            lines.append("startup check: " + self.last_check)
+        return "\n".join(lines)
+
+    # -- model check --------------------------------------------------------------
+
+    async def _list_models(self, provider: Provider) -> set[str]:
+        async def call(key: str) -> set[str]:
+            resp = await self.transport.request(
+                "GET", f"{provider.base_url}/models",
+                headers={"Authorization": f"Bearer {key}"}, timeout=min(10.0, self.cfg.timeout_sec),
+            )
+            classify_response(resp)
+            payload = resp.json()
+            items = payload.get("data", payload.get("models", [])) if isinstance(payload, dict) else payload
+            ids: set[str] = set()
+            for item in items or []:
+                if not isinstance(item, dict):
+                    continue
+                for name in [item.get("id"), item.get("name"), *(item.get("aliases") or [])]:
+                    if isinstance(name, str) and name:
+                        ids.add(name)
+                        ids.add(name.removeprefix("models/"))
+            return ids
+
+        return await provider.keys.run(call, task_name=f"list_models:{provider.name}")
+
+    async def verify_models(self) -> str:
+        """Ask each provider which models exist; switch off chain entries it does not serve."""
+        problems: list[str] = []
+        listed: dict[str, set[str] | None] = {}
+        providers = list(self.providers.values())
+        results = await asyncio.gather(*(self._list_models(p) for p in providers), return_exceptions=True)
+        for provider, result in zip(providers, results):
+            if isinstance(result, BaseException):  # cannot verify: keep its models, but say so
+                listed[provider.name] = None
+                problems.append(f"{provider.name}: could not list models ({result})")
+            else:
+                listed[provider.name] = result
+        for job in JOBS:
+            for ref in self.chains[job]:
+                ids = listed.get(ref.provider)
+                if ids and ref.model not in ids:
+                    ref.dead_reason = "not served by provider"
+                    problems.append(f"{ref.label} is not available (retired or misspelled), skipped for {job}")
+            if self.providers and not self.enabled(job):
+                problems.append(f"no working model for '{job}': this step runs locally")
+        summary = "; ".join(problems) if problems else "all configured models are available"
+        self.last_check = summary
+        if problems:
+            await self.alert("startup-check", "⚠️ AI startup check:\n• " + "\n• ".join(problems))
+        else:
+            logger.info("AI startup check: %s", summary)
+        return summary
+
+    async def _keys_failed(self, ref: ModelRef, exc: Exception) -> None:
+        if re.search(r"HTTP (401|403)", str(exc)):
+            await self.alert(
+                f"keys:{ref.provider}",
+                f"⚠️ {ref.provider} rejected every API key (HTTP 401/403). Check {ref.provider.upper()}_API_KEYS in .env.",
+            )
+
+    async def _model_gone(self, ref: ModelRef, job: str, exc: Exception) -> None:
+        ref.dead_reason = "retired or unknown"
+        await self.alert(
+            f"gone:{ref.label}",
+            f"⚠️ AI model {ref.label} is no longer available ({exc}). Using the next model for '{job}'. "
+            "Update the AI_* chain in .env.",
+        )
+
+    # -- chat -----------------------------------------------------------------
+
+    async def chat_json(
+        self, job: str, system: str, user: str, *, max_tokens: int = 1024, task_name: str | None = None
+    ) -> dict[str, Any] | None:
+        """One JSON answer from the first model in the job's chain that works; None if none does."""
+        name = task_name or job
+        refs = self.usable(job)
+        if not refs:
+            return None
+        key = cache_key("chat", job, system, user)
+        cached = await self.cache.get(key)
+        if isinstance(cached, dict):
+            self.cache_hits += 1
+            logger.info("AI %s served from cache.", name)
+            return cached
+        errors: list[str] = []
+        for ref in refs:
+            provider = self.providers[ref.provider]
+            stat = self._stat(ref)
+            for _attempt in range(5):  # retries only after dropping JSON mode or a rejected field
+                stat.calls += 1
+                try:
+                    data = await provider.keys.run(
+                        lambda k, r=ref: self._chat_once(provider, r, k, system, user, max_tokens), task_name=name
+                    )
+                except JsonModeUnsupportedError as exc:
+                    stat.failed += 1
+                    if ref.json_mode:
+                        ref.json_mode = False
+                        continue
+                    errors.append(f"{ref.label}: {exc}")
+                except ParamUnsupportedError as exc:
+                    stat.failed += 1
+                    if ref.adapt(str(exc)):
+                        logger.info("AI %s: adjusted request fields after: %s", ref.label, exc)
+                        continue
+                    errors.append(f"{ref.label}: {exc}")
+                except ModelUnavailableError as exc:
+                    stat.failed += 1
+                    errors.append(f"{ref.label}: gone")
+                    await self._model_gone(ref, job, exc)
+                except KeysExhaustedError as exc:
+                    stat.failed += 1
+                    errors.append(f"{ref.label}: {exc}")
+                    await self._keys_failed(ref, exc)
+                except PermanentApiError as exc:
+                    stat.failed += 1
+                    errors.append(f"{ref.label}: {exc}")
+                else:
+                    if data is not None:
+                        stat.ok += 1
+                        logger.info("AI %s answered by %s.", name, ref.label)
+                        await self.cache.set(key, data)
+                        return data
+                    stat.failed += 1
+                    errors.append(f"{ref.label}: unusable answer")
+                break
+        await self.alert(f"failed:{job}", f"⚠️ AI step '{name}' failed on every model, local fallback used: "
+                         + " | ".join(errors)[:900])
+        return None
+
+    async def _chat_once(
+        self, provider: Provider, ref: ModelRef, api_key: str, system: str, user: str, max_tokens: int
+    ) -> dict[str, Any] | None:
+        body: dict[str, Any] = {
+            "model": ref.model,
+            ref.token_field: max_tokens,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        }
+        if ref.send_temperature:
+            body["temperature"] = 0
+        if ref.json_mode:
+            body["response_format"] = {"type": "json_object"}
+        body.update(ref.params)
+        resp = await self.transport.request(
+            "POST", f"{provider.base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"}, json_body=body, timeout=self.cfg.timeout_sec,
+        )
+        classify_response(resp)
+        payload = resp.json()
+        usage = payload.get("usage") or {}
+        stat = self._stat(ref)
+        stat.prompt_tokens += int(usage.get("prompt_tokens") or 0)
+        stat.completion_tokens += int(usage.get("completion_tokens") or 0)
+        try:
+            content = payload["choices"][0]["message"].get("content") or ""
+        except (KeyError, IndexError, TypeError, AttributeError):
+            return None
+        return _parse_json_loose(content) if content else None
+
+    # -- transcription ------------------------------------------------------------
+
+    async def transcribe(
+        self, audio: bytes, filename: str, *, language: str | None, prompt: str | None
+    ) -> dict[str, Any] | None:
+        """`verbose_json` transcript with word timestamps from the first working model, or None."""
+        refs = self.usable("transcribe")
+        errors: list[str] = []
+        for ref in refs:
+            provider = self.providers[ref.provider]
+            stat = self._stat(ref)
+            stat.calls += 1
+
+            async def call(api_key: str, r: ModelRef = ref) -> dict[str, Any] | None:
+                fields: dict[str, Any] = {
+                    "model": r.model,
+                    "response_format": "verbose_json",
+                    "temperature": "0",
+                    "timestamp_granularities[]": ["word", "segment"],
+                    **{k: str(v) for k, v in r.params.items()},
+                }
+                if language:
+                    fields["language"] = language
+                if prompt:
+                    fields["prompt"] = prompt
+                resp = await self.transport.request(
+                    "POST", f"{provider.base_url}/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {api_key}"}, data=fields,
+                    files={"file": (filename, audio, "audio/wav")}, timeout=max(60.0, self.cfg.timeout_sec * 4),
+                )
+                classify_response(resp)
+                payload = resp.json()
+                return payload if isinstance(payload, dict) and payload.get("words") else None
+
+            try:
+                payload = await provider.keys.run(call, task_name="transcribe")
+            except ModelUnavailableError as exc:
+                stat.failed += 1
+                errors.append(f"{ref.label}: gone")
+                await self._model_gone(ref, "transcribe", exc)
+                continue
+            except KeysExhaustedError as exc:
+                stat.failed += 1
+                errors.append(f"{ref.label}: {exc}")
+                await self._keys_failed(ref, exc)
+                continue
+            except PermanentApiError as exc:
+                stat.failed += 1
+                errors.append(f"{ref.label}: {exc}")
+                continue
+            if payload is None:
+                stat.failed += 1
+                errors.append(f"{ref.label}: no word timestamps")
+                continue
+            stat.ok += 1
+            stat.audio_sec += float(payload.get("duration") or 0.0)
+            logger.info("Transcribed by %s.", ref.label)
+            return payload
+        if refs:
+            await self.alert("failed:transcribe", "⚠️ Cloud transcription failed on every model, local whisper used: "
+                             + " | ".join(errors)[:900])
+        return None

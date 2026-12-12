@@ -1,9 +1,8 @@
-"""AI helpers with multi-key rotation and safe local fallback.
+"""API key rotation and the error types shared by the AI layer.
 
-Everything here talks to an OpenAI-compatible API (Groq by default, which offers free
-`whisper-large-v3` transcription and Llama chat models). Every function degrades
-gracefully: if no keys are configured, all keys are rate-limited, or the answer is
-malformed, the caller gets a local fallback and the video is still produced.
+`KeyManager` rotates the keys of ONE provider: a key that hits a rate limit, quota or a
+transient error cools down and the next key is tried. Choosing between providers and
+models (fallback chains, retired models) is done one level up, in `ai_router.py`.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
-import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +32,25 @@ class RetryableKeyError(Exception):
 
 class PermanentApiError(Exception):
     """The request itself is bad (4xx other than auth/quota): other keys will not help."""
+
+
+class ModelUnavailableError(PermanentApiError):
+    """The model does not exist (anymore) on this provider: retired, renamed or never there."""
+
+
+class JsonModeUnsupportedError(PermanentApiError):
+    """The model rejected `response_format`; the same request can be retried without it."""
+
+
+class ParamUnsupportedError(PermanentApiError):
+    """The model rejected one request field (e.g. `temperature`, `max_tokens`, a reasoning flag).
+
+    The router drops or renames that field and retries the same model.
+    """
+
+
+class KeysExhaustedError(Exception):
+    """Every key of a provider failed with a retryable error or is cooling down."""
 
 
 @dataclass
@@ -95,19 +112,16 @@ class KeyManager:
             state.masked, self._cooldown_sec, reason, self.available_count(), len(self._states),
         )
 
-    async def execute_with_fallback(
-        self,
-        operation: Callable[[str], Awaitable[T]],
-        fallback: Callable[[], T],
-        *,
-        task_name: str = "llm_task",
-    ) -> T:
-        """Try available API keys in rotation; fall back locally if all keys are exhausted."""
-        if not self._states:
-            logger.debug("No API_KEYS configured for %s; using local fallback.", task_name)
-            return fallback()
+    async def run(self, operation: Callable[[str], Awaitable[T]], *, task_name: str = "llm_task") -> T:
+        """Try available keys in rotation.
 
+        Raises `PermanentApiError` (and subclasses) at once, since other keys will not help,
+        and `KeysExhaustedError` when every key failed or is cooling down.
+        """
+        if not self._states:
+            raise KeysExhaustedError("no keys configured")
         tried_indices: set[int] = set()
+        last_error = "all keys cooling down"
         while len(tried_indices) < len(self._states):
             state = self._next_available_state()
             if state is None or state.index in tried_indices:
@@ -116,70 +130,38 @@ class KeyManager:
             state.total_uses += 1
             try:
                 result = await operation(state.key)
-                logger.info("API %s succeeded for %s.", state.masked, task_name)
+                logger.debug("API %s succeeded for %s.", state.masked, task_name)
                 return result
-            except PermanentApiError as exc:
-                logger.warning("API request for %s rejected (%s); using local fallback.", task_name, exc)
-                return fallback()
+            except PermanentApiError:
+                raise
             except RetryableKeyError as exc:
-                self.mark_cooldown(state, str(exc))
-            except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPStatusError) as exc:
-                status = getattr(getattr(exc, "response", None), "status_code", None)
-                self.mark_cooldown(state, f"http/network error status={status}: {exc}")
-            except Exception as exc:  # pragma: no cover - defensive guard
-                self.mark_cooldown(state, f"unexpected error: {exc}")
+                last_error = str(exc)
+                self.mark_cooldown(state, last_error)
+            except Exception as exc:  # network errors, timeouts, unexpected payloads
+                last_error = f"{type(exc).__name__}: {exc}"
+                self.mark_cooldown(state, last_error)
+        raise KeysExhaustedError(last_error)
 
-        logger.warning(
-            "All %d API key(s) exhausted or in cooldown for %s; using local fallback.",
-            len(self._states), task_name,
-        )
+    async def execute_with_fallback(
+        self,
+        operation: Callable[[str], Awaitable[T]],
+        fallback: Callable[[], T],
+        *,
+        task_name: str = "llm_task",
+    ) -> T:
+        """Like `run`, but returns `fallback()` instead of raising."""
+        try:
+            return await self.run(operation, task_name=task_name)
+        except PermanentApiError as exc:
+            logger.warning("API request for %s rejected (%s); using local fallback.", task_name, exc)
+        except KeysExhaustedError as exc:
+            logger.warning("All API key(s) failed for %s (%s); using local fallback.", task_name, exc)
         return fallback()
 
 
 # ---------------------------------------------------------------------------
-# Low level HTTP
+# Helpers
 # ---------------------------------------------------------------------------
-
-
-def _raise_for_api_status(resp: httpx.Response) -> None:
-    if resp.status_code in (401, 402, 403, 429) or resp.status_code >= 500:
-        raise RetryableKeyError(f"HTTP {resp.status_code}", status_code=resp.status_code)
-    if resp.status_code >= 400:
-        raise PermanentApiError(f"HTTP {resp.status_code}: {resp.text[:200]}")
-
-
-@dataclass(frozen=True)
-class AiConfig:
-    key_manager: KeyManager
-    api_base_url: str
-    model: str
-    timeout_sec: float = 20.0
-    transcribe_model: str = "whisper-large-v3"
-
-
-async def _chat_json(cfg: AiConfig, system: str, user: str, *, task_name: str) -> dict[str, Any] | None:
-    """One JSON-mode chat completion with key rotation; None on any failure."""
-
-    async def call(api_key: str) -> dict[str, Any] | None:
-        async with httpx.AsyncClient(timeout=cfg.timeout_sec) as client:
-            resp = await client.post(
-                f"{cfg.api_base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "model": cfg.model,
-                    "temperature": 0.1,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                },
-            )
-        _raise_for_api_status(resp)
-        content: str = resp.json()["choices"][0]["message"]["content"]
-        return _parse_json_loose(content)
-
-    return await cfg.key_manager.execute_with_fallback(call, lambda: None, task_name=task_name)
 
 
 def _parse_json_loose(content: str) -> dict[str, Any] | None:
@@ -197,219 +179,3 @@ def _parse_json_loose(content: str) -> dict[str, Any] | None:
         except ValueError:
             return None
     return data if isinstance(data, dict) else None
-
-
-_LANG_NAMES = {
-    "uz": "Uzbek (Latin script, o' g' with apostrophe)",
-    "ru": "Russian",
-    "en": "English",
-}
-_LANG_CODES = {"uzbek": "uz", "russian": "ru", "english": "en"}
-
-
-def _lang_name(code: str | None) -> str:
-    return _LANG_NAMES.get(code or "", "the same language as the transcript")
-
-
-# ---------------------------------------------------------------------------
-# 1. Cloud transcription (whisper-large-v3) with word timestamps
-# ---------------------------------------------------------------------------
-
-
-async def transcribe_via_api(
-    audio_path: Path,
-    *,
-    language: str | None,
-    prompt: str | None,
-    cfg: AiConfig,
-) -> dict[str, Any] | None:
-    """Return a verbose_json transcript (segments + words) or None to use local Whisper."""
-    if not cfg.key_manager.has_keys:
-        return None
-    audio_bytes = audio_path.read_bytes()
-
-    async def call(api_key: str) -> dict[str, Any] | None:
-        data: dict[str, Any] = {
-            "model": cfg.transcribe_model,
-            "response_format": "verbose_json",
-            "temperature": "0",
-            "timestamp_granularities[]": ["word", "segment"],
-        }
-        if language:
-            data["language"] = language
-        if prompt:
-            data["prompt"] = prompt
-        async with httpx.AsyncClient(timeout=max(60.0, cfg.timeout_sec * 4)) as client:
-            resp = await client.post(
-                f"{cfg.api_base_url}/audio/transcriptions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                data=data,
-                files={"file": (audio_path.name, audio_bytes, "audio/wav")},
-            )
-        _raise_for_api_status(resp)
-        payload = resp.json()
-        if not isinstance(payload, dict) or not payload.get("words"):
-            return None
-        lang = str(payload.get("language") or "").strip().lower()
-        payload["language"] = _LANG_CODES.get(lang, lang[:2] if len(lang) == 2 else lang or None)
-        return payload
-
-    return await cfg.key_manager.execute_with_fallback(call, lambda: None, task_name="transcribe")
-
-
-# ---------------------------------------------------------------------------
-# 2. Semantic cut: drop retakes, false starts and off-script talk
-# ---------------------------------------------------------------------------
-
-_SEMANTIC_SYSTEM = (
-    "You are a senior short-form video editor (Reels/TikTok/Shorts). You receive the "
-    "numbered sentences of a talking-head recording and decide which ones must be CUT so "
-    "the final video is tight and makes sense. Return strict JSON."
-)
-
-_SEMANTIC_RULES = """Cut a sentence ONLY if it is one of these:
-1. RETAKE: the speaker says the same idea again. Keep the LAST complete, fluent version; cut the earlier attempt(s).
-2. FALSE START: an abandoned or broken sentence that the speaker restarts or never finishes.
-3. OFF-SCRIPT: talk not meant for the audience ("is it recording?", "let me start again", "wait", "kechirasiz, qaytadan", "давай заново", "ещё раз").
-4. EMPTY: a sentence that is only filler sounds ("eee", "mmm", "uh", "nu").
-
-Never cut a sentence that carries unique meaning. Never rewrite anything. When unsure, KEEP.
-Answer as JSON: {"cut": [ids], "why": {"id": "short reason"}}"""
-
-
-async def plan_semantic_cuts(
-    sentences: list[str],
-    *,
-    language: str | None,
-    cfg: AiConfig,
-) -> set[int] | None:
-    """Return indices (0-based) of sentences to remove, or None if the AI is unavailable."""
-    if not cfg.key_manager.has_keys or len(sentences) < 2:
-        return None
-    numbered = "\n".join(f"[{i + 1}] {s}" for i, s in enumerate(sentences))
-    user = f"Language: {_lang_name(language)}\n\n{_SEMANTIC_RULES}\n\nTranscript:\n{numbered}"
-    data = await _chat_json(cfg, _SEMANTIC_SYSTEM, user, task_name="semantic_cut")
-    if data is None:
-        return None
-    raw = data.get("cut", [])
-    if not isinstance(raw, list):
-        return None
-    cut: set[int] = set()
-    for item in raw:
-        try:
-            idx = int(item) - 1
-        except (TypeError, ValueError):
-            continue
-        if 0 <= idx < len(sentences):
-            cut.add(idx)
-    why = data.get("why")
-    if cut:
-        logger.info("Semantic cut removes %d/%d sentences: %s", len(cut), len(sentences), why)
-    return cut
-
-
-# ---------------------------------------------------------------------------
-# 3. Subtitle correction (words, spelling, punctuation) without breaking timing
-# ---------------------------------------------------------------------------
-
-_CORRECT_SYSTEM = (
-    "You are a meticulous subtitle editor. You fix speech-recognition mistakes in "
-    "subtitle lines while keeping them faithful to what was said. Return strict JSON."
-)
-
-
-async def correct_subtitle_lines(
-    lines: list[str],
-    *,
-    language: str | None,
-    cfg: AiConfig,
-) -> list[str]:
-    """Fix misheard words, spelling and punctuation. Same number of lines guaranteed."""
-    if not lines or not cfg.key_manager.has_keys:
-        return list(lines)
-    numbered = "\n".join(f"{i + 1}. {line}" for i, line in enumerate(lines))
-    user = (
-        f"Language: {_lang_name(language)}.\n"
-        "These subtitle lines come from automatic speech recognition, in order. Using the "
-        "whole context, fix: misrecognised words, spelling, wrong script (Uzbek must be "
-        "Latin), capitalisation and punctuation. Do NOT paraphrase, translate, shorten or "
-        "merge lines; keep each line's words in the same order and roughly the same count. "
-        "Keep numbers as digits.\n"
-        f'Return JSON: {{"lines": ["line 1", "line 2", ...]}} with exactly {len(lines)} items.\n\n'
-        f"{numbered}"
-    )
-    data = await _chat_json(cfg, _CORRECT_SYSTEM, user, task_name="subtitle_correct")
-    if not data:
-        return list(lines)
-    out = data.get("lines")
-    if not isinstance(out, list) or len(out) != len(lines):
-        logger.info("Subtitle correction returned wrong line count; keeping original text.")
-        return list(lines)
-    result: list[str] = []
-    for orig, new in zip(lines, out):
-        new_s = str(new).strip()
-        # Guard against hallucinated rewrites: a corrected line must stay close in length.
-        if not new_s or len(new_s) > len(orig) * 1.6 + 8 or len(new_s) < len(orig) * 0.5 - 4:
-            result.append(orig)
-        else:
-            result.append(new_s)
-    return result
-
-
-async def polish_subtitle_lines(
-    lines: list[str],
-    *,
-    key_manager: KeyManager,
-    api_base_url: str,
-    model: str,
-    timeout_sec: float = 12.0,
-    language: str | None = None,
-) -> list[str]:
-    """Backward compatible wrapper around :func:`correct_subtitle_lines`."""
-    cfg = AiConfig(key_manager=key_manager, api_base_url=api_base_url, model=model, timeout_sec=timeout_sec)
-    return await correct_subtitle_lines(lines, language=language, cfg=cfg)
-
-
-# ---------------------------------------------------------------------------
-# 4. Hook title + ready-to-post caption
-# ---------------------------------------------------------------------------
-
-_HOOK_SYSTEM = (
-    "You are a social media copywriter for Instagram Reels and Telegram. You write "
-    "short, honest hooks (no clickbait lies) in the speaker's language. Return strict JSON."
-)
-
-
-async def generate_hook(
-    transcript: str,
-    *,
-    language: str | None,
-    key_manager: KeyManager | None = None,
-    api_base_url: str = "",
-    model: str = "",
-    timeout_sec: float = 15.0,
-    cfg: AiConfig | None = None,
-) -> tuple[str, str] | None:
-    """Return (on-screen title, post caption with hashtags) or None."""
-    if cfg is None:
-        if key_manager is None:
-            return None
-        cfg = AiConfig(key_manager=key_manager, api_base_url=api_base_url, model=model, timeout_sec=timeout_sec)
-    if not cfg.key_manager.has_keys or not transcript.strip():
-        return None
-    user = (
-        f"Language: {_lang_name(language)}.\n"
-        "From this video transcript write:\n"
-        '- "title": an on-screen hook, max 6 words, no emoji, no quotes, no hashtags;\n'
-        '- "caption": a post caption of 1-3 short sentences + 4-6 relevant hashtags.\n'
-        'Return JSON: {"title": "...", "caption": "..."}\n\n'
-        f"Transcript:\n{transcript[:4000]}"
-    )
-    data = await _chat_json(cfg, _HOOK_SYSTEM, user, task_name="hook")
-    if not data:
-        return None
-    title = str(data.get("title") or "").strip().strip('"«»').strip()
-    caption = str(data.get("caption") or "").strip()
-    if not title or len(title) > 60:
-        return None
-    return title, caption
