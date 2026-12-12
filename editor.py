@@ -575,6 +575,28 @@ _UZ_MAP = {
 _VOWELS_CYR = set("аеёиоуэюяўы")
 
 
+_RU_ONLY = re.compile(r"[ыщ]", re.IGNORECASE)
+_UZ_CYR_ONLY = re.compile(r"[ўқғҳ]", re.IGNORECASE)
+_KK_ONLY = re.compile(r"[әңөұүһі]", re.IGNORECASE)
+_RU_WORDS = frozenset(
+    "и в не на что это я мы вы ты он она они как но так есть для меня тебя все всё уже если "
+    "только очень вот когда тоже просто там тут здесь можно нужно надо будет было был была".split()
+)
+
+
+def looks_russian(text: str) -> bool:
+    """Cyrillic text that is Russian (or Kazakh), not Uzbek written in Cyrillic.
+
+    Used so a Russian phrase inside an Uzbek video is not transliterated into Latin nonsense.
+    """
+    if not re.search(r"[\u0400-\u04FF]", text) or _UZ_CYR_ONLY.search(text):
+        return False
+    if _RU_ONLY.search(text) or _KK_ONLY.search(text):
+        return True
+    tokens = re.findall(r"[\u0400-\u04FF]+", text.lower())
+    return sum(1 for t in tokens if t in _RU_WORDS) >= max(1, len(tokens) // 6)
+
+
 def uz_cyr_to_lat(text: str) -> str:
     if not re.search(r"[\u0400-\u04FF]", text):
         return text
@@ -1058,8 +1080,16 @@ def _finalize_transcript(
 ) -> Transcript:
     words = sorted(words, key=lambda w: w.start)
     if language == "uz":
-        words = [Word(w.start, w.end, uz_cyr_to_lat(w.text)) for w in words]
-        segs = [(s, e, uz_cyr_to_lat(t)) for s, e, t in segs]
+        # Uzbek is written in Latin, but only segments that are Uzbek: a Russian or Kazakh
+        # phrase in the same video keeps its Cyrillic.
+        keep_cyr = [(s, e) for s, e, t in segs if looks_russian(t)]
+
+        def is_kept(w: Word) -> bool:
+            mid = (w.start + w.end) / 2
+            return any(s - 0.05 <= mid <= e + 0.05 for s, e in keep_cyr) or looks_russian(w.text)
+
+        words = [w if is_kept(w) else Word(w.start, w.end, uz_cyr_to_lat(w.text)) for w in words]
+        segs = [(s, e, t if looks_russian(t) else uz_cyr_to_lat(t)) for s, e, t in segs]
     return Transcript(words=words, segments=segs, language=language, backend=backend)
 
 
@@ -1136,6 +1166,9 @@ def _transcribe_sync(
         condition_on_previous_text=False,
         initial_prompt=_INITIAL_PROMPTS.get(language or ""),
         temperature=(0.0, 0.2, 0.4),
+        # No language chosen: detect it per segment, so a speaker who switches between
+        # Russian and Uzbek is not forced into the language of the first 30 seconds.
+        multilingual=language is None,
     )
     detected = language or getattr(info, "language", None)
     words: list[Word] = []
@@ -1539,8 +1572,10 @@ class VideoEditor:
         use_api = backend in ("auto", "api") and self.ai.enabled("transcribe")
         # Same audio (a video sent again with other settings) => reuse the transcript: no API
         # call, no CPU-heavy local Whisper run.
+        audio_sha = await asyncio.to_thread(_file_sha256, audio_wav)
+        stt = self.ai.usable("transcribe")[0].label if use_api else "local"
         ckey = cache_key(
-            "transcript", _file_sha256(audio_wav), language or "auto", "api" if use_api else "local",
+            "transcript-v2", audio_sha, language or "auto", stt,
             "" if use_api else f"{self.settings.whisper_model}/{self.settings.whisper_beam_size}",
         )
         cached = await self.ai.cache.get(ckey)
@@ -1559,7 +1594,7 @@ class VideoEditor:
                     return t
             logger.info("API transcription unavailable; using local faster-whisper.")
             ckey = cache_key(
-                "transcript", _file_sha256(audio_wav), language or "auto", "local",
+                "transcript-v2", audio_sha, language or "auto", "local",
                 f"{self.settings.whisper_model}/{self.settings.whisper_beam_size}",
             )
 
@@ -1576,17 +1611,46 @@ class VideoEditor:
             await self.ai.cache.set(ckey, _transcript_to_cache(t))
         return t
 
+    async def _listen_audio(self, audio_wav: Path | None, duration: float, job_dir: Path) -> tuple[bytes, str] | None:
+        """Small mono MP3 of the speech for a model that hears audio (tokens are per second,
+        so the size only matters for upload). None when no such model is set or it is too long."""
+        if audio_wav is None or not self.ai.enabled("listen"):
+            return None
+        if duration > self.settings.ai_listen_max_min * 60:
+            logger.info("Audio check skipped: %.0f min is over AI_LISTEN_MAX_MIN.", duration / 60)
+            return None
+        mp3 = job_dir / "listen.mp3"
+        rc, _out, err = await _run_subprocess(
+            [self.settings.ffmpeg_bin, "-y", "-i", str(audio_wav), "-ac", "1", "-ar", "16000",
+             "-c:a", "libmp3lame", "-b:a", "32k", str(mp3)]
+        )
+        if rc != 0 or not mp3.exists():
+            logger.warning("Could not prepare audio for the AI check: %s", err.strip()[-200:])
+            return None
+        return mp3.read_bytes(), "mp3"
+
     async def _ai_edit(
-        self, sentences: list[Sentence], language: str | None, *, cut: bool, fix: bool, hook: bool
+        self, sentences: list[Sentence], language: str | None, *, cut: bool, fix: bool, hook: bool,
+        audio: tuple[bytes, str] | None = None,
     ) -> tuple[set[int], list[list[Word]], str | None, str | None]:
         """One AI request for cuts + subtitle fixes + hook, with local fallbacks.
 
+        With `audio`, a model that hears the recording corrects every word (mixed languages
+        included); if that fails, the same request is made from the transcript text alone.
         Returns (sentence ids to remove, words of every sentence after text correction,
         hook title, post caption).
         """
-        plan = await edit_transcript(
-            [s.text for s in sentences], language=language, ai=self.ai, cut=cut, fix=fix, hook=hook
-        )
+        texts = [s.text for s in sentences]
+        plan = None
+        if audio is not None and fix:
+            plan = await edit_transcript(
+                texts, language=language, ai=self.ai, cut=cut, fix=fix, hook=hook,
+                times=[(s.start, s.end) for s in sentences], audio=audio,
+            )
+            if plan.empty:
+                plan = None
+        if plan is None:
+            plan = await edit_transcript(texts, language=language, ai=self.ai, cut=cut, fix=fix, hook=hook)
         remove: set[int] = set()
         if cut:
             remove = cap_removals(sentences, plan.cut if plan.cut is not None else find_retakes_local(sentences))
@@ -1595,8 +1659,9 @@ class VideoEditor:
             ws = list(sent.words)
             if plan.lines is not None and i not in remove and plan.lines[i] != sent.text:
                 ws = apply_text_corrections(ws, plan.lines[i])
-                if language == "uz":
-                    ws = [Word(w.start, w.end, uz_cyr_to_lat(w.text)) for w in ws]
+                lang = plan.langs[i] if plan.langs else language
+                if lang == "uz":  # Uzbek in Latin; Russian/Kazakh sentences keep Cyrillic
+                    ws = [w if looks_russian(w.text) else Word(w.start, w.end, uz_cyr_to_lat(w.text)) for w in ws]
             fixed.append(ws)
         return remove, fixed, plan.title, plan.caption
 
@@ -1685,8 +1750,9 @@ class VideoEditor:
             want_fix = style.mode != "none" or options.srt
             if all_words and (want_cut or want_fix or options.hook):
                 sentences = split_sentences(all_words)
+                listen = await self._listen_audio(audio_wav, probe.duration_sec, job_dir) if want_fix else None
                 remove, fixed_words, title, post_caption = await self._ai_edit(
-                    sentences, language, cut=want_cut, fix=want_fix, hook=options.hook
+                    sentences, language, cut=want_cut, fix=want_fix, hook=options.hook, audio=listen
                 )
                 for i in sorted(remove):
                     sent = sentences[i]

@@ -22,6 +22,7 @@ Only text is ever sent to chat models (the transcript), never video frames.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
@@ -57,16 +58,44 @@ KNOWN_PROVIDERS: dict[str, str] = {
     "mistral": "https://api.mistral.ai/v1",
     "openrouter": "https://openrouter.ai/api/v1",
     "openai": "https://api.openai.com/v1",
+    "elevenlabs": "https://api.elevenlabs.io/v1",  # Scribe speech-to-text (own API, not OpenAI-style)
 }
 
+# Providers whose /models list does not include their speech models: not checked at start.
+_NO_MODEL_LIST = {"elevenlabs"}
+
+
+def auth_headers(provider: str, key: str) -> dict[str, str]:
+    if provider == "elevenlabs":
+        return {"xi-api-key": key}
+    return {"Authorization": f"Bearer {key}"}
+
+
+# ISO 639-3 codes some speech APIs return, mapped to the 2-letter codes the bot uses.
+_LANG3 = {"uzb": "uz", "rus": "ru", "kaz": "kk", "eng": "en", "tur": "tr", "kir": "ky", "tgk": "tg", "tat": "tt"}
+
+
+def normalize_lang(code: Any) -> str | None:
+    """'Uzbek' / 'uzb' / 'uz' -> 'uz'."""
+    low = str(code or "").strip().lower()
+    names = {"uzbek": "uz", "russian": "ru", "english": "en", "kazakh": "kk", "turkish": "tr"}
+    if not low:
+        return None
+    return names.get(low) or _LANG3.get(low) or (low[:2] if len(low) in (2, 3) else low)
+
 # Jobs:
-#   transcribe - speech to text with word timestamps (falls back to local faster-whisper)
-#   edit       - one call per video: retake/false-start cuts + subtitle fixes + hook
+#   transcribe - speech to text with word timestamps (falls back to local faster-whisper).
+#                ElevenLabs Scribe first (best with mixed languages, $0.20/h), then Groq Whisper.
+#   listen     - one call per video by a model that HEARS the audio (Gemini): fixes every
+#                subtitle word against what was actually said, per-sentence language (mixed
+#                Russian/Uzbek/Kazakh speech), cuts and hook. Timing still comes from STT.
+#   edit       - the same job from the transcript text only (when no audio model is set)
 #   light      - small jobs that need no strong model (hook alone)
 # Cheapest capable model first. Entries whose provider has no keys are skipped, and the
 # startup check removes models a provider no longer serves.
 DEFAULT_CHAINS: dict[str, str] = {
-    "transcribe": "groq:whisper-large-v3,groq:whisper-large-v3-turbo",
+    "transcribe": "elevenlabs:scribe_v3,groq:whisper-large-v3,groq:whisper-large-v3-turbo",
+    "listen": "gemini:gemini-3.5-flash-lite",
     "edit": (
         "groq:openai/gpt-oss-120b,gemini:gemini-3.5-flash-lite,"
         "mistral:mistral-small-latest,openrouter:openai/gpt-oss-120b"
@@ -398,7 +427,7 @@ class AiRouter:
 
     @property
     def has_any(self) -> bool:
-        return any(self.enabled(job) for job in ("edit", "light", "transcribe"))
+        return any(self.enabled(job) for job in JOBS)
 
     def set_notifier(self, notifier: Notifier | None) -> None:
         self._notifier = notifier
@@ -451,7 +480,7 @@ class AiRouter:
         async def call(key: str) -> set[str]:
             resp = await self.transport.request(
                 "GET", f"{provider.base_url}/models",
-                headers={"Authorization": f"Bearer {key}"}, timeout=min(10.0, self.cfg.timeout_sec),
+                headers=auth_headers(provider.name, key), timeout=min(10.0, self.cfg.timeout_sec),
             )
             classify_response(resp)
             payload = resp.json()
@@ -472,7 +501,7 @@ class AiRouter:
         """Ask each provider which models exist; switch off chain entries it does not serve."""
         problems: list[str] = []
         listed: dict[str, set[str] | None] = {}
-        providers = list(self.providers.values())
+        providers = [p for p in self.providers.values() if p.name not in _NO_MODEL_LIST]
         results = await asyncio.gather(*(self._list_models(p) for p in providers), return_exceptions=True)
         for provider, result in zip(providers, results):
             if isinstance(result, BaseException):  # cannot verify: keep its models, but say so
@@ -486,7 +515,7 @@ class AiRouter:
                 if ids and ref.model not in ids:
                     ref.dead_reason = "not served by provider"
                     problems.append(f"{ref.label} is not available (retired or misspelled), skipped for {job}")
-            if self.providers and not self.enabled(job):
+            if not self.enabled(job) and any(r.provider in self.providers for r in self.chains[job]):
                 problems.append(f"no working model for '{job}': this step runs locally")
         summary = "; ".join(problems) if problems else "all configured models are available"
         self.last_check = summary
@@ -514,14 +543,18 @@ class AiRouter:
     # -- chat -----------------------------------------------------------------
 
     async def chat_json(
-        self, job: str, system: str, user: str, *, max_tokens: int = 1024, task_name: str | None = None
+        self, job: str, system: str, user: str, *, max_tokens: int = 1024, task_name: str | None = None,
+        audio: tuple[bytes, str] | None = None,
     ) -> dict[str, Any] | None:
-        """One JSON answer from the first model in the job's chain that works; None if none does."""
+        """One JSON answer from the first model in the job's chain that works; None if none does.
+
+        `audio` = (bytes, format such as "mp3") is sent with the prompt to models that hear audio.
+        """
         name = task_name or job
         refs = self.usable(job)
         if not refs:
             return None
-        key = cache_key("chat", job, system, user)
+        key = cache_key("chat", job, system, user, hashlib.sha256(audio[0]).hexdigest() if audio else "")
         cached = await self.cache.get(key)
         if isinstance(cached, dict):
             self.cache_hits += 1
@@ -535,7 +568,8 @@ class AiRouter:
                 stat.calls += 1
                 try:
                     data = await provider.keys.run(
-                        lambda k, r=ref: self._chat_once(provider, r, k, system, user, max_tokens), task_name=name
+                        lambda k, r=ref: self._chat_once(provider, r, k, system, user, max_tokens, audio),
+                        task_name=name,
                     )
                 except JsonModeUnsupportedError as exc:
                     stat.failed += 1
@@ -574,12 +608,20 @@ class AiRouter:
         return None
 
     async def _chat_once(
-        self, provider: Provider, ref: ModelRef, api_key: str, system: str, user: str, max_tokens: int
+        self, provider: Provider, ref: ModelRef, api_key: str, system: str, user: str, max_tokens: int,
+        audio: tuple[bytes, str] | None = None,
     ) -> dict[str, Any] | None:
+        user_content: Any = user
+        if audio is not None:
+            user_content = [
+                {"type": "text", "text": user},
+                {"type": "input_audio",
+                 "input_audio": {"data": base64.b64encode(audio[0]).decode("ascii"), "format": audio[1]}},
+            ]
         body: dict[str, Any] = {
             "model": ref.model,
             ref.token_field: max_tokens,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
         }
         if ref.send_temperature:
             body["temperature"] = 0
@@ -588,7 +630,8 @@ class AiRouter:
         body.update(ref.params)
         resp = await self.transport.request(
             "POST", f"{provider.base_url}/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"}, json_body=body, timeout=self.cfg.timeout_sec,
+            headers=auth_headers(provider.name, api_key), json_body=body,
+            timeout=self.cfg.timeout_sec * (4 if audio is not None else 1),
         )
         classify_response(resp)
         payload = resp.json()
@@ -597,8 +640,12 @@ class AiRouter:
         stat.prompt_tokens += int(usage.get("prompt_tokens") or 0)
         stat.completion_tokens += int(usage.get("completion_tokens") or 0)
         try:
-            content = payload["choices"][0]["message"].get("content") or ""
+            choice = payload["choices"][0]
+            content = choice["message"].get("content") or ""
         except (KeyError, IndexError, TypeError, AttributeError):
+            return None
+        if choice.get("finish_reason") == "length":  # cut off: a partial answer is not trusted
+            logger.warning("AI %s answer was cut at max_tokens; not used.", ref.label)
             return None
         return _parse_json_loose(content) if content else None
 
@@ -615,7 +662,9 @@ class AiRouter:
             stat = self._stat(ref)
             stat.calls += 1
 
-            async def call(api_key: str, r: ModelRef = ref) -> dict[str, Any] | None:
+            async def call(api_key: str, r: ModelRef = ref, p: Provider = provider) -> dict[str, Any] | None:
+                if p.name == "elevenlabs":
+                    return await self._scribe(p, r, api_key, audio, filename)
                 fields: dict[str, Any] = {
                     "model": r.model,
                     "response_format": "verbose_json",
@@ -628,8 +677,8 @@ class AiRouter:
                 if prompt:
                     fields["prompt"] = prompt
                 resp = await self.transport.request(
-                    "POST", f"{provider.base_url}/audio/transcriptions",
-                    headers={"Authorization": f"Bearer {api_key}"}, data=fields,
+                    "POST", f"{p.base_url}/audio/transcriptions",
+                    headers=auth_headers(p.name, api_key), data=fields,
                     files={"file": (filename, audio, "audio/wav")}, timeout=max(60.0, self.cfg.timeout_sec * 4),
                 )
                 classify_response(resp)
@@ -664,3 +713,57 @@ class AiRouter:
             await self.alert("failed:transcribe", "⚠️ Cloud transcription failed on every model, local whisper used: "
                              + " | ".join(errors)[:900])
         return None
+
+    async def _scribe(
+        self, provider: Provider, ref: ModelRef, api_key: str, audio: bytes, filename: str
+    ) -> dict[str, Any] | None:
+        """ElevenLabs Scribe. Language is always auto-detected: it handles speakers who switch
+        languages mid-video, which forcing one language would break. Returns verbose_json shape."""
+        fields: dict[str, Any] = {
+            "model_id": ref.model,
+            "timestamps_granularity": "word",
+            "tag_audio_events": "false",
+            **{k: str(v) for k, v in ref.params.items()},
+        }
+        resp = await self.transport.request(
+            "POST", f"{provider.base_url}/speech-to-text",
+            headers=auth_headers(provider.name, api_key), data=fields,
+            files={"file": (filename, audio, "audio/wav")}, timeout=max(90.0, self.cfg.timeout_sec * 6),
+        )
+        classify_response(resp)
+        return scribe_to_verbose(resp.json())
+
+
+def scribe_to_verbose(payload: Any) -> dict[str, Any] | None:
+    """Convert an ElevenLabs Scribe answer into Whisper's verbose_json (words + segments)."""
+    if not isinstance(payload, dict):
+        return None
+    words: list[dict[str, Any]] = []
+    for item in payload.get("words") or []:
+        if not isinstance(item, dict) or item.get("type", "word") != "word":
+            continue
+        text = str(item.get("text") or "").strip()
+        try:
+            start, end = float(item.get("start")), float(item.get("end"))
+        except (TypeError, ValueError):
+            continue
+        if text and end > start:
+            words.append({"word": text, "start": start, "end": end})
+    if not words:
+        return None
+    segments: list[dict[str, Any]] = []
+    cur: list[dict[str, Any]] = []
+    for w in words:
+        if cur and (w["start"] - cur[-1]["end"] > 0.8 or cur[-1]["word"].endswith((".", "!", "?", "…"))):
+            segments.append({"start": cur[0]["start"], "end": cur[-1]["end"], "text": " ".join(x["word"] for x in cur)})
+            cur = []
+        cur.append(w)
+    if cur:
+        segments.append({"start": cur[0]["start"], "end": cur[-1]["end"], "text": " ".join(x["word"] for x in cur)})
+    return {
+        "text": str(payload.get("text") or ""),
+        "language": normalize_lang(payload.get("language_code")),
+        "duration": words[-1]["end"],
+        "words": words,
+        "segments": segments,
+    }
