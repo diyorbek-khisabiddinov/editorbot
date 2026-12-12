@@ -1,8 +1,15 @@
 """The bot's AI jobs, written against `AiRouter` (any provider, any model).
 
-Token budget: chat models only ever see the transcript text (about 350-450 tokens per
-minute of speech), never video frames or audio. All text jobs for one video are done in
-ONE request (`edit_transcript`): the transcript is sent once instead of three times.
+All text jobs for one video (cuts, subtitle word fixes, hook) are done in ONE request
+(`edit_transcript`). Two ways to run it:
+
+* **listen** (best): a model that hears audio (Gemini) gets the compressed audio plus the
+  timed sentences and writes what was really said, sentence by sentence, in the language
+  actually spoken. This is what fixes mixed Russian/Uzbek/Kazakh speech, where speech-to-text
+  locks onto one language. ~32 audio tokens per second: about $0.002 per minute, free tier.
+* **edit**: the same from the transcript text only (about 350-450 tokens per minute).
+
+Never video frames.
 """
 
 from __future__ import annotations
@@ -12,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ai_router import AiRouter
+from ai_router import AiRouter, normalize_lang
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +29,6 @@ _LANG_NAMES = {
     "en": "English",
     "kk": "Kazakh",
 }
-_LANG_CODES = {"uzbek": "uz", "russian": "ru", "english": "en", "kazakh": "kk"}
 
 
 def _lang_name(code: str | None) -> str:
@@ -43,13 +49,12 @@ async def transcribe_via_api(
     payload = await ai.transcribe(audio_path.read_bytes(), audio_path.name, language=language, prompt=prompt)
     if payload is None:
         return None
-    lang = str(payload.get("language") or "").strip().lower()
-    payload["language"] = _LANG_CODES.get(lang, lang[:2] if len(lang) == 2 else lang or None)
+    payload["language"] = normalize_lang(payload.get("language"))
     return payload
 
 
 # ---------------------------------------------------------------------------
-# One-call edit: cuts + subtitle fixes + hook
+# One-call edit: cuts + subtitle fixes + per-sentence language + hook
 # ---------------------------------------------------------------------------
 
 _SYSTEM = (
@@ -58,6 +63,10 @@ _SYSTEM = (
     "produced by speech recognition. Return strict JSON only."
 )
 
+_MIXED = """Speakers often switch language mid-video (Uzbek, Russian, Kazakh, English), even inside one sentence.
+Keep every word in the language it was actually spoken. NEVER translate. Spelling: Uzbek in Latin script
+(o' g' sh ch, e.g. "bo'ladi"), Russian and Kazakh in Cyrillic, English in Latin."""
+
 _CUT_RULES = """"cut": ids of sentences to CUT. Cut a sentence ONLY if it is:
 1. RETAKE: the same idea said again. Keep the LAST complete, fluent version; cut earlier attempts.
 2. FALSE START: an abandoned or broken sentence that is restarted or never finished.
@@ -65,9 +74,18 @@ _CUT_RULES = """"cut": ids of sentences to CUT. Cut a sentence ONLY if it is:
 4. EMPTY: only filler sounds ("eee", "mmm", "uh", "nu").
 Never cut a sentence with unique meaning. When unsure, KEEP. Empty list if nothing to cut."""
 
-_FIX_RULES = """"lines": the same sentences, corrected, exactly {n} items in the same order (one per id, cut ones too).
-Fix misrecognised words, spelling, wrong script (Uzbek must be Latin), capitalisation and punctuation.
-Do NOT paraphrase, translate, shorten or merge; keep the words in order and about the same count. Numbers as digits."""
+_FIX_TEXT = """"lines": the same sentences, corrected, exactly {n} items in the same order (one per id, cut ones too).
+Fix misrecognised words, spelling, wrong script, capitalisation and punctuation.
+Do NOT paraphrase, shorten or merge; keep the words in order and about the same count. Numbers as digits.
+"langs": exactly {n} language codes (uz, ru, kk, en, ...), the language each sentence is spoken in."""
+
+_FIX_AUDIO = """LISTEN to the attached audio. Each sentence below has its time range in seconds; the text came from
+speech recognition and is often WRONG, above all where the speaker changes language (it may be written in the
+wrong language or wrong alphabet, or be a garbled guess).
+"lines": exactly {n} items in the same order (one per id, cut ones too): the exact words spoken in that time
+range, verbatim (keep repetitions, no paraphrase, no summary), with correct spelling, capitalisation and
+punctuation. Numbers as digits. If nothing intelligible is said there, return the original text.
+"langs": exactly {n} language codes (uz, ru, kk, en, ...), the main language spoken in each sentence."""
 
 _HOOK_RULES = """"title": an honest on-screen hook from the kept sentences, max 6 words, no emoji, quotes or hashtags.
 "caption": a post caption, 1-3 short sentences + 4-6 relevant hashtags."""
@@ -77,29 +95,46 @@ _HOOK_RULES = """"title": an honest on-screen hook from the kept sentences, max 
 class EditPlan:
     cut: set[int] | None = None  # None = AI gave no cut decision
     lines: list[str] | None = None  # None = keep the original text
+    langs: list[str | None] | None = None  # language of each sentence, when the AI gave them
     title: str | None = None
     caption: str | None = None
+    heard: bool = False  # True when the text was checked against the audio
+
+    @property
+    def empty(self) -> bool:
+        return self.cut is None and self.lines is None and self.title is None
 
 
 def _budget(sentences: list[str], *, fix: bool, hook: bool) -> int:
-    """Output token cap: low reasoning + a copy of the text when fixing it (~1 token / 3 chars)."""
+    """Output token cap: low reasoning + a copy of the text when fixing it.
+
+    Uzbek and Cyrillic text costs about one token per 2 characters, and JSON adds quoting.
+    """
     chars = sum(len(s) for s in sentences)
-    return min(8000, 700 + (chars // 2 if fix else 60) + (250 if hook else 0))
+    return min(12000, 900 + (int(chars * 0.7) + 4 * len(sentences) if fix else 60) + (250 if hook else 0))
 
 
-def _clean_lines(orig: list[str], out: Any) -> list[str] | None:
+def _clean_lines(orig: list[str], out: Any, *, heard: bool) -> list[str] | None:
     if not isinstance(out, list) or len(out) != len(orig):
         logger.info("Subtitle correction returned wrong line count; keeping original text.")
         return None
     result: list[str] = []
     for o, new in zip(orig, out):
-        new_s = str(new).strip()
-        # Guard against hallucinated rewrites: a corrected line must stay close in length.
-        if not new_s or len(new_s) > len(o) * 1.6 + 8 or len(new_s) < len(o) * 0.5 - 4:
+        new_s = " ".join(str(new).split())
+        # Guard against hallucinated rewrites. A text-only fix must stay close in length; a fix
+        # made while hearing the audio may legitimately replace a garbled line (other language).
+        hi, lo = (3.0, 0.3) if heard else (1.6, 0.5)
+        if not new_s or len(new_s) > len(o) * hi + 12 or len(new_s) < len(o) * lo - 4:
             result.append(o)
         else:
             result.append(new_s)
     return result
+
+
+def _clean_langs(n: int, out: Any) -> list[str | None] | None:
+    if not isinstance(out, list) or len(out) != n:
+        return None
+    return [normalize_lang(x) for x in out]
 
 
 async def edit_transcript(
@@ -110,30 +145,46 @@ async def edit_transcript(
     cut: bool,
     fix: bool,
     hook: bool,
+    times: list[tuple[float, float]] | None = None,
+    audio: tuple[bytes, str] | None = None,
 ) -> EditPlan:
-    """Ask for every needed text job in one request. Never raises; empty plan on failure."""
+    """Ask for every needed text job in one request. Never raises; empty plan on failure.
+
+    With `audio` (and `times`), the "listen" chain is used and the model checks every word
+    against the recording.
+    """
     cut = cut and len(sentences) >= 2
     if not sentences or not (cut or fix or hook):
         return EditPlan()
-    job = "edit" if (cut or fix) else "light"
+    heard = audio is not None and fix and times is not None and len(times) == len(sentences)
+    job = "listen" if heard else ("edit" if (cut or fix) else "light")
     if not ai.enabled(job):
         return EditPlan()
-    parts = [_CUT_RULES] if cut else []
+    parts = [_MIXED] if fix else []
+    if cut:
+        parts.append(_CUT_RULES)
     if fix:
-        parts.append(_FIX_RULES.format(n=len(sentences)))
+        parts.append((_FIX_AUDIO if heard else _FIX_TEXT).format(n=len(sentences)))
     if hook:
         parts.append(_HOOK_RULES)
-    keys = [k for k, on in (("cut", cut), ("lines", fix), ("title", hook), ("caption", hook)) if on]
-    numbered = "\n".join(f"[{i + 1}] {s}" for i, s in enumerate(sentences))
+    keys = [k for k, on in (("cut", cut), ("lines", fix), ("langs", fix), ("title", hook), ("caption", hook)) if on]
+    if heard:
+        assert times is not None
+        numbered = "\n".join(f"[{i + 1}] ({s:.1f}-{e:.1f}s) {t}" for i, ((s, e), t) in enumerate(zip(times, sentences)))
+    else:
+        numbered = "\n".join(f"[{i + 1}] {t}" for i, t in enumerate(sentences))
+    hint = f"Main language (may be mixed with others): {_lang_name(language)}." if language else (
+        "Language: detect it per sentence.")
     user = (
-        f"Language: {_lang_name(language)}.\nReturn one JSON object with keys: {', '.join(keys)}.\n\n"
+        f"{hint}\nReturn one JSON object with keys: {', '.join(keys)}.\n\n"
         + "\n\n".join(parts)
         + f"\n\nSentences:\n{numbered}"
     )
     data = await ai.chat_json(
-        job, _SYSTEM, user, max_tokens=_budget(sentences, fix=fix, hook=hook), task_name="edit:" + "+".join(keys)
+        job, _SYSTEM, user, max_tokens=_budget(sentences, fix=fix, hook=hook),
+        task_name=("listen:" if heard else "edit:") + "+".join(keys), audio=audio if heard else None,
     )
-    plan = EditPlan()
+    plan = EditPlan(heard=heard)
     if not data:
         return plan
     if cut and isinstance(data.get("cut"), list):
@@ -146,7 +197,8 @@ async def edit_transcript(
             if 0 <= idx < len(sentences):
                 plan.cut.add(idx)
     if fix:
-        plan.lines = _clean_lines(sentences, data.get("lines"))
+        plan.lines = _clean_lines(sentences, data.get("lines"), heard=heard)
+        plan.langs = _clean_langs(len(sentences), data.get("langs"))
     if hook:
         title = str(data.get("title") or "").strip().strip('"«»').strip()
         if title and len(title) <= 60:

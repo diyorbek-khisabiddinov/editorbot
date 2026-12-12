@@ -43,6 +43,8 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 - Per-job model chains with automatic fallback when a model is retired, rate-limited or answers badly.
 - Startup check of every model, admin alerts in Telegram instead of silent failures, `/ai` status command.
 - One AI request per video (cuts + subtitle fixes + hook), disk cache for transcripts and answers.
+- Accurate captions with mixed languages: ElevenLabs Scribe or Groq Whisper for timing, then a model that
+  hears the audio (Gemini) rewrites each sentence as actually spoken, in its own language and script.
 
 ## Project Structure
 
@@ -54,7 +56,7 @@ editorbot/
 ├── styles.py         # Cut profiles, caption styles, formats, EditOptions and presets
 ├── db.py             # Async SQLite queue, rate-limiting, queue stats, crash recovery
 ├── ai_router.py      # Providers, per-job model chains, fallback, model check, alerts, cache, usage
-├── ai_tasks.py       # AI jobs: cloud transcription, one-call edit (cuts + subtitle fixes + hook)
+├── ai_tasks.py       # AI jobs: cloud transcription, one-call edit/listen (cuts + word fixes + hook)
 ├── key_manager.py    # Per-provider API key rotation and shared error types
 ├── fonts/            # Montserrat (SIL OFL) used for captions
 ├── models/           # YuNet face detector (MIT, OpenCV Zoo) for face-aware framing
@@ -179,22 +181,37 @@ Logs are written to `logs/bot.log` (rotating 5 MB × 5 files) and stdout.
 All AI settings are in `.env` (see `.env.example`).
 
 1. **Keys.** Put keys in `GROQ_API_KEYS`, `GEMINI_API_KEYS`, `MISTRAL_API_KEYS`, `OPENROUTER_API_KEYS`,
-   `OPENAI_API_KEYS` (comma-separated; several keys of one provider are rotated). Any other
+   `OPENAI_API_KEYS`, `ELEVENLABS_API_KEYS` (comma-separated; several keys of one provider are rotated). Any other
    OpenAI-compatible API: `AI_PROVIDER_<NAME>_URL=https://...` plus `<NAME>_API_KEYS`.
-2. **Chains.** `AI_TRANSCRIBE`, `AI_EDIT`, `AI_LIGHT` list `provider:model` entries tried in order.
+2. **Chains.** `AI_TRANSCRIBE`, `AI_LISTEN`, `AI_EDIT`, `AI_LIGHT` list `provider:model` entries tried in order.
    Providers without keys are skipped. Extra request fields: `groq:openai/gpt-oss-120b?reasoning_effort=medium`.
 3. **Checks.** At start the bot lists each provider's models, skips the missing ones and tells the
    admins. A model retired later is switched off at its first error and reported. `/ai` shows the
    chains, cache hits and tokens used per model.
 
-**What it costs.** Chat models only read the transcript text, never video frames or audio, and all
-text jobs of one video go in one request. For one minute of speech (about 150 words):
+**Accurate words with mixed languages.** Whisper decides the language from the first 30 seconds
+and writes the whole video in it, so when a speaker switches from Russian to Uzbek the words come out
+wrong. The bot now:
+
+1. transcribes with **ElevenLabs Scribe** when `ELEVENLABS_API_KEYS` is set (auto language, best on
+   code-switched speech), else Groq Whisper large-v3, else local faster-whisper with per-segment
+   language detection;
+2. sends the audio (small 32 kbps MP3) and the timed sentences to **Gemini**, which listens and writes
+   each sentence exactly as spoken, in the right language and script. Timing still comes from step 1,
+   so captions stay in sync. Without a Gemini key, a text-only model fixes spelling instead;
+3. writes Uzbek in Latin but leaves Russian and Kazakh phrases in Cyrillic (no more Latin-transliterated
+   Russian).
+
+**What it costs.** For one minute of speech (about 150 words):
 
 | Step | Model (default) | Tokens / audio | Paid price | Free tier |
 |---|---|---|---|---|
-| Transcription | Groq `whisper-large-v3` | 1 min audio | about $0.0019 | yes |
-| Edit (cuts + subtitle fixes + hook) | Groq `openai/gpt-oss-120b`, low reasoning | ~1,000 in + ~900 out | about $0.001 | yes |
+| Transcription | ElevenLabs `scribe_v3` | 1 min audio | about $0.0033 | 5 hours |
+| or | Groq `whisper-large-v3` | 1 min audio | about $0.0019 | yes |
+| Listen (word check + cuts + hook) | Gemini `gemini-3.5-flash-lite` | ~1,900 audio + ~500 text in, ~900 out | about $0.003 | yes |
+| or Edit, text only | Groq `openai/gpt-oss-120b`, low reasoning | ~1,000 in + ~900 out | about $0.001 | yes |
 | Same video sent again | cache | 0 | $0 | - |
 
-So about **$0.003 per minute of video** at Groq's paid prices, and $0 within free-tier limits.
-Prices from Groq's model page (Dec 2026); they change, check before relying on them.
+So about **$0.005 per minute** with Groq + Gemini (best accuracy for the price), $0.0065 with Scribe +
+Gemini, and $0 within free tiers.
+Prices from the Groq, Google AI Studio and ElevenLabs pricing pages (Dec 2026); they change, check before relying on them.
