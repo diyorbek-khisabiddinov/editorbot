@@ -612,7 +612,7 @@ async def main() -> None:
     async def notify_admins(text: str) -> None:
         for admin_id in settings.admin_ids:
             with contextlib.suppress(Exception):
-                await bot.send_message(admin_id, text)
+                await bot.send_message(admin_id, text[:4000])
 
     ai.set_notifier(notify_admins)
     if ai.providers and settings.ai.check_models:

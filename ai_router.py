@@ -38,6 +38,7 @@ from key_manager import (
     KeyManager,
     KeysExhaustedError,
     ModelUnavailableError,
+    ParamUnsupportedError,
     PermanentApiError,
     RetryableKeyError,
     _parse_json_loose,
@@ -87,6 +88,8 @@ def default_params(provider: str, model: str) -> dict[str, Any]:
         return {"reasoning": {"effort": "low", "exclude": True}}
     if provider == "gemini" and "gemini" in m:
         return {"reasoning_effort": "low"}
+    if provider == "mistral" and "mistral-small" in m:
+        return {"reasoning_effort": "none"}  # Small 4 is hybrid; plain answers are enough here
     return {}
 
 
@@ -102,6 +105,23 @@ class ModelRef:
     params: dict[str, Any] = field(default_factory=dict)
     dead_reason: str | None = None  # set when the provider does not serve the model
     json_mode: bool = True
+    token_field: str = "max_tokens"  # becomes max_completion_tokens if the model asks for it
+    send_temperature: bool = True
+
+    def adapt(self, error_text: str) -> bool:
+        """Drop or rename the request field an error complains about. True if anything changed."""
+        low = error_text.lower()
+        if self.token_field == "max_tokens" and "max_completion_tokens" in low:
+            self.token_field = "max_completion_tokens"
+            return True
+        for key in list(self.params):
+            if key.lower() in low:
+                self.params.pop(key)
+                return True
+        if self.send_temperature and "temperature" in low:
+            self.send_temperature = False
+            return True
+        return False
 
     @property
     def label(self) -> str:
@@ -208,6 +228,16 @@ _MODEL_GONE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _JSON_MODE = re.compile(r"response_format|json_object|json mode", re.IGNORECASE)
+_PARAM_REJECTED = re.compile(
+    r"(unsupported|not supported|unknown|unrecognized|not permitted|not allowed|does not support"
+    r"|only the default|extra inputs|invalid)\W.{0,80}?"
+    r"(parameter|argument|field|property|max_tokens|temperature|reasoning|include_reasoning)"
+    r"|(parameter|argument|field|property|max_tokens|temperature|reasoning)\W.{0,80}?"
+    r"(unsupported|not supported|unknown|unrecognized|not permitted|not allowed|does not support|only the default)",
+    re.IGNORECASE | re.DOTALL,
+)
+_BAD_KEY = re.compile(r"api[ _-]?key\W.{0,40}(not valid|invalid|expired)|invalid[ _]api[ _]key|API_KEY_INVALID",
+                      re.IGNORECASE | re.DOTALL)
 
 
 def classify_response(resp: HttpResponse) -> None:
@@ -217,8 +247,12 @@ def classify_response(resp: HttpResponse) -> None:
         return
     if status in (401, 402, 403, 408, 409, 429) or status >= 500:
         raise RetryableKeyError(f"HTTP {status}: {text[:160]}", status_code=status)
+    if status == 400 and _BAD_KEY.search(text):  # Gemini answers a bad key with 400, not 401
+        raise RetryableKeyError(f"HTTP 401 (bad key, sent as 400): {text[:160]}", status_code=401)
     if status in (400, 404, 422) and _JSON_MODE.search(text):
         raise JsonModeUnsupportedError(f"HTTP {status}: {text[:200]}")
+    if status in (400, 422) and _PARAM_REJECTED.search(text):
+        raise ParamUnsupportedError(f"HTTP {status}: {text[:300]}")
     if status == 404 or _MODEL_GONE.search(text):
         raise ModelUnavailableError(f"HTTP {status}: {text[:200]}")
     raise PermanentApiError(f"HTTP {status}: {text[:200]}")
@@ -417,7 +451,7 @@ class AiRouter:
         async def call(key: str) -> set[str]:
             resp = await self.transport.request(
                 "GET", f"{provider.base_url}/models",
-                headers={"Authorization": f"Bearer {key}"}, timeout=self.cfg.timeout_sec,
+                headers={"Authorization": f"Bearer {key}"}, timeout=min(10.0, self.cfg.timeout_sec),
             )
             classify_response(resp)
             payload = resp.json()
@@ -438,12 +472,14 @@ class AiRouter:
         """Ask each provider which models exist; switch off chain entries it does not serve."""
         problems: list[str] = []
         listed: dict[str, set[str] | None] = {}
-        for provider in self.providers.values():
-            try:
-                listed[provider.name] = await self._list_models(provider)
-            except Exception as exc:  # cannot verify: keep its models, but say so
+        providers = list(self.providers.values())
+        results = await asyncio.gather(*(self._list_models(p) for p in providers), return_exceptions=True)
+        for provider, result in zip(providers, results):
+            if isinstance(result, BaseException):  # cannot verify: keep its models, but say so
                 listed[provider.name] = None
-                problems.append(f"{provider.name}: could not list models ({exc})")
+                problems.append(f"{provider.name}: could not list models ({result})")
+            else:
+                listed[provider.name] = result
         for job in JOBS:
             for ref in self.chains[job]:
                 ids = listed.get(ref.provider)
@@ -495,7 +531,7 @@ class AiRouter:
         for ref in refs:
             provider = self.providers[ref.provider]
             stat = self._stat(ref)
-            for _attempt in range(2):  # second attempt only without JSON mode
+            for _attempt in range(5):  # retries only after dropping JSON mode or a rejected field
                 stat.calls += 1
                 try:
                     data = await provider.keys.run(
@@ -505,6 +541,12 @@ class AiRouter:
                     stat.failed += 1
                     if ref.json_mode:
                         ref.json_mode = False
+                        continue
+                    errors.append(f"{ref.label}: {exc}")
+                except ParamUnsupportedError as exc:
+                    stat.failed += 1
+                    if ref.adapt(str(exc)):
+                        logger.info("AI %s: adjusted request fields after: %s", ref.label, exc)
                         continue
                     errors.append(f"{ref.label}: {exc}")
                 except ModelUnavailableError as exc:
@@ -536,10 +578,11 @@ class AiRouter:
     ) -> dict[str, Any] | None:
         body: dict[str, Any] = {
             "model": ref.model,
-            "temperature": 0,
-            "max_tokens": max_tokens,
+            ref.token_field: max_tokens,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }
+        if ref.send_temperature:
+            body["temperature"] = 0
         if ref.json_mode:
             body["response_format"] = {"type": "json_object"}
         body.update(ref.params)

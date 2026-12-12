@@ -257,3 +257,78 @@ class KeyManagerRunTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class AdaptiveRequestTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rejected_fields_are_dropped_or_renamed_and_model_kept(self) -> None:
+        def handler(call):
+            body = call["body"]
+            if "max_tokens" in body:
+                return HttpResponse(400, "Unsupported parameter: 'max_tokens' is not supported with this model. "
+                                         "Use 'max_completion_tokens' instead.")
+            if "temperature" in body:
+                return HttpResponse(400, "Unsupported value: 'temperature' does not support 0 with this model. "
+                                         "Only the default (1) value is supported.")
+            return chat_ok({"ok": 1})
+
+        router, transport, alerts = make_router(handler, keys={"openai": ["k"]}, chains={"edit": "openai:gpt-x"})
+        self.assertEqual(await router.chat_json("edit", "s", "u"), {"ok": 1})
+        self.assertEqual(len(transport.calls), 3)
+        last = transport.calls[-1]["body"]
+        self.assertIn("max_completion_tokens", last)
+        self.assertNotIn("temperature", last)
+        self.assertIsNone(router.chains["edit"][0].dead_reason)
+        self.assertEqual(alerts, [])
+
+    async def test_rejected_reasoning_flag_is_dropped(self) -> None:
+        def handler(call):
+            if "reasoning_effort" in call["body"]:
+                return HttpResponse(400, '{"message": "Extra inputs are not permitted: reasoning_effort"}')
+            return chat_ok({"ok": 2})
+
+        router, transport, _alerts = make_router(handler, keys={"mistral": ["k"]},
+                                                 chains={"edit": "mistral:mistral-small-latest"})
+        self.assertEqual(await router.chat_json("edit", "s", "u"), {"ok": 2})
+        self.assertNotIn("reasoning_effort", transport.calls[-1]["body"])
+
+    async def test_gemini_bad_key_400_raises_key_alert(self) -> None:
+        def handler(call):
+            return HttpResponse(400, '[{"error": {"code": 400, "message": "API key not valid. Please pass a valid '
+                                     'API key.", "status": "INVALID_ARGUMENT"}}]')
+
+        router, _t, alerts = make_router(handler, keys={"gemini": ["bad"]},
+                                         chains={"edit": "gemini:gemini-3.5-flash-lite"})
+        self.assertIsNone(await router.chat_json("edit", "s", "u"))
+        self.assertTrue(any("rejected every API key" in a for a in alerts))
+
+
+class StartupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_keys_means_local_mode_without_errors(self) -> None:
+        cfg = parse_ai_settings({})
+        router = AiRouter(cfg, transport=FakeTransport(lambda c: self.fail("no call expected")))
+        self.assertFalse(router.has_any)
+        self.assertIsNone(await router.chat_json("edit", "s", "u"))
+        self.assertIn("none (local mode)", router.status_text())
+
+    async def test_one_groq_key_checks_models_and_drops_missing_ones(self) -> None:
+        def handler(call):
+            if call["url"].endswith("/models"):
+                return HttpResponse(200, json.dumps({"data": [
+                    {"id": "openai/gpt-oss-120b"}, {"id": "openai/gpt-oss-20b"}, {"id": "whisper-large-v3-turbo"},
+                ]}))
+            return chat_ok({"ok": 1})
+
+        cfg = parse_ai_settings({"GROQ_API_KEY": "one"})
+        cfg.cache_path = None
+        alerts: list[str] = []
+        router = AiRouter(cfg, transport=FakeTransport(handler))
+
+        async def notify(text: str) -> None:
+            alerts.append(text)
+
+        router.set_notifier(notify)
+        await router.verify_models()
+        self.assertTrue(router.enabled("edit") and router.enabled("light") and router.enabled("transcribe"))
+        self.assertEqual([r.model for r in router.usable("transcribe")], ["whisper-large-v3-turbo"])
+        self.assertTrue(alerts and "whisper-large-v3" in alerts[0])

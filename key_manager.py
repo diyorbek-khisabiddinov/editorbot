@@ -42,6 +42,13 @@ class JsonModeUnsupportedError(PermanentApiError):
     """The model rejected `response_format`; the same request can be retried without it."""
 
 
+class ParamUnsupportedError(PermanentApiError):
+    """The model rejected one request field (e.g. `temperature`, `max_tokens`, a reasoning flag).
+
+    The router drops or renames that field and retries the same model.
+    """
+
+
 class KeysExhaustedError(Exception):
     """Every key of a provider failed with a retryable error or is cooling down."""
 
