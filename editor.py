@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import hashlib
 import json
 import logging
 import math
@@ -33,14 +34,8 @@ from pathlib import Path
 from typing import Any
 
 from config import Settings
-from key_manager import (
-    AiConfig,
-    KeyManager,
-    correct_subtitle_lines,
-    generate_hook,
-    plan_semantic_cuts,
-    transcribe_via_api,
-)
+from ai_router import AiRouter, cache_key
+from ai_tasks import edit_transcript, transcribe_via_api
 from styles import CaptionStyle, CutProfile, EditOptions
 
 logger = logging.getLogger(__name__)
@@ -1096,6 +1091,32 @@ def transcript_from_api(payload: dict[str, Any], language: str | None) -> Transc
     return _finalize_transcript(words, segs, lang, "api")
 
 
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _transcript_to_cache(t: Transcript) -> dict[str, Any]:
+    return {
+        "words": [[w.start, w.end, w.text] for w in t.words],
+        "segments": [list(seg) for seg in t.segments],
+        "language": t.language,
+        "backend": t.backend,
+    }
+
+
+def _transcript_from_cache(data: dict[str, Any]) -> Transcript:
+    return Transcript(
+        words=[Word(float(s), float(e), str(x)) for s, e, x in data.get("words") or []],
+        segments=[(float(s), float(e), str(x)) for s, e, x in data.get("segments") or []],
+        language=data.get("language"),
+        backend=str(data.get("backend") or "cache"),
+    )
+
+
 def _transcribe_sync(
     audio_path: Path,
     settings: Settings,
@@ -1473,16 +1494,9 @@ CaptionStyleForSrt = CaptionStyle(
 class VideoEditor:
     """Coordinates analysis, transcription, AI editing, caption building and rendering."""
 
-    def __init__(self, settings: Settings, key_manager: KeyManager) -> None:
+    def __init__(self, settings: Settings, ai: AiRouter) -> None:
         self.settings = settings
-        self.key_manager = key_manager
-        self.ai = AiConfig(
-            key_manager=key_manager,
-            api_base_url=settings.llm_api_base_url,
-            model=settings.llm_model,
-            timeout_sec=settings.llm_timeout_sec,
-            transcribe_model=settings.api_transcribe_model,
-        )
+        self.ai = ai
 
     async def process_video(
         self,
@@ -1522,15 +1536,32 @@ class VideoEditor:
         progress: ProgressCallback | None,
     ) -> Transcript:
         backend = self.settings.transcribe_backend
-        if backend in ("auto", "api") and self.key_manager.has_keys:
+        use_api = backend in ("auto", "api") and self.ai.enabled("transcribe")
+        # Same audio (a video sent again with other settings) => reuse the transcript: no API
+        # call, no CPU-heavy local Whisper run.
+        ckey = cache_key(
+            "transcript", _file_sha256(audio_wav), language or "auto", "api" if use_api else "local",
+            "" if use_api else f"{self.settings.whisper_model}/{self.settings.whisper_beam_size}",
+        )
+        cached = await self.ai.cache.get(ckey)
+        if isinstance(cached, dict) and cached.get("words"):
+            self.ai.cache_hits += 1
+            logger.info("Transcript served from cache.")
+            return _transcript_from_cache(cached)
+        if use_api:
             payload = await transcribe_via_api(
-                audio_wav, language=language, prompt=_INITIAL_PROMPTS.get(language or ""), cfg=self.ai
+                audio_wav, language=language, prompt=_INITIAL_PROMPTS.get(language or ""), ai=self.ai
             )
             if payload is not None:
                 t = transcript_from_api(payload, language)
                 if t.words:
+                    await self.ai.cache.set(ckey, _transcript_to_cache(t))
                     return t
             logger.info("API transcription unavailable; using local faster-whisper.")
+            ckey = cache_key(
+                "transcript", _file_sha256(audio_wav), language or "auto", "local",
+                f"{self.settings.whisper_model}/{self.settings.whisper_beam_size}",
+            )
 
         loop = asyncio.get_running_loop()
         last_sent = [0.0]
@@ -1540,30 +1571,34 @@ class VideoEditor:
                 last_sent[0] = frac
                 asyncio.run_coroutine_threadsafe(self._report(progress, "transcribe", frac), loop)
 
-        return await asyncio.to_thread(_transcribe_sync, audio_wav, self.settings, language, duration, report_sync)
+        t = await asyncio.to_thread(_transcribe_sync, audio_wav, self.settings, language, duration, report_sync)
+        if t.words:
+            await self.ai.cache.set(ckey, _transcript_to_cache(t))
+        return t
 
-    async def _semantic_removals(self, sentences: list[Sentence], language: str | None) -> set[int]:
-        remove: set[int] | None = None
-        if self.key_manager.has_keys:
-            remove = await plan_semantic_cuts([s.text for s in sentences], language=language, cfg=self.ai)
-            if remove is not None:
-                remove = cap_removals(sentences, remove)
-        if remove is None:
-            remove = cap_removals(sentences, find_retakes_local(sentences))
-        return remove
+    async def _ai_edit(
+        self, sentences: list[Sentence], language: str | None, *, cut: bool, fix: bool, hook: bool
+    ) -> tuple[set[int], list[list[Word]], str | None, str | None]:
+        """One AI request for cuts + subtitle fixes + hook, with local fallbacks.
 
-    async def _correct_words(self, words: list[Word], language: str | None) -> list[Word]:
-        """AI subtitle correction sentence by sentence, timing preserved via alignment."""
-        if not words or not self.key_manager.has_keys:
-            return words
-        sentences = split_sentences(words)
-        corrected = await correct_subtitle_lines([s.text for s in sentences], language=language, cfg=self.ai)
-        out: list[Word] = []
-        for sent, text in zip(sentences, corrected):
-            out.extend(apply_text_corrections(list(sent.words), text) if text != sent.text else sent.words)
-        if language == "uz":
-            out = [Word(w.start, w.end, uz_cyr_to_lat(w.text)) for w in out]
-        return out
+        Returns (sentence ids to remove, words of every sentence after text correction,
+        hook title, post caption).
+        """
+        plan = await edit_transcript(
+            [s.text for s in sentences], language=language, ai=self.ai, cut=cut, fix=fix, hook=hook
+        )
+        remove: set[int] = set()
+        if cut:
+            remove = cap_removals(sentences, plan.cut if plan.cut is not None else find_retakes_local(sentences))
+        fixed: list[list[Word]] = []
+        for i, sent in enumerate(sentences):
+            ws = list(sent.words)
+            if plan.lines is not None and i not in remove and plan.lines[i] != sent.text:
+                ws = apply_text_corrections(ws, plan.lines[i])
+                if language == "uz":
+                    ws = [Word(w.start, w.end, uz_cyr_to_lat(w.text)) for w in ws]
+            fixed.append(ws)
+        return remove, fixed, plan.title, plan.caption
 
     async def _process_impl(
         self,
@@ -1590,6 +1625,8 @@ class VideoEditor:
         language: str | None = None
         transcript: Transcript | None = None
         removed_sentences = 0
+        title: str | None = None
+        post_caption: str | None = None
 
         needs_speech = probe.has_audio and (
             profile.enabled or style.mode != "none" or options.srt or options.hook
@@ -1640,17 +1677,23 @@ class VideoEditor:
                     logger.info("job_id=%d drops repeated phrase: %r", job_id, " ".join(w.text for w in span))
                     all_words = all_words[:i1] + [None] * (i2 - i1) + all_words[i2:]  # type: ignore[list-item]
                 all_words = [w for w in all_words if w is not None]
-                # 2) whole sentences: retakes, false starts, off-script talk (AI or heuristic)
+
+            # 2) ONE AI request for every text job: whole-sentence cuts (retakes, false starts,
+            #    off-script talk), subtitle spelling/punctuation fixes and the hook. The model
+            #    reads only the transcript text (never frames), sent once.
+            want_cut = profile.enabled and options.smart_cut
+            want_fix = style.mode != "none" or options.srt
+            if all_words and (want_cut or want_fix or options.hook):
                 sentences = split_sentences(all_words)
-                remove = await self._semantic_removals(sentences, language)
-                if remove:
-                    removed_sentences += len(remove)
-                    for i in sorted(remove):
-                        sent = sentences[i]
-                        cut_spans.append((sent.start - 0.02, sent.end + 0.02))
-                        logger.info("job_id=%d drops sentence: %r", job_id, sent.text)
-                    drop_ids = {id(w) for i in remove for w in sentences[i].words}
-                    all_words = [w for w in all_words if id(w) not in drop_ids]
+                remove, fixed_words, title, post_caption = await self._ai_edit(
+                    sentences, language, cut=want_cut, fix=want_fix, hook=options.hook
+                )
+                for i in sorted(remove):
+                    sent = sentences[i]
+                    cut_spans.append((sent.start - 0.02, sent.end + 0.02))
+                    logger.info("job_id=%d drops sentence: %r", job_id, sent.text)
+                removed_sentences += len(remove)
+                all_words = [w for i, ws in enumerate(fixed_words) if i not in remove for w in ws]
 
             if profile.enabled:
                 if speech is None:
@@ -1671,19 +1714,10 @@ class VideoEditor:
 
         edited_duration = sum(e - s for s, e in keep)
 
-        if words and (style.mode != "none" or options.srt):
-            words = await self._correct_words(words, language)
         cues = build_cues(words, style, edited_duration)
 
-        title: str | None = None
-        post_caption: str | None = None
-        if options.hook:
-            if not self.key_manager.has_keys:
-                notes.append("note.hook_no_keys")  # i18n key, translated by the worker
-            elif words:
-                hook = await generate_hook(" ".join(w.text for w in words), language=language, cfg=self.ai)
-                if hook:
-                    title, post_caption = hook
+        if options.hook and not (self.ai.enabled("edit") or self.ai.enabled("light")):
+            notes.append("note.hook_no_keys")  # i18n key, translated by the worker
 
         ass_name: str | None = None
         w, h = options.frame_size

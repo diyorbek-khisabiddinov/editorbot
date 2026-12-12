@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+
+from ai_router import DEFAULT_CHAINS, JOBS, KNOWN_PROVIDERS, AiSettings
 
 try:
     from dotenv import load_dotenv
@@ -104,19 +108,15 @@ class Settings:
     ffmpeg_bin: str = "ffmpeg"
     ffprobe_bin: str = "ffprobe"
     fonts_dir: Path = Path("fonts")
-    # auto = cloud whisper-large-v3 when API_KEYS are set, else local; local = always local
+    # auto = cloud transcription (AI_TRANSCRIBE chain) when a provider key is set, else local;
+    # local = always local faster-whisper
     transcribe_backend: str = "auto"
-    api_transcribe_model: str = "whisper-large-v3"
     bot_api_url: str = ""
     # Host folder where the local Bot API server's working dir (/var/lib/telegram-bot-api) is mounted.
     bot_api_files_dir: Path | None = None
 
-    # Optional lightweight LLM API key rotation (for caption/subtitle polish)
-    api_keys: list[str] = field(default_factory=list)
-    llm_api_base_url: str = "https://api.groq.com/openai/v1"
-    llm_model: str = "llama-3.3-70b-versatile"
-    key_cooldown_sec: int = 120
-    llm_timeout_sec: float = 25.0
+    # Providers, keys and per-job model chains (see ai_router.py and .env.example)
+    ai: AiSettings = field(default_factory=AiSettings)
 
     # Optional admin user IDs for /stats
     admin_ids: set[int] = field(default_factory=set)
@@ -141,6 +141,59 @@ class Settings:
     @property
     def max_file_bytes(self) -> int:
         return self.max_file_mb * 1024 * 1024
+
+
+def _csv(raw: str | None) -> list[str]:
+    return [item.strip() for item in (raw or "").split(",") if item.strip()]
+
+
+def parse_ai_settings(env: Mapping[str, str]) -> AiSettings:
+    """Read providers, keys and chains from the environment.
+
+    * `<PROVIDER>_API_KEYS` (or `_API_KEY`), comma-separated, for groq, gemini, mistral,
+      openrouter, openai, or any provider declared with `AI_PROVIDER_<NAME>_URL`.
+    * `AI_TRANSCRIBE`, `AI_EDIT`, `AI_LIGHT`: `provider:model` chains, tried in order.
+    * Legacy single-provider settings (`API_KEYS`, `LLM_API_BASE_URL`, `LLM_MODEL`,
+      `API_TRANSCRIBE_MODEL`) still work: they are mapped onto the matching provider.
+    """
+    urls: dict[str, str] = {}
+    for key, value in env.items():
+        m = re.fullmatch(r"AI_PROVIDER_([A-Z0-9_]+)_URL", key)
+        if m and value.strip():
+            urls[m.group(1).lower()] = value.strip().rstrip("/")
+    all_urls = {**KNOWN_PROVIDERS, **urls}
+    keys: dict[str, list[str]] = {}
+    for name in all_urls:
+        up = name.upper()
+        keys[name] = _csv(env.get(f"{up}_API_KEYS")) or _csv(env.get(f"{up}_API_KEY"))
+    chains = {job: (env.get(f"AI_{job.upper()}") or "").strip() for job in JOBS}
+
+    legacy_keys = _csv(env.get("API_KEYS"))
+    if legacy_keys:
+        legacy_url = (env.get("LLM_API_BASE_URL") or KNOWN_PROVIDERS["groq"]).strip().rstrip("/")
+        name = next((n for n, u in all_urls.items() if u.rstrip("/") == legacy_url), None)
+        if name is None:
+            name = "legacy"
+            urls[name] = legacy_url
+        keys[name] = list(dict.fromkeys(keys.get(name, []) + legacy_keys))
+        legacy_llm = (env.get("LLM_MODEL") or "").strip()
+        legacy_stt = (env.get("API_TRANSCRIBE_MODEL") or "").strip()
+        for job, model in (("edit", legacy_llm), ("light", legacy_llm), ("transcribe", legacy_stt)):
+            if model and not chains[job]:
+                chains[job] = f"{name}:{model},{DEFAULT_CHAINS[job]}"
+
+    cache_path = (env.get("AI_CACHE_PATH") or "data/ai_cache.db").strip()
+    return AiSettings(
+        provider_urls=urls,
+        provider_keys={k: v for k, v in keys.items() if v},
+        chains={k: v for k, v in chains.items() if v},
+        timeout_sec=float((env.get("LLM_TIMEOUT_SEC") or "25").strip()),
+        key_cooldown_sec=int((env.get("KEY_COOLDOWN_SEC") or "120").strip()),
+        cache_path=Path(cache_path) if cache_path else None,
+        cache_days=float((env.get("AI_CACHE_DAYS") or "30").strip()),
+        check_models=(env.get("AI_CHECK_MODELS") or "1").strip().lower() not in ("0", "false", "no", "off"),
+        alert_cooldown_sec=int((env.get("AI_ALERT_COOLDOWN_SEC") or "3600").strip()),
+    )
 
 
 def load_settings(env_file: str | Path | None = ".env", require_token: bool = True) -> Settings:
@@ -182,14 +235,9 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         ffprobe_bin=_detect_binary("FFPROBE_BIN", "ffprobe"),
         fonts_dir=Path(os.getenv("FONTS_DIR", "fonts")),
         transcribe_backend=os.getenv("TRANSCRIBE_BACKEND", "auto").strip().lower(),
-        api_transcribe_model=os.getenv("API_TRANSCRIBE_MODEL", "whisper-large-v3").strip(),
         bot_api_url=local_api,
         bot_api_files_dir=Path(files_dir).expanduser().resolve() if files_dir else None,
-        api_keys=_parse_csv("API_KEYS"),
-        llm_api_base_url=os.getenv("LLM_API_BASE_URL", "https://api.groq.com/openai/v1").strip().rstrip("/"),
-        llm_model=os.getenv("LLM_MODEL", "llama-3.3-70b-versatile").strip(),
-        key_cooldown_sec=_parse_int("KEY_COOLDOWN_SEC", 120),
-        llm_timeout_sec=_parse_float("LLM_TIMEOUT_SEC", 25.0),
+        ai=parse_ai_settings(os.environ),
         admin_ids=_parse_int_set("ADMIN_IDS"),
         unlimited_users=frozenset(
             u.lstrip("@").lower() for u in _parse_csv("UNLIMITED_USERS") or ["khissab"]
