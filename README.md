@@ -23,6 +23,8 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 - Styles: karaoke (active word lights up), single big word, clean phrases, boxed. Montserrat font bundled (OFL).
 - Long words and lines are shrunk to fit the frame instead of running off the edge; captions appear 50 ms
   before the word is heard, as the eye expects.
+- `STT_VOCABULARY`: your own names and brands, passed to speech-to-text and to the subtitle check so they
+  are spelled the same way every time.
 - Whisper hallucination filter ("Субтитры сделал…", "thanks for watching"), Uzbek Cyrillic → Latin.
 - With an AI provider key: cloud `whisper-large-v3` transcription and LLM spelling/punctuation fixes, aligned back
   onto word timings with difflib so the text never drifts.
@@ -36,8 +38,9 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 - Simple settings: one tap on a style, or "More settings" with one screen per option and a short explanation for each choice.
 - Progress bar while editing, `/cancel`, `/stats` for admins.
 - Rotation-aware (iPhone portrait), blurred backdrop for landscape input.
-- Sound: denoise strength picked from the room's measured noise floor (none on a clean mic), a speech
-  leveller that lifts quiet sentences, compressor, and two-pass loudness to exactly -14 LUFS.
+- Sound: RNNoise voice denoiser (FFmpeg `arnndn`, bundled model) whose strength follows the room's measured
+  noise floor (none on a clean mic; FFT denoiser if the model file is missing), a speech leveller that lifts
+  quiet sentences, compressor, gentle de-esser, and two-pass loudness to exactly -14 LUFS.
 - Bitrate capped to stay under Telegram's 50 MB bot upload limit; an output that still comes out too big is
   re-encoded once to fit. A failed render is retried once in a lighter mode (no zoom, no colour).
 - Persistent SQLite queue with one sequential worker, rate limits and crash recovery; a video that kills the

@@ -268,6 +268,9 @@ async def probe_video(input_path: Path, ffprobe_bin: str = "ffprobe") -> VideoPr
 # ---------------------------------------------------------------------------
 
 FACE_MODEL_PATH = Path(__file__).resolve().parent / "models" / "face_detection_yunet_2023mar.onnx"
+# RNNoise voice denoiser ("somnolent-hogwash" model: speech against recording noise), run by
+# FFmpeg's arnndn filter. Without the file the bot falls back to the FFT denoiser.
+DENOISE_MODEL_PATH = Path(__file__).resolve().parent / "models" / "rnnoise_speech.rnnn"
 FACE_INPUT = 640  # the bundled YuNet model takes a fixed 640x640 BGR image
 FaceSample = tuple[float, float, float]  # (time, cx, cy), centre normalised to the display frame
 _face_session: Any = None
@@ -1077,6 +1080,22 @@ _INITIAL_PROMPTS = {
 }
 
 
+def stt_prompt(language: str | None, vocabulary: tuple[str, ...] = ()) -> str | None:
+    """Speech-to-text hint: a sample sentence in the language plus the speaker's own names and
+    terms, so Whisper spells "Khissab" or "Payme" right instead of guessing. Whisper reads at
+    most ~224 tokens of prompt, so the list is capped."""
+    base = _INITIAL_PROMPTS.get(language or "")
+    terms = ""
+    for term in vocabulary:
+        nxt = f"{terms}, {term}" if terms else term
+        if len(nxt) > 300:
+            break
+        terms = nxt
+    if not terms:
+        return base
+    return f"{base} {terms}." if base else f"{terms}."
+
+
 def _get_whisper_model(settings: Settings) -> Any:
     """Lazily load and cache the faster-whisper model in memory."""
     cache_key = (settings.whisper_model, settings.whisper_compute_type, settings.whisper_threads)
@@ -1205,7 +1224,7 @@ def _transcribe_sync(
         vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 200},
         word_timestamps=True,
         condition_on_previous_text=False,
-        initial_prompt=_INITIAL_PROMPTS.get(language or ""),
+        initial_prompt=stt_prompt(language, settings.stt_vocabulary),
         temperature=(0.0, 0.2, 0.4),
         # No language chosen: detect it per segment, so a speaker who switches between
         # Russian and Uzbek is not forced into the language of the first 30 seconds.
@@ -1476,19 +1495,35 @@ def _fit_chain(
 
 
 LOUDNESS_TARGET = "I=-14:TP=-1.5"
+DE_ESSER = "deesser=i=0.3:m=0.5:f=0.5"
 SPEECH_LEVELLER = "dynaudnorm=f=300:g=15:p=0.9:m=6:s=0"
 
 
-def denoise_filter(noise_floor_db: float | None) -> str | None:
-    """FFT denoiser tuned to the recording's own noise floor.
+_AUTO_MODEL = object()
+
+
+def _default_denoise_model() -> Path | None:
+    return DENOISE_MODEL_PATH if DENOISE_MODEL_PATH.is_file() else None
+
+
+def denoise_filter(noise_floor_db: float | None, rnn_model: Any = _AUTO_MODEL) -> str | None:
+    """Denoiser tuned to the recording's own noise floor.
 
     A clean mic (very low floor) gets none: denoising silence-quiet audio only smears the
-    voice. A noisy room gets a stronger reduction anchored on the measured floor.
+    voice. Otherwise the RNNoise voice model removes the room (fan, hiss, street hum) while
+    keeping the voice; the quieter the room, the more of the original is mixed back in so the
+    voice stays natural. Without the model file, the FFT denoiser anchored on the floor is used.
     """
+    model = _default_denoise_model() if rnn_model is _AUTO_MODEL else rnn_model
+    if noise_floor_db is not None and noise_floor_db < -62.0:
+        return None
+    if model is not None:
+        floor = -45.0 if noise_floor_db is None else noise_floor_db
+        mix = 0.9 if floor < -50 else 0.95 if floor < -40 else 1.0
+        # RNNoise works on 48 kHz frames; phone audio is often 44.1 kHz.
+        return f"aresample=48000,arnndn=m='{_filter_path(str(model))}':mix={mix:g}"
     if noise_floor_db is None:
         return "afftdn=nf=-28:tn=1"
-    if noise_floor_db < -62.0:
-        return None
     nf = min(-20.0, max(-60.0, noise_floor_db))
     nr = 10 if noise_floor_db < -50 else 14 if noise_floor_db < -40 else 20
     return f"afftdn=nf={nf:.0f}:nr={nr}:tn=1"
@@ -1518,6 +1553,8 @@ def audio_post_chain(
         # (4.5 s window, at most +15 dB, so pauses and breaths are not pumped up).
         chain.append(SPEECH_LEVELLER)
         chain.append("acompressor=threshold=-20dB:ratio=3:attack=5:release=150:makeup=2")
+        # Compression lifts harsh "s"/"sh"; tame them gently.
+        chain.append(DE_ESSER)
     norm = f"loudnorm={LOUDNESS_TARGET}:LRA={lra}"
     if measure:
         norm += ":print_format=json"
@@ -1710,6 +1747,7 @@ class VideoEditor:
         ckey = cache_key(
             "transcript-v2", audio_sha, language or "auto", stt,
             "" if use_api else f"{self.settings.whisper_model}/{self.settings.whisper_beam_size}",
+            "|".join(self.settings.stt_vocabulary),
         )
         cached = await self.ai.cache.get(ckey)
         if isinstance(cached, dict) and cached.get("words"):
@@ -1718,7 +1756,8 @@ class VideoEditor:
             return _transcript_from_cache(cached)
         if use_api:
             payload = await transcribe_via_api(
-                audio_wav, language=language, prompt=_INITIAL_PROMPTS.get(language or ""), ai=self.ai
+                audio_wav, language=language, prompt=stt_prompt(language, self.settings.stt_vocabulary),
+                ai=self.ai,
             )
             if payload is not None:
                 t = transcript_from_api(payload, language)
@@ -1729,6 +1768,7 @@ class VideoEditor:
             ckey = cache_key(
                 "transcript-v2", audio_sha, language or "auto", "local",
                 f"{self.settings.whisper_model}/{self.settings.whisper_beam_size}",
+                "|".join(self.settings.stt_vocabulary),
             )
 
         loop = asyncio.get_running_loop()
@@ -1779,11 +1819,15 @@ class VideoEditor:
             plan = await edit_transcript(
                 texts, language=language, ai=self.ai, cut=cut, fix=fix, hook=hook,
                 times=[(s.start, s.end) for s in sentences], audio=audio,
+                vocabulary=self.settings.stt_vocabulary,
             )
             if plan.empty:
                 plan = None
         if plan is None:
-            plan = await edit_transcript(texts, language=language, ai=self.ai, cut=cut, fix=fix, hook=hook)
+            plan = await edit_transcript(
+                texts, language=language, ai=self.ai, cut=cut, fix=fix, hook=hook,
+                vocabulary=self.settings.stt_vocabulary,
+            )
         remove: set[int] = set()
         if cut:
             remove = cap_removals(sentences, plan.cut if plan.cut is not None else find_retakes_local(sentences))

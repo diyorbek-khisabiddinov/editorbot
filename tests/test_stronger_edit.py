@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import editor
@@ -52,16 +53,27 @@ LOUDNORM_STDERR = """
 
 
 class SoundTests(unittest.TestCase):
-    def test_denoise_follows_noise_floor(self) -> None:
-        self.assertIsNone(denoise_filter(-75.0))  # clean mic: leave the voice alone
-        self.assertEqual(denoise_filter(None), "afftdn=nf=-28:tn=1")  # unknown: old behaviour
-        quiet_room = denoise_filter(-55.0)
-        noisy_room = denoise_filter(-30.0)
+    def test_fft_denoise_fallback_follows_noise_floor(self) -> None:
+        self.assertIsNone(denoise_filter(-75.0, None))  # clean mic: leave the voice alone
+        self.assertEqual(denoise_filter(None, None), "afftdn=nf=-28:tn=1")  # unknown: old behaviour
+        quiet_room = denoise_filter(-55.0, None)
+        noisy_room = denoise_filter(-30.0, None)
         self.assertIn("nf=-55", quiet_room or "")
         self.assertIn("nr=10", quiet_room or "")
         self.assertIn("nf=-30", noisy_room or "")
         self.assertIn("nr=20", noisy_room or "")
-        self.assertIn("nf=-20", denoise_filter(-5.0) or "")  # clamped to afftdn's range
+        self.assertIn("nf=-20", denoise_filter(-5.0, None) or "")  # clamped to afftdn's range
+
+    def test_voice_model_denoise(self) -> None:
+        self.assertTrue(editor.DENOISE_MODEL_PATH.is_file(), "bundled RNNoise model missing")
+        self.assertIsNone(denoise_filter(-75.0))  # clean mic: still untouched
+        quiet, mid, loud = denoise_filter(-55.0), denoise_filter(-45.0), denoise_filter(-30.0)
+        for f in (quiet, mid, loud):
+            self.assertIn("aresample=48000,arnndn=m='", f or "")
+        self.assertIn("mix=0.9", quiet or "")
+        self.assertIn("mix=0.95", mid or "")
+        self.assertIn("mix=1", loud or "")
+        self.assertIn("C\\:/x/m.rnnn", denoise_filter(-40.0, "C:\\x\\m.rnnn") or "")
 
     def test_chain_levels_speech_and_uses_measured_loudness(self) -> None:
         stats = parse_loudnorm_stats(LOUDNORM_STDERR)
@@ -69,6 +81,7 @@ class SoundTests(unittest.TestCase):
         self.assertAlmostEqual(stats["input_i"], -23.41)
         chain = audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats)
         self.assertIn("dynaudnorm", chain)
+        self.assertIn("deesser", chain)
         self.assertIn("measured_I=-23.41", chain)
         self.assertIn("linear=true", chain)
         self.assertTrue(chain.endswith("aresample=48000"))
@@ -93,7 +106,81 @@ class SoundTests(unittest.TestCase):
             ass_name=None, fonts_dir=None, noise_floor_db=-45.0,
         )
         self.assertIn("atrim=start=3.0000:end=5.0000", full)
-        self.assertIn("afftdn=nf=-45", full)
+        self.assertIn("arnndn=m=", full)
+
+
+def _has_flite() -> bool:
+    if not HAS_FFMPEG:
+        return False
+    out = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True).stdout
+    return " flite " in out
+
+
+@unittest.skipUnless(_has_flite(), "ffmpeg without the flite voice source")
+class VoiceDenoiseRenderTests(unittest.TestCase):
+    def test_room_noise_is_removed_between_words(self) -> None:
+        """Synthetic speech over pink noise: the voice model must cut far more noise in the
+        pauses than the old FFT denoiser while the speech level stays the same."""
+        import numpy as np
+        import wave
+
+        def frames_db(path: Path) -> Any:
+            with wave.open(str(path)) as w:
+                x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(float) / 32768
+            fr = 960
+            n = len(x) // fr
+            return np.array([10 * np.log10(np.mean(x[i * fr:(i + 1) * fr] ** 2) + 1e-12) for i in range(n)])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            clean, noisy = Path(tmp) / "clean.wav", Path(tmp) / "noisy.wav"
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                 "flite=text='Hello friends. Today I will tell you something important. Thank you.'",
+                 "-af", "apad=pad_dur=0.5,aresample=48000", "-ac", "1", str(clean)], check=True)
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-y", "-i", str(clean), "-f", "lavfi", "-i",
+                 "anoisesrc=c=pink:a=0.03:d=30:r=48000", "-filter_complex",
+                 "[0][1]amix=inputs=2:duration=first:normalize=0", "-ac", "1", str(noisy)], check=True)
+            ref = frames_db(clean)
+            speech = ref > -45
+            out = {}
+            for name, dn in (("old", denoise_filter(-40.0, None)), ("new", denoise_filter(-40.0))):
+                dst = Path(tmp) / f"{name}.wav"
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(noisy), "-af",
+                                f"highpass=f=70,{dn},aresample=48000", "-ac", "1", str(dst)], check=True)
+                e = frames_db(dst)[: len(ref)]
+                m = speech[: len(e)]
+                out[name] = (float(np.median(e[~m])), float(np.median(e[m])))
+        (old_gap, old_voice), (new_gap, new_voice) = out["old"], out["new"]
+        self.assertLess(new_gap, old_gap - 6)  # at least 6 dB less noise between words
+        self.assertGreater(new_voice, old_voice - 1.5)  # speech level kept
+
+
+class VocabularyTests(unittest.TestCase):
+    def test_stt_prompt_carries_the_speakers_terms(self) -> None:
+        self.assertEqual(editor.stt_prompt("en"), editor._INITIAL_PROMPTS["en"])
+        p = editor.stt_prompt("uz", ("Khissab", "Payme"))
+        assert p is not None
+        self.assertTrue(p.startswith(editor._INITIAL_PROMPTS["uz"]))
+        self.assertIn("Khissab, Payme.", p)
+        self.assertEqual(editor.stt_prompt(None, ("Khissab",)), "Khissab.")
+        long = editor.stt_prompt(None, tuple(f"term{i:03d}" for i in range(200)))
+        assert long is not None
+        self.assertLess(len(long), 320)  # stays inside Whisper's prompt window
+
+    def test_subtitle_check_is_told_the_spelling(self) -> None:
+        from tests.test_ai_router import chat_ok, make_router
+        from ai_tasks import edit_transcript
+
+        router, transport, _ = make_router(lambda c: chat_ok({"lines": ["Khissab zo'r."], "langs": ["uz"]}))
+        asyncio.run(edit_transcript(["hisob zor"], language="uz", ai=router, cut=False, fix=True, hook=False,
+                                    vocabulary=("Khissab",)))
+        user = transport.calls[0]["body"]["messages"][-1]["content"]
+        self.assertIn("write it exactly like this: Khissab", str(user))
+        router2, transport2, _ = make_router(lambda c: chat_ok({"title": "T", "caption": "C"}))
+        asyncio.run(edit_transcript(["a"], language="uz", ai=router2, cut=False, fix=False, hook=True,
+                                    vocabulary=("Khissab",)))
+        self.assertNotIn("Khissab", str(transport2.calls[0]["body"]))  # only the subtitle fix needs it
 
 
 class CaptionFitTests(unittest.TestCase):
