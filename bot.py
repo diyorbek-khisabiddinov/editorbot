@@ -13,7 +13,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 
-from aiogram import Bot, Dispatcher, F, Router
+from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import SimpleFilesPathWrapper, TelegramAPIServer
 from aiogram.filters import Command
@@ -42,6 +42,7 @@ from i18n import (
     t,
 )
 from ai_router import AiRouter
+from subscription import CHECK_CALLBACK, SubscriptionChecker
 from styles import (
     CAPTION_STYLES,
     CUT_PROFILES,
@@ -223,6 +224,61 @@ def _format_rejection(check: EnqueueCheck, settings: Settings, lang: str) -> str
     if check.reason == "queue_full":
         return t(lang, "rej.queue_full")
     return t(lang, "rej.other")
+
+
+def subscription_keyboard(link: str, lang: str) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if link:
+        rows.append([InlineKeyboardButton(text=t(lang, "sub.btn_join"), url=link)])
+    rows.append([InlineKeyboardButton(text=t(lang, "sub.btn_check"), callback_data=CHECK_CALLBACK)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+class SubscriptionMiddleware(BaseMiddleware):
+    """Outer middleware: stops messages and button presses from users not in REQUIRED_CHANNEL."""
+
+    def __init__(self, checker: SubscriptionChecker, db: JobDatabase) -> None:
+        self.checker = checker
+        self.db = db
+
+    async def _lang(self, user: User) -> str:
+        return norm_lang(await self.db.get_ui_lang(user.id) or guess_lang(user.language_code))
+
+    async def __call__(self, handler, event, data):  # type: ignore[no-untyped-def]
+        user = getattr(event, "from_user", None)
+        if user is None or user.is_bot or not self.checker.enabled:
+            return await handler(event, data)
+        is_check = isinstance(event, CallbackQuery) and event.data == CHECK_CALLBACK
+        if await self.checker.is_allowed(user.id, fresh=is_check):
+            return await handler(event, data)
+        lang = await self._lang(user)
+        text = t(lang, "sub.need", channel=html.escape(str(self.checker.settings.channel)))
+        markup = subscription_keyboard(self.checker.link, lang)
+        if isinstance(event, CallbackQuery):
+            await event.answer(t(lang, "sub.not_yet"), show_alert=True)
+            if is_check:
+                return None
+        chat = getattr(getattr(event, "message", None), "chat", None) or getattr(event, "chat", None)
+        await data["bot"].send_message(chat.id if chat else user.id, text, reply_markup=markup)
+        return None
+
+
+def create_subscription_router(db: JobDatabase) -> Router:
+    """Handles the "Check again" button once the middleware has let a subscribed user through."""
+    router = Router()
+
+    @router.callback_query(F.data == CHECK_CALLBACK)
+    async def handle_check(callback: CallbackQuery) -> None:
+        user = callback.from_user
+        lang = norm_lang(await db.get_ui_lang(user.id) or guess_lang(user.language_code))
+        await callback.answer()
+        if isinstance(callback.message, Message):
+            with contextlib.suppress(Exception):
+                await callback.message.edit_text(t(lang, "sub.ok"))
+                return
+        await callback.bot.send_message(user.id, t(lang, "sub.ok"))
+
+    return router
 
 
 def create_router(
@@ -618,6 +674,21 @@ async def main() -> None:
     if ai.providers and settings.ai.check_models:
         # Catch retired or misspelled models now instead of failing silently on every video.
         await ai.verify_models()
+
+    if settings.subscription.enabled:
+        async def fetch_member(channel: str | int, user_id: int) -> tuple[str, bool | None]:
+            member = await bot.get_chat_member(chat_id=channel, user_id=user_id)
+            return str(getattr(member.status, "value", member.status)), getattr(member, "is_member", None)
+
+        checker = SubscriptionChecker(
+            settings.subscription, fetch_member, exempt_ids=settings.admin_ids, notify=notify_admins
+        )
+        me = await bot.get_me()
+        await checker.verify_bot_access(me.id)
+        gate = SubscriptionMiddleware(checker, db)
+        dp.message.outer_middleware(gate)
+        dp.callback_query.outer_middleware(gate)
+        dp.include_router(create_subscription_router(db))
 
     dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai))
 

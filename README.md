@@ -58,6 +58,7 @@ editorbot/
 ├── ai_router.py      # Providers, per-job model chains, fallback, model check, alerts, cache, usage
 ├── ai_tasks.py       # AI jobs: cloud transcription, one-call edit/listen (cuts + word fixes + hook)
 ├── key_manager.py    # Per-provider API key rotation and shared error types
+├── subscription.py   # Required channel subscription check (REQUIRED_CHANNEL)
 ├── fonts/            # Montserrat (SIL OFL) used for captions
 ├── models/           # YuNet face detector (MIT, OpenCV Zoo) for face-aware framing
 ├── config.py         # .env loader, Settings dataclass, rotating file + console logging
@@ -105,6 +106,19 @@ Run unit tests:
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## Required channel subscription
+
+Set `REQUIRED_CHANNEL=@yourchannel` in `.env` and the bot works only for people subscribed to that
+channel. Everyone else gets the channel link and a "✅ Check" button instead of the bot's answer.
+
+1. Add the bot to the channel as an admin (no rights need to be turned on). Telegram shows a channel's
+   members only to its admins.
+2. Restart the bot. At start it checks that it is an admin there and sends `ADMIN_IDS` a message if not.
+
+If the check cannot be made (bot not an admin, wrong channel name), users are let through rather than
+locked out, and admins get one alert per hour. `ADMIN_IDS` never have to subscribe. Leave
+`REQUIRED_CHANNEL` empty to turn the check off.
 
 ## Large Videos (no 20 MB limit)
 
