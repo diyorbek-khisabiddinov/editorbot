@@ -37,6 +37,7 @@ from config import Settings
 from ai_router import AiRouter, cache_key
 from ai_tasks import edit_transcript, transcribe_via_api
 from styles import CaptionStyle, CutProfile, EditOptions
+from textfit import fit_font_size
 
 logger = logging.getLogger(__name__)
 
@@ -410,6 +411,15 @@ def energy_envelope_db(audio: Any, sr: int = SAMPLE_RATE, hop_sec: float = ENERG
     frames = audio[: n * hop].reshape(n, hop)
     rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
     return 20.0 * np.log10(rms + 1e-9)
+
+
+def noise_floor_from_envelope(env_db: Any) -> float | None:
+    """Room noise level (dBFS): the quiet 10% of the recording, i.e. the pauses."""
+    import numpy as np
+
+    if env_db is None or len(env_db) < 50:
+        return None
+    return float(np.percentile(env_db, 10))
 
 
 def detect_speech_vad(audio: Any, sr: int = SAMPLE_RATE) -> list[tuple[float, float]] | None:
@@ -831,6 +841,9 @@ def _split_lines(tokens: list[str], max_chars: int, max_lines: int) -> list[list
     return [list(range(cut)), list(range(cut, n))]
 
 
+CAPTION_LEAD_SEC = 0.05
+
+
 def build_cues(words: list[Word], style: CaptionStyle, total_duration: float) -> list[SubtitleCue]:
     """Group timed words into readable caption cues."""
     if not words:
@@ -857,11 +870,18 @@ def build_cues(words: list[Word], style: CaptionStyle, total_duration: float) ->
     if cur:
         groups.append(cur)
 
+    # Show each caption a moment before its first word is heard: the eye needs a few frames
+    # to land on new text, so captions that start exactly on the sound feel late.
+    starts: list[float] = []
+    for i, g in enumerate(groups):
+        floor = groups[i - 1][-1].end if i > 0 else 0.0
+        starts.append(max(floor, g[0].start - CAPTION_LEAD_SEC))
+
     cues: list[SubtitleCue] = []
     for i, g in enumerate(groups):
-        start = g[0].start
+        start = starts[i]
         end = g[-1].end
-        next_start = groups[i + 1][0].start if i + 1 < len(groups) else total_duration
+        next_start = starts[i + 1] if i + 1 < len(groups) else total_duration
         hold = 0.5 if style.mode == "word" else 0.35
         if next_start - end <= hold:
             end = next_start  # no flicker between consecutive captions
@@ -901,6 +921,11 @@ def _caption_alignment(position: str, height: int) -> tuple[int, int]:
     return 2, int(height * 0.19)
 
 
+CAPTION_SIDE_MARGIN = 60
+TITLE_SIDE_MARGIN = 80
+TITLE_FONT_SIZE = 66
+
+
 def _ass_header(style: CaptionStyle, width: int, height: int, position: str) -> str:
     align, margin_v = _caption_alignment(position, height)
     bold = -1 if style.bold else 0
@@ -909,14 +934,16 @@ def _ass_header(style: CaptionStyle, width: int, height: int, position: str) -> 
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
     )
+    m = CAPTION_SIDE_MARGIN
     caption = (
         f"Style: Default,{style.font_name},{style.font_size},{style.primary_color},&H000000FF,"
         f"{style.outline_color},{style.back_color},{bold},0,0,0,100,100,0,0,"
-        f"{style.border_style},{style.outline_width},{style.shadow_depth},{align},60,60,{margin_v},1\n"
+        f"{style.border_style},{style.outline_width},{style.shadow_depth},{align},{m},{m},{margin_v},1\n"
     )
+    tm = TITLE_SIDE_MARGIN
     title = (
-        "Style: Title,Montserrat ExtraBold,66,&H00111111,&H000000FF,&H0000E5FF,&H0000E5FF,"
-        f"0,0,0,0,100,100,0,0,4,18,0,8,80,80,{int(height * 0.09)},1\n"
+        f"Style: Title,Montserrat ExtraBold,{TITLE_FONT_SIZE},&H00111111,&H000000FF,&H0000E5FF,&H0000E5FF,"
+        f"0,0,0,0,100,100,0,0,4,18,0,8,{tm},{tm},{int(height * 0.09)},1\n"
     )
     return (
         "[Script Info]\n"
@@ -981,6 +1008,12 @@ def write_ass_subtitles(
             words = list(cue.words) or [Word(cue.start, cue.end, cue.text)]
             tokens = [fmt_token(w.text.strip()) for w in words]
             lines = _split_lines(tokens, style.max_chars_per_line, style.max_lines)
+            # libass never wraps here (WrapStyle 2): shrink a line that would run off the frame.
+            size = fit_font_size(
+                [" ".join(tokens[i] for i in line) for line in lines], style.font_size,
+                width - 2 * CAPTION_SIDE_MARGIN, outline=style.outline_width,
+            )
+            fs = f"{{\\fs{size}}}" if size < style.font_size else ""
 
             if style.mode == "karaoke" and len(words) > 1:
                 for k, w in enumerate(words):
@@ -988,21 +1021,29 @@ def write_ass_subtitles(
                     ev_end = cue.end if k == len(words) - 1 else words[k + 1].start
                     if ev_end - ev_start < 0.01:
                         continue
-                    prefix = pop if k == 0 else ""
+                    prefix = fs + (pop if k == 0 else "")
                     out.append(_dialogue(ev_start, ev_end, prefix + _render_words(tokens, lines, k, style)))
             elif style.mode == "word":
                 text = _render_words(tokens, lines, None, style)
                 emphasise = any(len(_clean_token(t)) >= 7 or any(c.isdigit() for c in t) for t in tokens)
                 color = f"{{\\1c{_ass_color_tag(style.highlight_color)}}}" if emphasise else ""
-                out.append(_dialogue(cue.start, cue.end, pop + color + text))
+                out.append(_dialogue(cue.start, cue.end, fs + pop + color + text))
             else:
-                out.append(_dialogue(cue.start, cue.end, fade + pop + _render_words(tokens, lines, None, style)))
+                out.append(
+                    _dialogue(cue.start, cue.end, fs + fade + pop + _render_words(tokens, lines, None, style))
+                )
 
     if title:
         t_end = title_duration
         wrapped = _split_lines(title.split(), 18, 2)
         title_tokens = title.split()
         title_text = "\\N".join(" ".join(_escape_ass_text(title_tokens[i]) for i in line) for line in wrapped)
+        t_size = fit_font_size(
+            [" ".join(title_tokens[i] for i in line) for line in wrapped], TITLE_FONT_SIZE,
+            width - 2 * TITLE_SIDE_MARGIN, outline=18,
+        )
+        if t_size < TITLE_FONT_SIZE:
+            title_text = f"{{\\fs{t_size}}}" + title_text
         out.append(
             _dialogue(
                 0.0,
@@ -1434,6 +1475,108 @@ def _fit_chain(
     return chain, (center[0], ((h - fg_h) / 2 + center[1] * fg_h) / h)
 
 
+LOUDNESS_TARGET = "I=-14:TP=-1.5"
+SPEECH_LEVELLER = "dynaudnorm=f=300:g=15:p=0.9:m=6:s=0"
+
+
+def denoise_filter(noise_floor_db: float | None) -> str | None:
+    """FFT denoiser tuned to the recording's own noise floor.
+
+    A clean mic (very low floor) gets none: denoising silence-quiet audio only smears the
+    voice. A noisy room gets a stronger reduction anchored on the measured floor.
+    """
+    if noise_floor_db is None:
+        return "afftdn=nf=-28:tn=1"
+    if noise_floor_db < -62.0:
+        return None
+    nf = min(-20.0, max(-60.0, noise_floor_db))
+    nr = 10 if noise_floor_db < -50 else 14 if noise_floor_db < -40 else 20
+    return f"afftdn=nf={nf:.0f}:nr={nr}:tn=1"
+
+
+def audio_post_chain(
+    options: EditOptions,
+    *,
+    noise_floor_db: float | None = None,
+    loudness: dict[str, float] | None = None,
+    measure: bool = False,
+) -> str:
+    """Filters applied to the joined speech: clean-up, compression, loudness, 48 kHz.
+
+    With `loudness` (numbers measured by a first pass over this same audio) loudnorm runs in
+    linear mode: one steady gain for the whole clip, so the voice no longer "breathes" the way
+    single-pass loudnorm makes it. `measure` builds that first pass (prints JSON stats).
+    """
+    lra = 9 if options.audio_fix else 11
+    chain: list[str] = []
+    if options.audio_fix:
+        chain.append("highpass=f=70")
+        dn = denoise_filter(noise_floor_db)
+        if dn:
+            chain.append(dn)
+        # Speech leveller: a sentence said away from the mic comes up to the level of the rest
+        # (4.5 s window, at most +15 dB, so pauses and breaths are not pumped up).
+        chain.append(SPEECH_LEVELLER)
+        chain.append("acompressor=threshold=-20dB:ratio=3:attack=5:release=150:makeup=2")
+    norm = f"loudnorm={LOUDNESS_TARGET}:LRA={lra}"
+    if measure:
+        norm += ":print_format=json"
+    elif loudness:
+        norm += (
+            f":measured_I={loudness['input_i']:.2f}:measured_TP={loudness['input_tp']:.2f}"
+            f":measured_LRA={loudness['input_lra']:.2f}:measured_thresh={loudness['input_thresh']:.2f}"
+            f":offset={loudness['target_offset']:.2f}:linear=true"
+        )
+    chain.append(norm)
+    chain.append("aresample=48000")
+    return ",".join(chain)
+
+
+def _audio_piece_parts(pieces: list[Piece]) -> tuple[list[str], list[str]]:
+    parts: list[str] = []
+    labels: list[str] = []
+    for i, p in enumerate(pieces):
+        dur = p.end - p.start
+        chain = f"[0:a]atrim=start={p.start:.4f}:end={p.end:.4f},asetpts=PTS-STARTPTS"
+        if p.fade_in:
+            chain += f",afade=t=in:st=0:d={CUT_FADE_SEC}"
+        if p.fade_out and dur > CUT_FADE_SEC * 2:
+            chain += f",afade=t=out:st={dur - CUT_FADE_SEC:.4f}:d={CUT_FADE_SEC}"
+        parts.append(chain + f"[a{i}]")
+        labels.append(f"[a{i}]")
+    return parts, labels
+
+
+def build_audio_measure_graph(
+    pieces: list[Piece], options: EditOptions, noise_floor_db: float | None = None
+) -> str:
+    """Audio-only graph (same cuts and clean-up as the render) whose loudnorm prints stats."""
+    parts, labels = _audio_piece_parts(pieces)
+    parts.append(f"{''.join(labels)}concat=n={len(pieces)}:v=0:a=1[ac]")
+    chain = audio_post_chain(options, noise_floor_db=noise_floor_db, measure=True)
+    parts.append(f"[ac]{chain}[aout]")
+    return ";".join(parts)
+
+
+_LOUDNORM_KEYS = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
+
+
+def parse_loudnorm_stats(stderr: str) -> dict[str, float] | None:
+    """Pick loudnorm's JSON block out of ffmpeg's stderr. None for silence or junk."""
+    start = stderr.rfind("{")
+    end = stderr.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(stderr[start : end + 1])
+        stats = {k: float(data[k]) for k in _LOUDNORM_KEYS}
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not all(math.isfinite(v) for v in stats.values()) or stats["input_i"] < -70:
+        return None  # silent clip: nothing to normalise
+    return stats
+
+
 def build_filtergraph(
     *,
     probe: VideoProbe,
@@ -1441,15 +1584,17 @@ def build_filtergraph(
     options: EditOptions,
     ass_name: str | None,
     fonts_dir: str | None,
+    noise_floor_db: float | None = None,
+    loudness: dict[str, float] | None = None,
 ) -> tuple[str, str, str]:
     """Return `(filter_complex, video_label, audio_label)` for a single render pass."""
     w, h = options.frame_size
     parts: list[str] = []
     concat_inputs: list[str] = []
     zw, zh = _even(w * ZOOM_FACTOR), _even(h * ZOOM_FACTOR)
+    audio_parts, audio_labels = _audio_piece_parts(pieces) if probe.has_audio else ([], [])
 
     for i, p in enumerate(pieces):
-        dur = p.end - p.start
         parts.append(f"[0:v]trim=start={p.start:.4f}:end={p.end:.4f},setpts=PTS-STARTPTS[t{i}]")
         fit_out = f"[z{i}]" if p.zoom else f"[v{i}]"
         fit, (ox, oy) = _fit_chain(probe, w, h, f"[t{i}]", fit_out, str(i), p.center)
@@ -1461,13 +1606,8 @@ def build_filtergraph(
             parts.append(f"[z{i}]scale={zw}:{zh},crop={w}:{h}:{x0}:{y0},setsar=1[v{i}]")
         concat_inputs.append(f"[v{i}]")
         if probe.has_audio:
-            chain = f"[0:a]atrim=start={p.start:.4f}:end={p.end:.4f},asetpts=PTS-STARTPTS"
-            if p.fade_in:
-                chain += f",afade=t=in:st=0:d={CUT_FADE_SEC}"
-            if p.fade_out and dur > CUT_FADE_SEC * 2:
-                chain += f",afade=t=out:st={dur - CUT_FADE_SEC:.4f}:d={CUT_FADE_SEC}"
-            parts.append(chain + f"[a{i}]")
-            concat_inputs.append(f"[a{i}]")
+            parts.append(audio_parts[i])
+            concat_inputs.append(audio_labels[i])
 
     n = len(pieces)
     if probe.has_audio:
@@ -1489,15 +1629,8 @@ def build_filtergraph(
 
     a_out = ""
     if probe.has_audio:
-        if options.audio_fix:
-            audio_chain = (
-                "highpass=f=70,afftdn=nf=-28:tn=1,"
-                "acompressor=threshold=-20dB:ratio=3:attack=5:release=150:makeup=2,"
-                "loudnorm=I=-14:TP=-1.5:LRA=9,aresample=48000"
-            )
-        else:
-            audio_chain = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
-        parts.append(f"[ac]{audio_chain}[aout]")
+        chain = audio_post_chain(options, noise_floor_db=noise_floor_db, loudness=loudness)
+        parts.append(f"[ac]{chain}[aout]")
         a_out = "[aout]"
 
     return ";".join(parts), "[vout]", a_out
@@ -1692,6 +1825,7 @@ class VideoEditor:
         removed_sentences = 0
         title: str | None = None
         post_caption: str | None = None
+        noise_floor_db: float | None = None
 
         needs_speech = probe.has_audio and (
             profile.enabled or style.mode != "none" or options.srt or options.hook
@@ -1716,6 +1850,10 @@ class VideoEditor:
             # Fine speech map (Silero VAD refined by energy) drives both cutting and timing.
             audio = await asyncio.to_thread(load_wav_mono, audio_wav)
             env = await asyncio.to_thread(energy_envelope_db, audio)
+            noise_floor_db = noise_floor_from_envelope(env)
+            logger.info("job_id=%d noise floor %s dBFS -> %s", job_id,
+                        None if noise_floor_db is None else round(noise_floor_db, 1),
+                        denoise_filter(noise_floor_db) or "no denoise (clean audio)")
             vad = await asyncio.to_thread(detect_speech_vad, audio)
             speech = refine_with_energy(vad, env) if vad is not None else None
 
@@ -1812,40 +1950,11 @@ class VideoEditor:
                 pieces = [replace(p, center=subject_center(track, p.start, p.end)) for p in pieces]
                 logger.info("job_id=%d face tracked: %d samples, centre=%s", job_id, len(track),
                             tuple(round(v, 2) for v in subject_center(track) or ()))
-        filter_complex, v_label, a_label = build_filtergraph(
-            probe=probe, pieces=pieces, options=options, ass_name=ass_name, fonts_dir=self._fonts_dir_rel(job_dir)
+        output_path = await self._render(
+            job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
+            options=options, ass_name=ass_name, duration=edited_duration,
+            noise_floor_db=noise_floor_db, progress=progress,
         )
-
-        output_path = job_dir / f"edited_{job_id}.mp4"
-        vkbps = video_bitrate_kbps(edited_duration, self.settings.max_output_mb)
-        cmd = [
-            self.settings.ffmpeg_bin, "-y", "-hide_banner", "-nostats", "-progress", "pipe:1",
-            "-i", str(input_path),
-            "-filter_complex", filter_complex,
-            "-filter_complex_threads", str(self.settings.ffmpeg_threads),
-            "-map", v_label,
-        ]
-        if a_label:
-            cmd += ["-map", a_label, "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
-        else:
-            cmd += ["-an"]
-        cmd += [
-            "-c:v", "libx264", "-preset", self.settings.ffmpeg_preset,
-            "-crf", str(self.settings.video_crf), "-profile:v", "high",
-            "-maxrate", f"{vkbps}k", "-bufsize", f"{vkbps * 2}k",
-            "-threads", str(self.settings.ffmpeg_threads),
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-            str(output_path),
-        ]
-
-        await self._report(progress, "render", 0.0)
-
-        async def on_render(frac: float) -> None:
-            await self._report(progress, "render", frac)
-
-        rc, err = await _run_ffmpeg_with_progress(cmd, total_sec=edited_duration, cwd=job_dir, on_progress=on_render)
-        if rc != 0 or not output_path.exists():
-            raise RuntimeError(f"FFmpeg render failed (rc={rc}): {err.strip()[-800:]}")
 
         logger.info(
             "job_id=%d rendered: %.1fs -> %.1fs pieces=%d cuts=%d retakes=%d cues=%d lang=%s backend=%s",
@@ -1866,6 +1975,128 @@ class VideoEditor:
             notes=notes,
             removed_sentences=removed_sentences,
         )
+
+    async def _measure_loudness(
+        self, input_path: Path, pieces: list[Piece], options: EditOptions, noise_floor_db: float | None
+    ) -> dict[str, float] | None:
+        """First loudness pass over the edited audio only (no video decoding, a second or two)."""
+        cmd = [
+            self.settings.ffmpeg_bin, "-hide_banner", "-nostats", "-i", str(input_path),
+            "-filter_complex", build_audio_measure_graph(pieces, options, noise_floor_db),
+            "-map", "[aout]", "-f", "null", "-",
+        ]
+        try:
+            rc, _out, err = await _run_subprocess(cmd)
+        except OSError:
+            logger.warning("Loudness measurement could not start.", exc_info=True)
+            return None
+        stats = parse_loudnorm_stats(err) if rc == 0 else None
+        if stats is None:
+            logger.info("Loudness measurement unavailable (rc=%d); using one-pass loudnorm.", rc)
+        return stats
+
+    def _render_cmd(
+        self, input_path: Path, output_path: Path, filter_complex: str, v_label: str, a_label: str,
+        vkbps: int, preset: str,
+    ) -> list[str]:
+        cmd = [
+            self.settings.ffmpeg_bin, "-y", "-hide_banner", "-nostats", "-progress", "pipe:1",
+            "-i", str(input_path),
+            "-filter_complex", filter_complex,
+            "-filter_complex_threads", str(self.settings.ffmpeg_threads),
+            "-map", v_label,
+        ]
+        if a_label:
+            cmd += ["-map", a_label, "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+        else:
+            cmd += ["-an"]
+        cmd += [
+            "-c:v", "libx264", "-preset", preset,
+            "-crf", str(self.settings.video_crf), "-profile:v", "high",
+            "-maxrate", f"{vkbps}k", "-bufsize", f"{vkbps * 2}k",
+            "-threads", str(self.settings.ffmpeg_threads),
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            str(output_path),
+        ]
+        return cmd
+
+    async def _render(
+        self,
+        *,
+        job_id: int,
+        input_path: Path,
+        job_dir: Path,
+        probe: VideoProbe,
+        pieces: list[Piece],
+        options: EditOptions,
+        ass_name: str | None,
+        duration: float,
+        noise_floor_db: float | None,
+        progress: ProgressCallback | None,
+    ) -> Path:
+        """Render the edit. If the full graph fails (out of memory, an odd input), try once more
+        in a lighter safe mode (no zoom, no colour, faster encoder) before giving up, and make
+        sure the file fits Telegram's upload limit."""
+        await self._report(progress, "render", 0.0)
+        loudness = (
+            await self._measure_loudness(input_path, pieces, options, noise_floor_db)
+            if probe.has_audio else None
+        )
+        output_path = job_dir / f"edited_{job_id}.mp4"
+        vkbps = video_bitrate_kbps(duration, self.settings.max_output_mb)
+        safe_pieces = [replace(p, zoom=False) for p in pieces]
+        safe_options = replace(options, zoom=False, color=False)
+        attempts = [(pieces, options, self.settings.ffmpeg_preset)]
+        if safe_pieces != pieces or safe_options != options or self.settings.ffmpeg_preset != "superfast":
+            attempts.append((safe_pieces, safe_options, "superfast"))
+
+        async def on_render(frac: float) -> None:
+            await self._report(progress, "render", frac)
+
+        last_err = ""
+        for n, (r_pieces, r_options, preset) in enumerate(attempts, start=1):
+            filter_complex, v_label, a_label = build_filtergraph(
+                probe=probe, pieces=r_pieces, options=r_options, ass_name=ass_name,
+                fonts_dir=self._fonts_dir_rel(job_dir), noise_floor_db=noise_floor_db, loudness=loudness,
+            )
+            cmd = self._render_cmd(input_path, output_path, filter_complex, v_label, a_label, vkbps, preset)
+            rc, err = await _run_ffmpeg_with_progress(cmd, total_sec=duration, cwd=job_dir, on_progress=on_render)
+            if rc == 0 and output_path.exists() and output_path.stat().st_size > 0:
+                if n > 1:
+                    logger.warning("job_id=%d rendered in safe mode after a failed full render.", job_id)
+                break
+            last_err = err.strip()[-800:]
+            logger.error("job_id=%d render attempt %d failed (rc=%d): %s", job_id, n, rc, last_err)
+            output_path.unlink(missing_ok=True)
+        else:
+            raise RuntimeError(f"FFmpeg render failed: {last_err}")
+
+        await self._fit_size(output_path, duration, vkbps, job_id)
+        return output_path
+
+    async def _fit_size(self, path: Path, duration: float, vkbps: int, job_id: int) -> None:
+        """Re-encode once at a lower bitrate if the render came out over the upload limit."""
+        limit = self.settings.max_output_mb * 1024 * 1024
+        size = path.stat().st_size
+        if size <= limit:
+            return
+        # Budget from the real length, not the requested bitrate: CRF/VBV can overshoot it.
+        total_kbps = limit * 8 / 1000 / max(duration, 1.0)
+        target = max(300, min(vkbps, int(total_kbps * 0.92 - 160)))
+        smaller = path.with_name(path.stem + "_small.mp4")
+        logger.warning("job_id=%d output %.1f MB is over the limit; re-encoding at %d kbps.",
+                       job_id, size / 1048576, target)
+        rc, _out, err = await _run_subprocess([
+            self.settings.ffmpeg_bin, "-y", "-hide_banner", "-i", str(path), "-map", "0",
+            "-c:v", "libx264", "-preset", self.settings.ffmpeg_preset, "-b:v", f"{target}k",
+            "-maxrate", f"{target}k", "-bufsize", f"{target * 2}k", "-pix_fmt", "yuv420p",
+            "-c:a", "copy", "-movflags", "+faststart", str(smaller),
+        ])
+        if rc == 0 and smaller.exists() and smaller.stat().st_size < size:
+            smaller.replace(path)
+        else:
+            smaller.unlink(missing_ok=True)
+            logger.error("job_id=%d size fix failed: %s", job_id, err.strip()[-300:])
 
     @staticmethod
     def _framing_matters(probe: VideoProbe, options: EditOptions) -> bool:

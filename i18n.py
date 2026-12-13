@@ -478,6 +478,16 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "⏱ <b>#{job_id}</b>: уақыт шегі ({limit} сек) бітті. Қысқарақ бейне жіберіңіз.",
         "⏱ <b>#{job_id}</b>: time limit ({limit} s) exceeded. Please send a shorter video.",
     ),
+    "e.crashed": (
+        "❌ <b>#{job_id}</b>: bu video ikki marta botni to'xtatib qo'ydi (kompyuter xotirasi yetmadi). "
+        "Qisqaroq yoki kichikroq sifatdagi video yuboring.",
+        "❌ <b>#{job_id}</b>: это видео дважды остановило бота (не хватило памяти компьютера). "
+        "Отправьте видео покороче или в меньшем качестве.",
+        "❌ <b>#{job_id}</b>: бұл бейне ботты екі рет тоқтатып тастады (компьютер жадысы жетпеді). "
+        "Қысқарақ не сапасы төменірек бейне жіберіңіз.",
+        "❌ <b>#{job_id}</b>: this video stopped the bot twice (the computer ran out of memory). "
+        "Please send a shorter or lower-resolution video.",
+    ),
     "e.too_long": (
         "Video juda uzun. Maksimal davomiylik: {max_dur}.",
         "Видео слишком длинное. Максимальная длительность: {max_dur}.",

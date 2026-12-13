@@ -214,6 +214,11 @@ class JobWorker:
                 result.cut_count, result.subtitle_count,
             )
 
+        except asyncio.CancelledError:
+            # Clean shutdown mid-job: back to the queue without counting it as a crash.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(self.db.release_job(job.id))
+            raise
         except TimeoutError:
             logger.error("Job #%d timed out.", job.id)
             limit = self.settings.timeout_for(job.duration_sec)

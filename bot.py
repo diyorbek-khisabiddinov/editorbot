@@ -581,6 +581,21 @@ def check_ffmpeg(settings: Settings) -> None:
         )
 
 
+async def tell_crashed(
+    bot: Bot, db: JobDatabase, job_id: int, user_id: int, chat_id: int, status_message_id: int | None
+) -> None:
+    """Tell a user that their video was dropped because it kept crashing the bot."""
+    lang = norm_lang(await db.get_ui_lang(user_id))
+    text = t(lang, "e.crashed", job_id=job_id)
+    try:
+        if status_message_id:
+            await bot.edit_message_text(chat_id=chat_id, message_id=status_message_id, text=text, parse_mode="HTML")
+        else:
+            await bot.send_message(chat_id, text, parse_mode="HTML")
+    except Exception:  # noqa: BLE001 - the message may be gone; never block startup on it
+        logger.warning("Could not tell chat %d about crashed job #%d.", chat_id, job_id, exc_info=True)
+
+
 async def main() -> None:
     """Initialize services, clean stale temp dirs, and run bot + worker."""
     settings = load_settings()
@@ -590,6 +605,7 @@ async def main() -> None:
 
     db = JobDatabase(settings.db_path)
     await db.connect()
+    crashed = await db.fail_crash_looping_jobs()
     await db.recover_stale_processing_jobs()
 
     ai = AiRouter(settings.ai)
@@ -606,6 +622,8 @@ async def main() -> None:
         session = AiohttpSession(api=api)
     bot = Bot(token=settings.bot_token, session=session)
     worker = JobWorker(bot=bot, db=db, editor=editor, settings=settings)
+    for job_id, user_id, chat_id, status_message_id in crashed:
+        await tell_crashed(bot, db, job_id, user_id, chat_id, status_message_id)
 
     dp = Dispatcher()
     pending: dict[str, PendingSelection] = {}
