@@ -12,6 +12,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from ai_router import DEFAULT_CHAINS, JOBS, KNOWN_PROVIDERS, AiSettings
+from subscription import SubscriptionSettings, normalize_channel
 
 try:
     from dotenv import load_dotenv
@@ -125,6 +126,8 @@ class Settings:
     admin_ids: set[int] = field(default_factory=set)
     # Users without per-user limits: Telegram usernames (without @, any case) or numeric user IDs.
     unlimited_users: frozenset[str] = frozenset({"khissab"})
+    # Channel users must join before the bot works for them (REQUIRED_CHANNEL; off when empty).
+    subscription: SubscriptionSettings = field(default_factory=SubscriptionSettings)
 
     def is_unlimited(self, user_id: int, username: str | None) -> bool:
         """True for users exempt from per-user limits (matched by username or numeric ID)."""
@@ -246,6 +249,11 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         admin_ids=_parse_int_set("ADMIN_IDS"),
         unlimited_users=frozenset(
             u.lstrip("@").lower() for u in _parse_csv("UNLIMITED_USERS") or ["khissab"]
+        ),
+        subscription=SubscriptionSettings(
+            channel=normalize_channel(os.getenv("REQUIRED_CHANNEL")),
+            url=os.getenv("REQUIRED_CHANNEL_URL", "").strip(),
+            cache_sec=_parse_float("REQUIRED_CHANNEL_CACHE_SEC", 600.0),
         ),
     )
 

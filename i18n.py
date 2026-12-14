@@ -26,6 +26,31 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "✅ Бот тілі: қазақша",
         "✅ Bot language: English",
     ),
+    # --- required channel subscription --------------------------------------
+    "sub.need": (
+        "📢 Botdan foydalanish uchun avval {channel} kanaliga obuna bo'ling.\n\n"
+        "Obuna bo'lgach, «✅ Tekshirish» tugmasini bosing.",
+        "📢 Чтобы пользоваться ботом, сначала подпишитесь на канал {channel}.\n\n"
+        "После подписки нажмите «✅ Проверить».",
+        "📢 Ботты пайдалану үшін алдымен {channel} арнасына жазылыңыз.\n\n"
+        "Жазылған соң «✅ Тексеру» батырмасын басыңыз.",
+        "📢 To use the bot, first subscribe to the {channel} channel.\n\n"
+        "Then tap “✅ Check”.",
+    ),
+    "sub.btn_join": ("📢 Kanalga o'tish", "📢 Перейти в канал", "📢 Арнаға өту", "📢 Open the channel"),
+    "sub.btn_check": ("✅ Tekshirish", "✅ Проверить", "✅ Тексеру", "✅ Check"),
+    "sub.not_yet": (
+        "Siz hali kanalga obuna bo'lmagansiz.",
+        "Вы ещё не подписались на канал.",
+        "Сіз әлі арнаға жазылмадыңыз.",
+        "You haven't subscribed to the channel yet.",
+    ),
+    "sub.ok": (
+        "✅ Rahmat! Obuna tasdiqlandi. Endi video yuborishingiz mumkin.",
+        "✅ Спасибо! Подписка подтверждена. Теперь можно отправлять видео.",
+        "✅ Рахмет! Жазылым расталды. Енді бейне жібере аласыз.",
+        "✅ Thanks! Subscription confirmed. You can send a video now.",
+    ),
     # --- /start -------------------------------------------------------------
     "start": (
         "👋 <b>Reels va Stories uchun avto-montaj</b>\n\n"
