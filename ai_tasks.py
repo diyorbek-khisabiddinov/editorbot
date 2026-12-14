@@ -87,6 +87,9 @@ range, verbatim (keep repetitions, no paraphrase, no summary), with correct spel
 punctuation. Numbers as digits. If nothing intelligible is said there, return the original text.
 "langs": exactly {n} language codes (uz, ru, kk, en, ...), the main language spoken in each sentence."""
 
+_VOCAB = """Names and terms this speaker uses. When one of them is said (or speech recognition wrote something that
+sounds like it), write it exactly like this: {terms}. Do not insert them where they were not said."""
+
 _HOOK_RULES = """"title": an honest on-screen hook from the kept sentences, max 6 words, no emoji, quotes or hashtags.
 "caption": a post caption, 1-3 short sentences + 4-6 relevant hashtags."""
 
@@ -147,6 +150,7 @@ async def edit_transcript(
     hook: bool,
     times: list[tuple[float, float]] | None = None,
     audio: tuple[bytes, str] | None = None,
+    vocabulary: tuple[str, ...] | list[str] = (),
 ) -> EditPlan:
     """Ask for every needed text job in one request. Never raises; empty plan on failure.
 
@@ -175,6 +179,8 @@ async def edit_transcript(
         numbered = "\n".join(f"[{i + 1}] {t}" for i, t in enumerate(sentences))
     hint = f"Main language (may be mixed with others): {_lang_name(language)}." if language else (
         "Language: detect it per sentence.")
+    if fix and vocabulary:
+        hint += "\n" + _VOCAB.format(terms=", ".join(str(v) for v in list(vocabulary)[:60]))
     user = (
         f"{hint}\nReturn one JSON object with keys: {', '.join(keys)}.\n\n"
         + "\n\n".join(parts)

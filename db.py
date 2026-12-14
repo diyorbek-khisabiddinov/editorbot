@@ -12,6 +12,8 @@ import aiosqlite
 logger = logging.getLogger(__name__)
 
 VALID_STATUSES = ("pending", "processing", "done", "failed")
+# A job still 'processing' after this many bot restarts is the reason for the restarts.
+MAX_JOB_ATTEMPTS = 2
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,8 @@ class JobDatabase:
             columns = {str(row["name"]) async for row in cur}
         if "options" not in columns:
             await conn.execute("ALTER TABLE jobs ADD COLUMN options TEXT;")
+        if "attempts" not in columns:
+            await conn.execute("ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;")
         await conn.execute(
             """
             CREATE TABLE IF NOT EXISTS user_prefs (
@@ -125,6 +129,50 @@ class JobDatabase:
         )
         await conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_jobs_user_created ON jobs (user_id, created_at);"
+        )
+        await conn.commit()
+
+    async def fail_crash_looping_jobs(
+        self, max_attempts: int = MAX_JOB_ATTEMPTS
+    ) -> list[tuple[int, int, int, int | None]]:
+        """Give up on jobs that were 'processing' when the bot died `max_attempts` times.
+
+        A video that makes the machine run out of memory would otherwise be retried after every
+        restart and take the bot down again and again. Returns (job_id, user_id, chat_id,
+        status_message_id) of the jobs marked failed, so their owners can be told.
+        """
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT id, user_id, chat_id, status_message_id FROM jobs "
+            "WHERE status = 'processing' AND attempts >= ?;",
+            (max_attempts,),
+        ) as cur:
+            rows = [
+                (
+                    int(r["id"]), int(r["user_id"]), int(r["chat_id"]),
+                    int(r["status_message_id"]) if r["status_message_id"] else None,
+                )
+                async for r in cur
+            ]
+        if rows:
+            await conn.execute(
+                "UPDATE jobs SET status = 'failed', finished_at = ?, "
+                "error_message = 'stopped the bot on every attempt' "
+                "WHERE status = 'processing' AND attempts >= ?;",
+                (time.time(), max_attempts),
+            )
+            await conn.commit()
+            logger.error("Gave up on %d job(s) that crashed the bot %d times: %s",
+                         len(rows), max_attempts, [r[0] for r in rows])
+        return rows
+
+    async def release_job(self, job_id: int) -> None:
+        """Put a job back in the queue after a clean shutdown interrupted it (not its fault)."""
+        conn = self._require_conn()
+        await conn.execute(
+            "UPDATE jobs SET status = 'pending', started_at = NULL, attempts = MAX(0, attempts - 1) "
+            "WHERE id = ? AND status = 'processing';",
+            (job_id,),
         )
         await conn.commit()
 
@@ -319,7 +367,7 @@ class JobDatabase:
 
             job_id = int(row["id"])
             await conn.execute(
-                "UPDATE jobs SET status = 'processing', started_at = ? WHERE id = ?;",
+                "UPDATE jobs SET status = 'processing', started_at = ?, attempts = attempts + 1 WHERE id = ?;",
                 (now, job_id),
             )
             await conn.commit()

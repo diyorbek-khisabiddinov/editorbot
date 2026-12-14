@@ -118,6 +118,8 @@ class Settings:
     # Providers, keys and per-job model chains (see ai_router.py and .env.example)
     ai: AiSettings = field(default_factory=AiSettings)
     ai_listen_max_min: float = 20.0  # longest audio sent to the audio-checking model (minutes)
+    # Names, brands and terms the speaker uses, spelled as they must appear in subtitles.
+    stt_vocabulary: tuple[str, ...] = ()
 
     # Optional admin user IDs for /stats
     admin_ids: set[int] = field(default_factory=set)
@@ -240,6 +242,7 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         bot_api_files_dir=Path(files_dir).expanduser().resolve() if files_dir else None,
         ai=parse_ai_settings(os.environ),
         ai_listen_max_min=float(os.getenv("AI_LISTEN_MAX_MIN", "20").strip() or 20),
+        stt_vocabulary=tuple(dict.fromkeys(_parse_csv("STT_VOCABULARY")))[:60],
         admin_ids=_parse_int_set("ADMIN_IDS"),
         unlimited_users=frozenset(
             u.lstrip("@").lower() for u in _parse_csv("UNLIMITED_USERS") or ["khissab"]
