@@ -1616,6 +1616,7 @@ def audio_post_chain(
     loudness: dict[str, float] | None = None,
     measure: bool = False,
     level: str = "full",
+    normalize: bool = True,
 ) -> str:
     """Filters applied to the joined speech: clean-up, compression, loudness, 48 kHz.
 
@@ -1644,7 +1645,7 @@ def audio_post_chain(
         # Compression lifts harsh "s"/"sh"; tame them gently.
         if filter_usable("deesser"):
             chain.append(DE_ESSER)
-    if filter_usable("loudnorm"):
+    if normalize and filter_usable("loudnorm"):
         norm = f"loudnorm={LOUDNESS_TARGET}:LRA={lra}"
         if measure:
             norm += ":print_format=json"
@@ -1688,6 +1689,24 @@ def build_audio_measure_graph(
 _LOUDNORM_KEYS = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
 
 
+def loudnorm_input_silent(stderr: str) -> bool:
+    """True when loudnorm's measurement says the audio is silence (-inf or below -70 LUFS)."""
+    start, end = stderr.rfind("{"), stderr.rfind("}")
+    if start < 0 or end <= start:
+        return False
+    try:
+        value = float(json.loads(stderr[start : end + 1])["input_i"])
+    except (ValueError, KeyError, TypeError):
+        return False
+    return not math.isfinite(value) or value < -70
+
+
+# loudnorm turns silence shorter than its 3 s window into NaN samples, which the AAC encoder
+# rejects ("Error submitting audio frame to the encoder"): a muted video note or a clip whose
+# speech was all cut. Such audio is not normalised at all.
+LOUDNORM_MIN_SEC = 3.0
+
+
 def parse_loudnorm_stats(stderr: str) -> dict[str, float] | None:
     """Pick loudnorm's JSON block out of ffmpeg's stderr. None for silence or junk."""
     start = stderr.rfind("{")
@@ -1714,6 +1733,7 @@ def build_filtergraph(
     noise_floor_db: float | None = None,
     loudness: dict[str, float] | None = None,
     audio_level: str = "full",
+    normalize: bool = True,
 ) -> tuple[str, str, str]:
     """Return `(filter_complex, video_label, audio_label)` for a single render pass."""
     w, h = options.frame_size
@@ -1757,7 +1777,9 @@ def build_filtergraph(
 
     a_out = ""
     if probe.has_audio:
-        chain = audio_post_chain(options, noise_floor_db=noise_floor_db, loudness=loudness, level=audio_level)
+        chain = audio_post_chain(
+            options, noise_floor_db=noise_floor_db, loudness=loudness, level=audio_level, normalize=normalize
+        )
         parts.append(f"[ac]{chain}[aout]")
         a_out = "[aout]"
 
@@ -1984,6 +2006,8 @@ class VideoEditor:
             lang_arg = lang_arg or self.settings.whisper_language
             transcript = await self._transcribe(audio_wav, lang_arg, probe.duration_sec, progress)
             language = transcript.language
+            if not transcript.words:
+                notes.append("note.no_speech")  # still reframed and cleaned, just nothing to cut or caption
             await self._report(progress, "analyze", 0.0)
 
             # Fine speech map (Silero VAD refined by energy) drives both cutting and timing.
@@ -2124,8 +2148,11 @@ class VideoEditor:
 
     async def _measure_loudness(
         self, input_path: Path, pieces: list[Piece], options: EditOptions, noise_floor_db: float | None
-    ) -> dict[str, float] | None:
-        """First loudness pass over the edited audio only (no video decoding, a second or two)."""
+    ) -> tuple[dict[str, float] | None, bool]:
+        """First loudness pass over the edited audio only (no video decoding, a second or two).
+
+        Returns the stats for linear loudnorm (None if unavailable) and whether the audio is silent.
+        """
         cmd = [
             self.settings.ffmpeg_bin, "-hide_banner", "-nostats", "-i", str(input_path),
             "-filter_complex", build_audio_measure_graph(pieces, options, noise_floor_db),
@@ -2135,11 +2162,12 @@ class VideoEditor:
             rc, _out, err = await _run_subprocess(cmd)
         except OSError:
             logger.warning("Loudness measurement could not start.", exc_info=True)
-            return None
+            return None, False
+        silent = rc == 0 and loudnorm_input_silent(err)
         stats = parse_loudnorm_stats(err) if rc == 0 else None
-        if stats is None:
+        if stats is None and not silent:
             logger.info("Loudness measurement unavailable (rc=%d); using one-pass loudnorm.", rc)
-        return stats
+        return stats, silent
 
     def _render_cmd(
         self, input_path: Path, output_path: Path, filter_complex: str, v_label: str, a_label: str,
@@ -2189,10 +2217,15 @@ class VideoEditor:
         """
         await self._report(progress, "render", 0.0)
         notes: list[str] = []
-        loudness = (
-            await self._measure_loudness(input_path, pieces, options, noise_floor_db)
-            if probe.has_audio else None
-        )
+        loudness: dict[str, float] | None = None
+        silent = False
+        if probe.has_audio:
+            loudness, silent = await self._measure_loudness(input_path, pieces, options, noise_floor_db)
+        # Nothing to normalise in silence, and loudnorm breaks on short silence (see LOUDNORM_MIN_SEC).
+        normalize = not silent and not (loudness is None and duration < LOUDNORM_MIN_SEC)
+        if not normalize:
+            logger.info("job_id=%d audio is %s; loudness normalisation skipped.", job_id,
+                        "silent" if silent else f"short ({duration:.1f}s) and unmeasured")
         output_path = job_dir / f"edited_{job_id}.mp4"
         vkbps = video_bitrate_kbps(duration, self.settings.max_output_mb)
         safe_pieces = [replace(p, zoom=False) for p in pieces]
@@ -2221,7 +2254,7 @@ class VideoEditor:
             filter_complex, v_label, a_label = build_filtergraph(
                 probe=probe, pieces=r_pieces, options=r_options, ass_name=r_ass,
                 fonts_dir=self._fonts_dir_rel(job_dir), noise_floor_db=noise_floor_db, loudness=loudness,
-                audio_level=audio_level,
+                audio_level=audio_level, normalize=normalize,
             )
             cmd = self._render_cmd(input_path, output_path, filter_complex, v_label, a_label, vkbps, preset)
             rc, err = await _run_ffmpeg_with_progress(cmd, total_sec=duration, cwd=job_dir, on_progress=on_render)

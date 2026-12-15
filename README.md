@@ -205,6 +205,9 @@ When a video fails, users see a short friendly message; admins (`ADMIN_IDS`) get
 (the step and the error) in a private message, or in the status message if they sent the video.
 If a render fails, the bot retries in safe mode, then with simpler audio, then without burned-in
 captions (the user is told), before giving up.
+Silent audio (a muted round video note, or a clip whose speech was all cut) is not loudness-normalised,
+because FFmpeg's `loudnorm` breaks on silence shorter than 3 s; a clip with no speech is still reframed
+and cleaned, and the user is told nothing was cut or captioned.
 
 
 ## AI providers

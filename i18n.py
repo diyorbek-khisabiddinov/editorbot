@@ -532,6 +532,12 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Монтаж кезінде қате шықты. Басқа бейнемен көріңіз.",
         "Something went wrong while editing. Try another video.",
     ),
+    "note.no_speech": (
+        "Videoda gap topilmadi, shuning uchun kesish va subtitr qilinmadi.",
+        "В видео не найдена речь, поэтому без нарезки и субтитров.",
+        "Бейнеде сөз табылмады, сондықтан кесу мен субтитр жасалмады.",
+        "No speech was found, so nothing was cut or captioned.",
+    ),
     "note.no_burned_captions": (
         "Subtitrlarni videoga yozib bo'lmadi, video subtitrsiz yuborildi.",
         "Не удалось наложить субтитры на видео, оно отправлено без них.",
