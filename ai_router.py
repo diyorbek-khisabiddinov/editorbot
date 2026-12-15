@@ -45,6 +45,11 @@ from key_manager import (
     _parse_json_loose,
 )
 
+
+class NoQuotaError(ModelUnavailableError):
+    """The account has no quota at all for this model (e.g. a paid-only model on a free key)."""
+
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -95,7 +100,8 @@ def normalize_lang(code: Any) -> str | None:
 # startup check removes models a provider no longer serves.
 DEFAULT_CHAINS: dict[str, str] = {
     "transcribe": "elevenlabs:scribe_v3,groq:whisper-large-v3,groq:whisper-large-v3-turbo",
-    "listen": "gemini:gemini-3.5-flash-lite",
+    # Full Flash hears Uzbek/Kazakh far better than Flash-Lite; Lite is the fallback.
+    "listen": "gemini:gemini-3.6-flash,gemini:gemini-3-flash-preview,gemini:gemini-3.5-flash-lite",
     "edit": (
         "groq:openai/gpt-oss-120b,gemini:gemini-3.5-flash-lite,"
         "mistral:mistral-small-latest,openrouter:openai/gpt-oss-120b"
@@ -265,6 +271,7 @@ _PARAM_REJECTED = re.compile(
     r"(unsupported|not supported|unknown|unrecognized|not permitted|not allowed|does not support|only the default)",
     re.IGNORECASE | re.DOTALL,
 )
+_NO_QUOTA = re.compile(r"limit:\s*0\b|quota[^.]{0,40}\b0\b[^.]{0,20}(requests|tokens)", re.IGNORECASE)
 _BAD_KEY = re.compile(r"api[ _-]?key\W.{0,40}(not valid|invalid|expired)|invalid[ _]api[ _]key|API_KEY_INVALID",
                       re.IGNORECASE | re.DOTALL)
 
@@ -274,6 +281,10 @@ def classify_response(resp: HttpResponse) -> None:
     status, text = resp.status, resp.text[:600]
     if 200 <= status < 300:
         return
+    if status == 429 and _NO_QUOTA.search(resp.text[:3000]):
+        # e.g. Gemini "free_tier_requests, limit: 0": this model has no free quota on this
+        # account at all. Waiting will not help: use the next model.
+        raise NoQuotaError(f"HTTP 429 (no quota for this model): {text[:200]}")
     if status in (401, 402, 403, 408, 409, 429) or status >= 500:
         raise RetryableKeyError(f"HTTP {status}: {text[:160]}", status_code=status)
     if status == 400 and _BAD_KEY.search(text):  # Gemini answers a bad key with 400, not 401
@@ -362,6 +373,17 @@ class Provider:
     name: str
     base_url: str
     keys: KeyManager
+    # Rate limits of Groq and Gemini are per model: a key that hit the limit of one model
+    # still works for the others, so each model gets its own cooldown of the same keys.
+    per_model: dict[str, KeyManager] = field(default_factory=dict)
+
+    def keys_for(self, model: str) -> KeyManager:
+        km = self.per_model.get(model)
+        if km is None:
+            km = self.per_model[model] = KeyManager(
+                [st.key for st in self.keys._states], cooldown_sec=self.keys._cooldown_sec
+            )
+        return km
 
 
 @dataclass
@@ -533,6 +555,14 @@ class AiRouter:
             )
 
     async def _model_gone(self, ref: ModelRef, job: str, exc: Exception) -> None:
+        if isinstance(exc, NoQuotaError):
+            ref.dead_reason = "no free quota on this account"
+            await self.alert(
+                f"noquota:{ref.label}",
+                f"ℹ️ {ref.label} has no quota on your API key (free tier gives 0 requests for it). "
+                f"Skipped; the next model is used for '{job}'.",
+            )
+            return
         ref.dead_reason = "retired or unknown"
         await self.alert(
             f"gone:{ref.label}",
@@ -567,7 +597,7 @@ class AiRouter:
             for _attempt in range(5):  # retries only after dropping JSON mode or a rejected field
                 stat.calls += 1
                 try:
-                    data = await provider.keys.run(
+                    data = await provider.keys_for(ref.model).run(
                         lambda k, r=ref: self._chat_once(provider, r, k, system, user, max_tokens, audio),
                         task_name=name,
                     )
@@ -686,7 +716,7 @@ class AiRouter:
                 return payload if isinstance(payload, dict) and payload.get("words") else None
 
             try:
-                payload = await provider.keys.run(call, task_name="transcribe")
+                payload = await provider.keys_for(ref.model).run(call, task_name="transcribe")
             except ModelUnavailableError as exc:
                 stat.failed += 1
                 errors.append(f"{ref.label}: gone")

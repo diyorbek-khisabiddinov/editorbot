@@ -254,7 +254,26 @@ wrong. The bot now:
    each sentence exactly as spoken, in the right language and script. Timing still comes from step 1,
    so captions stay in sync. Without a Gemini key, a text-only model fixes spelling instead;
 3. writes Uzbek in Latin but leaves Russian and Kazakh phrases in Cyrillic (no more Latin-transliterated
-   Russian).
+   Russian), and keeps Kazakh letters (ә ғ қ ң ө ұ ү һ і).
+
+**Every language, for free.** Whisper is weak on Kazakh and Uzbek (on FLEURS Kazakh large-v3 gets about
+31% of words wrong), and Flash-Lite hears them worse than full Flash. So:
+
+- the listen chain starts with full **Gemini Flash** (`gemini-3.6-flash`, then `gemini-3-flash-preview`), with
+  `gemini-3.5-flash-lite` as the fallback, all on Google AI Studio's free tier. A model your key has no free
+  quota for is skipped at its first answer (admins get one note), and a rate limit on one model no longer
+  blocks the same key for the others;
+- **speech that recognition missed** (VAD hears a phrase, speech-to-text wrote nothing, which happens a lot
+  with Kazakh, Uzbek or a phrase in a second language) is sent to the same check, which writes what is said
+  there, so it gets captions too. Even when speech-to-text returns nothing at all;
+- **long videos are checked in parts** of `AI_LISTEN_WINDOW_SEC` (150 s): fewer misheard words, and the answer
+  is never cut at the output limit. Cuts and the hook are then decided from the corrected text in one cheap request;
+- a heard line may be much longer than the garbled one it replaces, up to what can be said in its time range.
+
+Free keys: Gemini at aistudio.google.com/apikey (free limits are per Google project, so keys from 2-3
+projects give 2-3 times the free requests), Groq at console.groq.com/keys (Whisper: 2 h of audio a day free).
+Offline fallback: `WHISPER_MODEL=large-v3-turbo` hears Kazakh and Uzbek much better than `small`
+(about 1.5 GB RAM, about 2-3 times slower on CPU).
 
 **What it costs.** For one minute of speech (about 150 words):
 
@@ -262,7 +281,7 @@ wrong. The bot now:
 |---|---|---|---|---|
 | Transcription | ElevenLabs `scribe_v3` | 1 min audio | about $0.0033 | 5 hours |
 | or | Groq `whisper-large-v3` | 1 min audio | about $0.0019 | yes |
-| Listen (word check + cuts + hook) | Gemini `gemini-3.5-flash-lite` | ~1,900 audio + ~500 text in, ~900 out | about $0.003 | yes |
+| Listen (word check + cuts + hook) | Gemini `gemini-3.6-flash` (Lite as fallback) | ~1,900 audio + ~500 text in, ~900 out | about $0.003 | yes |
 | or Edit, text only | Groq `openai/gpt-oss-120b`, low reasoning | ~1,000 in + ~900 out | about $0.001 | yes |
 | Same video sent again | cache | 0 | $0 | - |
 

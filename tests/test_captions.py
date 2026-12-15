@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from ai_router import HttpResponse, scribe_to_verbose
 from tests.test_ai_router import FakeTransport, chat_ok, make_router
@@ -70,6 +73,15 @@ class ScribeTests(unittest.TestCase):
         self.assertTrue(all("elevenlabs" not in c["url"] for c in transport.calls))
 
 
+def make_wav(seconds: float = 4.0) -> tuple[Path, Path]:
+    """A short real WAV (sine tone) in a temp job folder, for the audio-check tests."""
+    job_dir = Path(tempfile.mkdtemp(prefix="listen-test-"))
+    wav = job_dir / "audio.wav"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                    f"sine=frequency=220:duration={seconds}", "-ac", "1", "-ar", "16000", str(wav)], check=True)
+    return wav, job_dir
+
+
 class ListenTests(unittest.TestCase):
     def _sentences(self):
         from editor import Word, split_sentences
@@ -90,8 +102,9 @@ class ListenTests(unittest.TestCase):
 
         router, transport, _ = make_router(handler, keys={"gemini": ["m1"]}, chains={})
         editor = VideoEditor(settings=load_settings(env_file=None, require_token=False), ai=router)
+        wav, job_dir = make_wav()
         _remove, fixed, _t, _c = asyncio.run(editor._ai_edit(
-            self._sentences(), "uz", cut=False, fix=True, hook=False, audio=(b"mp3data", "mp3")))
+            self._sentences(), "uz", cut=False, fix=True, hook=False, audio_wav=wav, job_dir=job_dir))
         self.assertEqual([[w.text for w in ws] for ws in fixed],
                          [["Salom,", "do'stlar."], ["Это", "очень", "важно."]])
         self.assertEqual(fixed[1][0].start, 2.0)  # timing from speech-to-text kept
@@ -99,7 +112,7 @@ class ListenTests(unittest.TestCase):
         self.assertEqual(parts[1]["type"], "input_audio")
         self.assertEqual(parts[1]["input_audio"]["format"], "mp3")
         self.assertIn("(2.0-3.2s)", parts[0]["text"])
-        self.assertEqual(seen[0]["model"], "gemini-3.5-flash-lite")
+        self.assertEqual(seen[0]["model"], "gemini-3.6-flash")  # full Flash first, Lite is the fallback
 
     def test_audio_check_failure_falls_back_to_text_fix(self) -> None:
         from config import load_settings
@@ -115,8 +128,9 @@ class ListenTests(unittest.TestCase):
             handler, keys={"gemini": ["m1"], "groq": ["g1"]},
             chains={"edit": "groq:openai/gpt-oss-120b"})
         editor = VideoEditor(settings=load_settings(env_file=None, require_token=False), ai=router)
+        wav, job_dir = make_wav()
         _r, fixed, _t, _c = asyncio.run(editor._ai_edit(
-            self._sentences(), "uz", cut=False, fix=True, hook=False, audio=(b"mp3", "mp3")))
+            self._sentences(), "uz", cut=False, fix=True, hook=False, audio_wav=wav, job_dir=job_dir))
         self.assertEqual(fixed[0][0].text, "Salom,")
         self.assertEqual(transport.calls[-1]["body"]["model"], "openai/gpt-oss-120b")
 
