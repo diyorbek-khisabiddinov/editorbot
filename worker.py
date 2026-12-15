@@ -52,6 +52,13 @@ def format_error(exc: BaseException, settings: Settings, lang: str | None = None
     return t(lang, "e.generic")
 
 
+def short_error(exc: BaseException, limit: int = 600) -> str:
+    """One line with the real reason, for admins: exception type and its message."""
+    text = " ".join(str(exc).split())
+    line = f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+    return line if len(line) <= limit else line[: limit - 1] + "…"
+
+
 class JobWorker:
     """Processes SQLite-queued video jobs one at a time to protect CPU and RAM."""
 
@@ -112,6 +119,17 @@ class JobWorker:
         except Exception:
             logger.debug("Failed to edit status message for job_id=%d", job.id, exc_info=True)
 
+    async def _notify_admins(self, job: Job, detail: str, stage: str) -> None:
+        """Tell admins (other than the sender, who already sees it) why a video failed."""
+        text = f"⚠️ Video #{job.id} (user {job.user_id}) failed at step '{stage}':\n{detail}"
+        for admin_id in self.settings.admin_ids:
+            if admin_id == job.user_id:
+                continue
+            try:
+                await self.bot.send_message(admin_id, text[:4000])
+            except Exception:  # noqa: BLE001 - an alert must never break the worker
+                logger.debug("Could not alert admin %d about job #%d.", admin_id, job.id, exc_info=True)
+
     async def _download(self, job: Job, destination: Path) -> None:
         tg_file = await self.bot.get_file(job.file_id)
         if not tg_file.file_path:
@@ -139,8 +157,10 @@ class JobWorker:
         )
 
         last_edit = [0.0, ""]
+        current_stage = ["download"]
 
         async def progress(stage: str, frac: float) -> None:
+            current_stage[0] = stage
             key, lo, hi = _STAGES.get(stage, ("st.other", 0, 100))
             label = t(lang, key)
             pct = lo + (hi - lo) * max(0.0, min(1.0, frac))
@@ -224,10 +244,17 @@ class JobWorker:
             limit = self.settings.timeout_for(job.duration_sec)
             await self.db.mark_failed(job.id, f"Job timed out after {limit}s.")
             await self._safe_edit_status(job, t(lang, "timeout", job_id=job.id, limit=limit))
+            await self._notify_admins(job, f"timed out after {limit}s", current_stage[0])
         except Exception as exc:
-            logger.exception("Job #%d failed: %s", job.id, exc)
+            logger.exception("Job #%d failed at stage %s: %s", job.id, current_stage[0], exc)
             await self.db.mark_failed(job.id, str(exc))
-            await self._safe_edit_status(job, f"❌ <b>#{job.id}</b>: {html.escape(format_error(exc, self.settings, lang))}")
+            detail = short_error(exc)
+            text = f"❌ <b>#{job.id}</b>: {html.escape(format_error(exc, self.settings, lang))}"
+            if job.user_id in self.settings.admin_ids:
+                # The admin sent it: show the real reason right here, no need to open bot.log.
+                text += f"\n\n<code>{html.escape(current_stage[0])}: {html.escape(detail)}</code>"
+            await self._safe_edit_status(job, text)
+            await self._notify_admins(job, detail, current_stage[0])
         finally:
             shutil.rmtree(job_dir, ignore_errors=True)
             logger.debug("Cleaned up temp directory %s", job_dir)
