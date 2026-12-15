@@ -457,12 +457,6 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "🚫 Кезектен алынып тасталды: {n}.",
         "🚫 Removed from the queue: {n}.",
     ),
-    "admin_only": (
-        "⛔ Bu buyruq faqat adminlar uchun.",
-        "⛔ Команда только для администраторов.",
-        "⛔ Бұл команда тек әкімшілерге арналған.",
-        "⛔ This command is for admins only.",
-    ),
     # --- worker -------------------------------------------------------------
     "st.download": ("📥 Video yuklab olinmoqda", "📥 Загружаю видео", "📥 Бейне жүктелуде", "📥 Downloading the video"),
     "st.audio": ("🎧 Ovoz ajratilmoqda", "🎧 Извлекаю звук", "🎧 Дыбыс бөлінуде", "🎧 Extracting audio"),

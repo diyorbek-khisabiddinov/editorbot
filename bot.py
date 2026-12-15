@@ -253,6 +253,15 @@ def command_name(text: str | None) -> str | None:
     return match.group(1).lower() if match else None
 
 
+def is_admin_message(message: object, admin_ids: set[int]) -> bool:
+    """True for admins. Others get no reply at all, so admin commands look like unknown ones."""
+    user = getattr(message, "from_user", None)
+    if user is not None and user.id in admin_ids:
+        return True
+    logger.info("Ignored admin command from non-admin user %s.", getattr(user, "id", "?"))
+    return False
+
+
 class ActivityMiddleware(BaseMiddleware):
     """Outer middleware for /stats: who writes to the bot and what they ask for.
 
@@ -468,12 +477,7 @@ def create_router(
         await message.answer(t(lang, "cancel.done", n=len(rows)))
 
     async def _admin_only(message: Message) -> bool:
-        """True for admins; tells anyone else the command is not for them."""
-        user_id = message.from_user.id if message.from_user else 0
-        if user_id in settings.admin_ids:
-            return True
-        await message.answer(t(await _lang(message.from_user), "admin_only"))
-        return False
+        return is_admin_message(message, settings.admin_ids)
 
     async def _log(user_id: int, kind: str, detail: str | None = None) -> None:
         try:

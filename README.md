@@ -49,6 +49,8 @@ Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom`) can
   `/stats 1` or `/stats 30` changes the period (default 7 days).
 - `/fails` — the last 10 failed videos: type, length, size, step and the real error.
 
+Anyone else who types `/stats`, `/fails` or `/ai` gets no reply, as for an unknown command.
+
 Set `STATS_DAILY_HOUR=21` to also get a short summary every day at 21:00.
 Only Telegram user ids, command names and message types are stored (no texts or files);
 the user count includes everyone who used the bot before, while commands and other

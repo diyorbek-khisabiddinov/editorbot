@@ -306,6 +306,24 @@ class ActivityTests(DbTestCase):
 
         run(go())
 
+    def test_admin_commands_stay_silent_for_others(self) -> None:
+        import bot
+
+        answers = []
+
+        class Msg:
+            def __init__(self, uid):
+                self.from_user = SimpleNamespace(id=uid)
+
+            async def answer(self, *a, **k):  # must never be called for a non-admin
+                answers.append(a)
+
+        self.assertTrue(bot.is_admin_message(Msg(1), {1}))
+        self.assertFalse(bot.is_admin_message(Msg(2), {1}))
+        self.assertFalse(bot.is_admin_message(SimpleNamespace(from_user=None), {1}))
+        self.assertFalse(bot.is_admin_message(Msg(2), set()))
+        self.assertEqual(answers, [])
+
     def test_helpers(self) -> None:
         import bot
 
