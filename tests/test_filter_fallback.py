@@ -198,7 +198,7 @@ class WorkerErrorReportTests(unittest.TestCase):
             async def get_ui_lang(self, user_id):  # type: ignore[no-untyped-def]
                 return "uz"
 
-            async def mark_failed(self, job_id, msg):  # type: ignore[no-untyped-def]
+            async def mark_failed(self, job_id, msg, stage=None):  # type: ignore[no-untyped-def]
                 pass
 
         class FailingEditor:

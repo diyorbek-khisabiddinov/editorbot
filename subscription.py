@@ -86,7 +86,8 @@ class SubscriptionChecker:
     ) -> None:
         self.settings = settings
         self._fetch = fetch_status
-        self._exempt = set(exempt_ids)
+        # Keep a set as is (not a copy): admins found later by username are added to it.
+        self._exempt = exempt_ids if isinstance(exempt_ids, set) else set(exempt_ids)
         self._notify = notify
         self._clock = clock
         self._members: dict[int, float] = {}  # user_id -> time confirmed

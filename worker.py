@@ -122,7 +122,7 @@ class JobWorker:
     async def _notify_admins(self, job: Job, detail: str, stage: str) -> None:
         """Tell admins (other than the sender, who already sees it) why a video failed."""
         text = f"⚠️ Video #{job.id} (user {job.user_id}) failed at step '{stage}':\n{detail}"
-        for admin_id in self.settings.admin_ids:
+        for admin_id in list(self.settings.admin_ids):  # a copy: admins can be added meanwhile
             if admin_id == job.user_id:
                 continue
             try:
@@ -242,12 +242,12 @@ class JobWorker:
         except TimeoutError:
             logger.error("Job #%d timed out.", job.id)
             limit = self.settings.timeout_for(job.duration_sec)
-            await self.db.mark_failed(job.id, f"Job timed out after {limit}s.")
+            await self.db.mark_failed(job.id, f"Job timed out after {limit}s.", current_stage[0])
             await self._safe_edit_status(job, t(lang, "timeout", job_id=job.id, limit=limit))
             await self._notify_admins(job, f"timed out after {limit}s", current_stage[0])
         except Exception as exc:
             logger.exception("Job #%d failed at stage %s: %s", job.id, current_stage[0], exc)
-            await self.db.mark_failed(job.id, str(exc))
+            await self.db.mark_failed(job.id, short_error(exc, 1000), current_stage[0])
             detail = short_error(exc)
             text = f"❌ <b>#{job.id}</b>: {html.escape(format_error(exc, self.settings, lang))}"
             if job.user_id in self.settings.admin_ids:

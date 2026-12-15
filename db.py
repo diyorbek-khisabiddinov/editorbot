@@ -106,6 +106,11 @@ class JobDatabase:
             await conn.execute("ALTER TABLE jobs ADD COLUMN options TEXT;")
         if "attempts" not in columns:
             await conn.execute("ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;")
+        # For /stats: what was sent (video, video_note, document) and at which step it failed.
+        if "media_kind" not in columns:
+            await conn.execute("ALTER TABLE jobs ADD COLUMN media_kind TEXT;")
+        if "fail_stage" not in columns:
+            await conn.execute("ALTER TABLE jobs ADD COLUMN fail_stage TEXT;")
         await conn.execute(
             """
             CREATE TABLE IF NOT EXISTS user_prefs (
@@ -124,6 +129,7 @@ class JobDatabase:
             );
             """
         )
+        await self._create_stats_schema()
         await conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs (status, created_at, id);"
         )
@@ -131,6 +137,114 @@ class JobDatabase:
             "CREATE INDEX IF NOT EXISTS idx_jobs_user_created ON jobs (user_id, created_at);"
         )
         await conn.commit()
+
+    async def _create_stats_schema(self) -> None:
+        """Tables behind the admin /stats command. Only Telegram user ids are kept, no names.
+
+        On the first run after an update, `users` is filled from what the bot already knew
+        (jobs, chosen language, saved settings), so the user count includes older users.
+        """
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users';"
+        ) as cur:
+            had_users = await cur.fetchone() is not None
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                user_id INTEGER PRIMARY KEY,
+                first_seen REAL NOT NULL,
+                last_seen REAL NOT NULL
+            );
+            """
+        )
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts REAL NOT NULL,
+                user_id INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                detail TEXT
+            );
+            """
+        )
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_events_ts ON events (ts);")
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS admin_usernames (
+                username TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                pinned_at REAL NOT NULL
+            );
+            """
+        )
+        if not had_users:
+            await conn.execute(
+                """
+                INSERT OR IGNORE INTO users (user_id, first_seen, last_seen)
+                SELECT user_id, MIN(ts), MAX(ts) FROM (
+                    SELECT user_id, created_at AS ts FROM jobs
+                    UNION ALL SELECT user_id, updated_at FROM user_lang
+                    UNION ALL SELECT user_id, updated_at FROM user_prefs
+                ) GROUP BY user_id;
+                """
+            )
+
+    async def touch_user(self, user_id: int, now: float | None = None) -> None:
+        """Record that a user wrote to the bot (first and last time seen)."""
+        conn = self._require_conn()
+        ts = time.time() if now is None else now
+        await conn.execute(
+            """
+            INSERT INTO users (user_id, first_seen, last_seen) VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen);
+            """,
+            (user_id, ts, ts),
+        )
+        await conn.commit()
+
+    async def log_event(self, user_id: int, kind: str, detail: str | None = None,
+                        now: float | None = None) -> None:
+        """Store one request (a command, an ignored message, a refused video...) for /stats."""
+        conn = self._require_conn()
+        await conn.execute(
+            "INSERT INTO events (ts, user_id, kind, detail) VALUES (?, ?, ?, ?);",
+            (time.time() if now is None else now, user_id, kind[:32], (detail or "")[:64] or None),
+        )
+        await conn.commit()
+
+    async def prune_events(self, older_than_sec: float = 180 * 86400.0) -> None:
+        """Keep the events table small: drop entries older than ~6 months."""
+        conn = self._require_conn()
+        await conn.execute("DELETE FROM events WHERE ts < ?;", (time.time() - older_than_sec,))
+        await conn.commit()
+
+    async def get_pinned_admins(self) -> dict[str, int]:
+        """Admin usernames already tied to the account that first used them."""
+        conn = self._require_conn()
+        async with conn.execute("SELECT username, user_id FROM admin_usernames;") as cur:
+            return {str(r["username"]): int(r["user_id"]) async for r in cur}
+
+    async def pin_admin(self, username: str, user_id: int) -> int:
+        """Tie an admin username to a user id once; returns the id it is tied to."""
+        conn = self._require_conn()
+        await conn.execute(
+            "INSERT OR IGNORE INTO admin_usernames (username, user_id, pinned_at) VALUES (?, ?, ?);",
+            (username, user_id, time.time()),
+        )
+        await conn.commit()
+        async with conn.execute(
+            "SELECT user_id FROM admin_usernames WHERE username = ?;", (username,)
+        ) as cur:
+            row = await cur.fetchone()
+        return int(row["user_id"]) if row else user_id
+
+    async def fetch_all(self, sql: str, params: tuple = ()) -> list:
+        """Read-only helper for the stats module."""
+        conn = self._require_conn()
+        async with conn.execute(sql, params) as cur:
+            return [row async for row in cur]
 
     async def fail_crash_looping_jobs(
         self, max_attempts: int = MAX_JOB_ATTEMPTS
@@ -277,6 +391,7 @@ class JobDatabase:
         style: str,
         status_message_id: int | None = None,
         options_json: str | None = None,
+        media_kind: str | None = None,
     ) -> tuple[int, int]:
         """Insert a new pending job and return `(job_id, queue_position)`."""
         conn = self._require_conn()
@@ -285,9 +400,9 @@ class JobDatabase:
             """
             INSERT INTO jobs (
                 user_id, chat_id, status_message_id, file_id, file_unique_id,
-                file_size_bytes, duration_sec, style, status, created_at, options
+                file_size_bytes, duration_sec, style, status, created_at, options, media_kind
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?);
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?);
             """,
             (
                 user_id,
@@ -300,6 +415,7 @@ class JobDatabase:
                 style,
                 now,
                 options_json,
+                media_kind,
             ),
         )
         await conn.commit()
@@ -401,11 +517,12 @@ class JobDatabase:
         )
         await conn.commit()
 
-    async def mark_failed(self, job_id: int, error_message: str) -> None:
+    async def mark_failed(self, job_id: int, error_message: str, stage: str | None = None) -> None:
         conn = self._require_conn()
         await conn.execute(
-            "UPDATE jobs SET status = 'failed', finished_at = ?, error_message = ? WHERE id = ?;",
-            (time.time(), error_message[:1000], job_id),
+            "UPDATE jobs SET status = 'failed', finished_at = ?, error_message = ?, fail_stage = ? "
+            "WHERE id = ?;",
+            (time.time(), error_message[:1000], stage, job_id),
         )
         await conn.commit()
 

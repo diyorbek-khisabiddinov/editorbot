@@ -37,6 +37,22 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 - Interface in Uzbek, Russian, Kazakh and English: chosen on first `/start`, changed with `/language`.
 - Simple settings: one tap on a style, or "More settings" with one screen per option and a short explanation for each choice.
 - Progress bar while editing, `/cancel`, `/stats` for admins.
+
+### Admin statistics
+
+Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom`) can type:
+
+- `/stats` — users (total, new and active in 24 h / 7 / 30 days, stopped by the channel
+  check), videos (done, failed, cancelled, video vs round note, average length and editing
+  time), failure reasons grouped, commands and other messages people send, refused videos
+  (too big, too long, limits), styles, caption styles, formats and languages used.
+  `/stats 1` or `/stats 30` changes the period (default 7 days).
+- `/fails` — the last 10 failed videos: type, length, size, step and the real error.
+
+Set `STATS_DAILY_HOUR=21` to also get a short summary every day at 21:00.
+Only Telegram user ids, command names and message types are stored (no texts or files);
+the user count includes everyone who used the bot before, while commands and other
+messages are counted from the update that added this. Events older than 6 months are dropped.
 - Rotation-aware (iPhone portrait), blurred backdrop for landscape input.
 - Sound: RNNoise voice denoiser (FFmpeg `arnndn`, bundled model) whose strength follows the room's measured
   noise floor (none on a clean mic; FFT denoiser if the model file is missing), a speech leveller that lifts
@@ -63,7 +79,9 @@ editorbot/
 ├── worker.py         # Single sequential background worker consuming SQLite jobs
 ├── editor.py         # VAD/energy cutting, retake removal, word-synced ASS captions, FFmpeg render
 ├── styles.py         # Cut profiles, caption styles, formats, EditOptions and presets
-├── db.py             # Async SQLite queue, rate-limiting, queue stats, crash recovery
+├── db.py             # Async SQLite queue, rate-limiting, usage events, crash recovery
+├── stats.py          # /stats and /fails text for admins
+├── admins.py         # ADMIN_IDS + ADMIN_USERNAMES (pinned to the first account)
 ├── ai_router.py      # Providers, per-job model chains, fallback, model check, alerts, cache, usage
 ├── ai_tasks.py       # AI jobs: cloud transcription, one-call edit/listen (cuts + word fixes + hook)
 ├── key_manager.py    # Per-provider API key rotation and shared error types
