@@ -122,8 +122,12 @@ class Settings:
     # Names, brands and terms the speaker uses, spelled as they must appear in subtitles.
     stt_vocabulary: tuple[str, ...] = ()
 
-    # Optional admin user IDs for /stats
+    # Admins: numeric ids, plus usernames tied to the first account that uses them (admins.py).
+    # The set is filled at runtime with the ids of admins found by username.
     admin_ids: set[int] = field(default_factory=set)
+    admin_usernames: frozenset[str] = frozenset({"khissabcom"})
+    # Hour (0-23, this PC's clock) for a short daily /stats summary to admins; -1 = off.
+    stats_daily_hour: int = -1
     # Users without per-user limits: Telegram usernames (without @, any case) or numeric user IDs.
     unlimited_users: frozenset[str] = frozenset({"khissab"})
     # Channel users must join before the bot works for them (REQUIRED_CHANNEL; off when empty).
@@ -247,6 +251,11 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         ai_listen_max_min=float(os.getenv("AI_LISTEN_MAX_MIN", "20").strip() or 20),
         stt_vocabulary=tuple(dict.fromkeys(_parse_csv("STT_VOCABULARY")))[:60],
         admin_ids=_parse_int_set("ADMIN_IDS"),
+        admin_usernames=frozenset(
+            u.lstrip("@").lower()
+            for u in (_parse_csv("ADMIN_USERNAMES") if "ADMIN_USERNAMES" in os.environ else ["khissabcom"])
+        ),
+        stats_daily_hour=_parse_int("STATS_DAILY_HOUR", -1),
         unlimited_users=frozenset(
             u.lstrip("@").lower() for u in _parse_csv("UNLIMITED_USERS") or ["khissab"]
         ),

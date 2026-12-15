@@ -8,6 +8,7 @@ import dataclasses
 import html
 import logging
 import math
+import re
 import secrets
 import subprocess
 import time
@@ -41,7 +42,9 @@ from i18n import (
     summary,
     t,
 )
+from admins import AdminRegistry
 from ai_router import AiRouter
+from stats import collect, format_report, parse_days, recent_failures
 from subscription import CHECK_CALLBACK, SubscriptionChecker
 from styles import (
     CAPTION_STYLES,
@@ -89,6 +92,7 @@ class PendingSelection:
     options: EditOptions
     lang: str = "uz"
     screen: str = "main"  # main | more | extras | uilang | pick:<field>
+    media_kind: str | None = None  # video | video_note | document
 
 
 def matching_preset(opts: EditOptions) -> str | None:
@@ -234,6 +238,75 @@ def subscription_keyboard(link: str, lang: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+_COMMAND_RE = re.compile(r"^/([A-Za-z0-9_]{1,32})(?:@\w+)?(?:\s|$)")
+_SEEN_EVERY_SEC = 60.0  # write a user's "last seen" at most once a minute
+
+
+def message_kind(message: object) -> str:
+    """What a message is (text, photo, voice...), never its content."""
+    kind = getattr(message, "content_type", None)
+    return str(getattr(kind, "value", kind) or "other")[:24]
+
+
+def command_name(text: str | None) -> str | None:
+    match = _COMMAND_RE.match(text or "")
+    return match.group(1).lower() if match else None
+
+
+def is_admin_message(message: object, admin_ids: set[int]) -> bool:
+    """True for admins. Others get no reply at all, so admin commands look like unknown ones."""
+    user = getattr(message, "from_user", None)
+    if user is not None and user.id in admin_ids:
+        return True
+    logger.info("Ignored admin command from non-admin user %s.", getattr(user, "id", "?"))
+    return False
+
+
+class ActivityMiddleware(BaseMiddleware):
+    """Outer middleware for /stats: who writes to the bot and what they ask for.
+
+    Runs first, so it also finds admins by username before any other check. Stores only the
+    Telegram user id, the command name or the message type; never message text or files.
+    Any error here is logged and ignored: statistics must never break the bot.
+    """
+
+    def __init__(self, db: JobDatabase, admins: AdminRegistry) -> None:
+        self.db = db
+        self.admins = admins
+        self._seen: dict[int, float] = {}
+
+    async def __call__(self, handler, event, data):  # type: ignore[no-untyped-def]
+        user = getattr(event, "from_user", None)
+        if user is not None and not getattr(user, "is_bot", False):
+            try:
+                await self._record(event, user)
+            except Exception:  # noqa: BLE001
+                logger.debug("Could not record activity.", exc_info=True)
+        return await handler(event, data)
+
+    async def _record(self, event: object, user: User) -> None:
+        await self.admins.check(user.id, getattr(user, "username", None))
+        now = time.time()
+        if now - self._seen.get(user.id, 0.0) >= _SEEN_EVERY_SEC:
+            self._seen[user.id] = now
+            if len(self._seen) > 5000:
+                self._seen.clear()
+            await self.db.touch_user(user.id, now)
+        if isinstance(event, CallbackQuery):
+            return
+        if getattr(event, "video", None) or getattr(event, "video_note", None):
+            return  # counted by the video handler
+        name = command_name(getattr(event, "text", None))
+        if name:
+            await self.db.log_event(user.id, "cmd", name, now)
+            return
+        kind = message_kind(event)
+        doc = getattr(event, "document", None)
+        if kind == "document" and str(getattr(doc, "mime_type", "") or "").startswith("video/"):
+            return
+        await self.db.log_event(user.id, "msg", kind, now)
+
+
 class SubscriptionMiddleware(BaseMiddleware):
     """Outer middleware: stops messages and button presses from users not in REQUIRED_CHANNEL."""
 
@@ -251,6 +324,8 @@ class SubscriptionMiddleware(BaseMiddleware):
         is_check = isinstance(event, CallbackQuery) and event.data == CHECK_CALLBACK
         if await self.checker.is_allowed(user.id, fresh=is_check):
             return await handler(event, data)
+        with contextlib.suppress(Exception):
+            await self.db.log_event(user.id, "sub_block")
         lang = await self._lang(user)
         text = t(lang, "sub.need", channel=html.escape(str(self.checker.settings.channel)))
         markup = subscription_keyboard(self.checker.link, lang)
@@ -318,6 +393,7 @@ def create_router(
             style=matching_preset(item.options) or "custom",
             status_message_id=status_message_id,
             options_json=item.options.to_json(),
+            media_kind=item.media_kind,
         )
 
     def _welcome(lang: str) -> str:
@@ -400,29 +476,36 @@ def create_router(
                     )
         await message.answer(t(lang, "cancel.done", n=len(rows)))
 
+    async def _admin_only(message: Message) -> bool:
+        return is_admin_message(message, settings.admin_ids)
+
+    async def _log(user_id: int, kind: str, detail: str | None = None) -> None:
+        try:
+            await db.log_event(user_id, kind, detail)
+        except Exception:  # noqa: BLE001 - statistics must never break the bot
+            logger.debug("Could not log %s event.", kind, exc_info=True)
+
     @router.message(Command("stats"))
     async def cmd_stats(message: Message) -> None:
-        user_id = message.from_user.id if message.from_user else 0
-        if not settings.admin_ids or user_id not in settings.admin_ids:
-            await message.answer(t(await _lang(message.from_user), "admin_only"))
+        """Admin dashboard: users, videos, failure reasons, requests. `/stats 30` = last 30 days."""
+        if not await _admin_only(message):
             return
-        stats = await db.get_stats()
-        await message.answer(
-            "📊 <b>Queue</b>\n"
-            f"• pending: <code>{stats['pending']}</code>\n"
-            f"• processing: <code>{stats['processing']}</code>\n"
-            f"• done: <code>{stats['done']}</code>\n"
-            f"• failed: <code>{stats['failed']}</code>\n"
-            f"• total: <code>{stats['total']}</code>",
-            parse_mode="HTML",
-        )
+        parts = (message.text or "").split(maxsplit=1)
+        days = parse_days(parts[1] if len(parts) > 1 else None)
+        report = await collect(db, days)
+        await message.answer(format_report(report)[:4000], parse_mode="HTML")
+
+    @router.message(Command("fails"))
+    async def cmd_fails(message: Message) -> None:
+        """Admin: the last failed videos with type, length, size, step and the real error."""
+        if not await _admin_only(message):
+            return
+        await message.answer(await recent_failures(db), parse_mode="HTML")
 
     @router.message(Command("ai"))
     async def cmd_ai(message: Message) -> None:
         """Admin view of providers, model chains, startup check, cache hits and token use."""
-        user_id = message.from_user.id if message.from_user else 0
-        if not settings.admin_ids or user_id not in settings.admin_ids:
-            await message.answer(t(await _lang(message.from_user), "admin_only"))
+        if not await _admin_only(message):
             return
         text = ai.status_text() if ai is not None else "AI layer not initialised."
         await message.answer(f"<pre>{html.escape(text)[:3900]}</pre>", parse_mode="HTML")
@@ -440,11 +523,15 @@ def create_router(
             return
         file_size = int(getattr(media, "file_size", 0) or 0)
         duration = float(getattr(media, "duration", 0) or 0.0)
+        media_kind = "video" if message.video else "video_note" if message.video_note else "document"
+        await _log(user_id, "video_in", media_kind)
 
         if file_size > settings.max_file_bytes:
+            await _log(user_id, "reject", "too_big")
             await message.reply(t(lang, "too_big", size=file_size / (1024 * 1024), max_mb=settings.max_file_mb))
             return
         if duration > settings.duration_limit_with_grace:
+            await _log(user_id, "reject", "too_long")
             await message.reply(t(lang, "too_long", dur=fmt_dur(duration), max_dur=fmt_dur(settings.max_duration_sec)))
             return
 
@@ -453,9 +540,11 @@ def create_router(
             max_queue_size=settings.max_queue_size,
             user_max_active_jobs=settings.user_max_active_jobs,
             user_hourly_limit=settings.user_hourly_limit,
-            unlimited=settings.is_unlimited(user_id, message.from_user.username),
+            unlimited=settings.is_unlimited(user_id, message.from_user.username)
+            or user_id in settings.admin_ids,
         )
         if not check.allowed:
+            await _log(user_id, "reject", check.reason)
             await message.reply(_format_rejection(check, settings, lang))
             return
 
@@ -470,6 +559,7 @@ def create_router(
             created_at=time.monotonic(),
             options=options,
             lang=lang,
+            media_kind=media_kind,
         )
 
         # Shortcut: caption with a preset key (e.g. "reels_dynamic") starts immediately.
@@ -590,9 +680,11 @@ def create_router(
             max_queue_size=settings.max_queue_size,
             user_max_active_jobs=settings.user_max_active_jobs,
             user_hourly_limit=settings.user_hourly_limit,
-            unlimited=settings.is_unlimited(item.user_id, callback.from_user.username),
+            unlimited=settings.is_unlimited(item.user_id, callback.from_user.username)
+            or item.user_id in settings.admin_ids,
         )
         if not check.allowed:
+            await _log(item.user_id, "reject", check.reason)
             await callback.answer(_format_rejection(check, settings, lang), show_alert=True)
             return
 
@@ -680,6 +772,28 @@ async def tell_crashed(
         logger.warning("Could not tell chat %d about crashed job #%d.", chat_id, job_id, exc_info=True)
 
 
+def seconds_until_hour(hour: int, now: float | None = None) -> float:
+    """Seconds from `now` until the next HH:00 on this machine's clock."""
+    now = time.time() if now is None else now
+    lt = time.localtime(now)
+    target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hour, 0, 0, 0, 0, -1))
+    if target <= now:
+        target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + 1, hour, 0, 0, 0, 0, -1))
+    return max(1.0, target - now)
+
+
+async def daily_summary(db: JobDatabase, notify, hour: int) -> None:  # type: ignore[no-untyped-def]
+    """Once a day at STATS_DAILY_HOUR, send admins the last 24 hours of /stats."""
+    while True:
+        await asyncio.sleep(seconds_until_hour(hour))
+        try:
+            await notify(format_report(await collect(db, 1)), parse_mode="HTML")
+            await db.prune_events()
+        except Exception:  # noqa: BLE001
+            logger.warning("Daily stats summary failed.", exc_info=True)
+        await asyncio.sleep(60)
+
+
 async def main() -> None:
     """Initialize services, clean stale temp dirs, and run bot + worker."""
     settings = load_settings()
@@ -691,6 +805,11 @@ async def main() -> None:
     await db.connect()
     crashed = await db.fail_crash_looping_jobs()
     await db.recover_stale_processing_jobs()
+    await db.prune_events()
+    # settings.admin_ids is the one shared set of admin ids; usernames add to it when they write.
+    admins = AdminRegistry(
+        settings.admin_ids, settings.admin_usernames, db.pin_admin, await db.get_pinned_admins()
+    )
 
     ai = AiRouter(settings.ai)
     editor = VideoEditor(settings=settings, ai=ai)
@@ -711,10 +830,10 @@ async def main() -> None:
 
     dp = Dispatcher()
     pending: dict[str, PendingSelection] = {}
-    async def notify_admins(text: str) -> None:
-        for admin_id in settings.admin_ids:
+    async def notify_admins(text: str, parse_mode: str | None = None) -> None:
+        for admin_id in list(settings.admin_ids):  # a copy: admins can be added meanwhile
             with contextlib.suppress(Exception):
-                await bot.send_message(admin_id, text[:4000])
+                await bot.send_message(admin_id, text[:4000], parse_mode=parse_mode)
 
     ai.set_notifier(notify_admins)
     if ffmpeg_problems:
@@ -725,6 +844,10 @@ async def main() -> None:
     if ai.providers and settings.ai.check_models:
         # Catch retired or misspelled models now instead of failing silently on every video.
         await ai.verify_models()
+
+    activity = ActivityMiddleware(db, admins)
+    dp.message.outer_middleware(activity)
+    dp.callback_query.outer_middleware(activity)
 
     if settings.subscription.enabled:
         async def fetch_member(channel: str | int, user_id: int) -> tuple[str, bool | None]:
@@ -746,6 +869,11 @@ async def main() -> None:
     await set_bot_commands(bot)
 
     worker_task = asyncio.create_task(worker.run(), name="job-worker")
+    daily_task = (
+        asyncio.create_task(daily_summary(db, notify_admins, settings.stats_daily_hour), name="daily-stats")
+        if 0 <= settings.stats_daily_hour <= 23
+        else None
+    )
     if not settings.bot_api_url:
         logger.warning(
             "Cloud Bot API: Telegram limits bot downloads to %d MB. Set BOT_API_URL to a local "
@@ -759,6 +887,8 @@ async def main() -> None:
         await dp.start_polling(bot)
     finally:
         logger.info("Shutting down bot and worker...")
+        if daily_task is not None:
+            daily_task.cancel()
         worker.stop()
         try:
             await asyncio.wait_for(worker_task, timeout=15.0)
