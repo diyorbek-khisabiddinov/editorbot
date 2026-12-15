@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ai_router import AiRouter, normalize_lang
+from ai_router import AiRouter, fit_language, normalize_lang
 
 logger = logging.getLogger(__name__)
 
@@ -178,10 +178,25 @@ def listen_windows(times: list[tuple[float, float]], max_sec: float = 150.0) -> 
     return windows
 
 
-def _clean_langs(n: int, out: Any) -> list[str | None] | None:
+def _clean_langs(n: int, out: Any, allowed: tuple[str, ...] | list[str] = ()) -> list[str | None] | None:
+    """Per-sentence languages; with `allowed` (auto mode) a look-alike (Turkish for Uzbek) is
+    mapped back to the speaker's language, and anything else is left unknown."""
     if not isinstance(out, list) or len(out) != n:
         return None
-    return [normalize_lang(x) for x in out]
+    if not allowed:
+        return [normalize_lang(x) for x in out]
+    return [fit_language(x, allowed) for x in out]
+
+
+def _auto_hint(allowed: tuple[str, ...] | list[str]) -> str:
+    names = ", ".join(_LANG_NAMES.get(c, c).split(" (")[0] for c in allowed)
+    return (
+        "Language: not given. Detect it for EACH sentence from the audio itself, not from the draft "
+        "text (speech recognition often writes Uzbek as Turkish or Russian words and Kazakh as Russian). "
+        f"The speaker only speaks: {names}. Every \"langs\" code must be one of: {', '.join(allowed)}. "
+        "A sentence that mixes languages gets the language of most of its words; each word stays in "
+        "the language it was said in."
+    ) if allowed else "Language: detect it per sentence."
 
 
 async def edit_transcript(
@@ -221,8 +236,8 @@ async def edit_transcript(
         numbered = "\n".join(f"[{i + 1}] ({s:.1f}-{e:.1f}s) {t}" for i, ((s, e), t) in enumerate(zip(times, sentences)))
     else:
         numbered = "\n".join(f"[{i + 1}] {t}" for i, t in enumerate(sentences))
-    hint = f"Main language (may be mixed with others): {_lang_name(language)}." if language else (
-        "Language: detect it per sentence.")
+    allowed = tuple(getattr(ai.cfg, "auto_languages", ()) or ())
+    hint = f"Main language (may be mixed with others): {_lang_name(language)}." if language else _auto_hint(allowed)
     if fix and vocabulary:
         hint += "\n" + _VOCAB.format(terms=", ".join(str(v) for v in list(vocabulary)[:60]))
     user = (
@@ -250,7 +265,7 @@ async def edit_transcript(
                 plan.cut.add(idx)
     if fix:
         plan.lines = _clean_lines(sentences, data.get("lines"), heard=heard, times=times if heard else None)
-        plan.langs = _clean_langs(len(sentences), data.get("langs"))
+        plan.langs = _clean_langs(len(sentences), data.get("langs"), () if language else allowed)
     if hook:
         title = str(data.get("title") or "").strip().strip('"«»').strip()
         if title and len(title) <= 60:

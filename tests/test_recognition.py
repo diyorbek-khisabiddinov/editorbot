@@ -242,7 +242,7 @@ class MoreSpeechServicesTests(unittest.TestCase):
             self.assertIn("detect_language=true", call["url"])
             self.assertEqual(call["content"], b"RIFF")
             return HttpResponse(200, json.dumps({"metadata": {"duration": 2.0}, "results": {"channels": [{
-                "detected_language": "kk", "alternatives": [{"transcript": "бүгін", "words": [
+                "detected_language": "kk", "language_confidence": 0.93, "alternatives": [{"transcript": "бүгін", "words": [
                     {"word": "бүгін", "punctuated_word": "Бүгін.", "start": 0.2, "end": 0.8}]}]}]}}))
 
         out, transport, _ = self._run(handler, {"deepgram": ["d1"]}, "deepgram:nova-3")
@@ -269,8 +269,151 @@ class MoreSpeechServicesTests(unittest.TestCase):
             if "gladia" in call["url"]:
                 return HttpResponse(402, '{"message":"no credit left"}')
             return HttpResponse(200, json.dumps({"metadata": {"duration": 1.0}, "results": {"channels": [{
-                "alternatives": [{"transcript": "ok", "words": [{"word": "ok", "start": 0.0, "end": 0.5}]}]}]}}))
+                "detected_language": "ru", "language_confidence": 0.9, "alternatives": [{"transcript": "ok", "words": [{"word": "ok", "start": 0.0, "end": 0.5}]}]}]}}))
 
         out, transport, _ = self._run(handler, {"gladia": ["k1"], "deepgram": ["d1"]}, "gladia:solaria-1,deepgram:nova-3")
         self.assertEqual(out["words"][0]["word"], "ok")
         self.assertTrue(any("deepgram" in c["url"] for c in transport.calls))
+
+
+class QualityNeverDropsTests(unittest.TestCase):
+    """A short rate limit on the best model is waited out; daily limits move on; a fallback's
+    answer is never cached in place of the best one."""
+
+    LIMIT_MIN = HttpResponse(429, json.dumps({"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": [
+        {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [
+            {"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]},
+        {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "20s"}]}}))
+    LIMIT_DAY = HttpResponse(429, json.dumps({"error": {"code": 429, "details": [
+        {"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},
+        {"retryDelay": "40s"}]}}))
+
+    def test_retry_wait_parse(self) -> None:
+        from ai_router import retry_wait_sec
+        self.assertEqual(retry_wait_sec(self.LIMIT_MIN.text), 20.0)
+        self.assertIsNone(retry_wait_sec(self.LIMIT_DAY.text))
+        self.assertEqual(retry_wait_sec("Rate limit reached for model on requests per minute (RPM). Please try again in 1m2.5s."), 62.5)
+        self.assertIsNone(retry_wait_sec("tokens per day (TPD): Please try again in 3m0s"))
+
+    def _router(self, handler, tmp):
+        from pathlib import Path
+        router, transport, alerts = make_router(
+            handler, keys={"gemini": ["m1"]},
+            chains={"listen": "gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite"},
+            cache_path=Path(tmp) / "c.db",
+        )
+        slept: list[float] = []
+
+        async def fake_sleep(sec: float) -> None:
+            slept.append(sec)
+
+        router.sleep = fake_sleep
+        return router, transport, slept
+
+    def test_minute_limit_waits_for_best(self) -> None:
+        import tempfile
+        seen = []
+
+        def handler(call):
+            seen.append(call["body"]["model"])
+            if call["body"]["model"] == "gemini-3.6-flash" and seen.count("gemini-3.6-flash") == 1:
+                return self.LIMIT_MIN
+            return chat_ok({"lines": ["ok"], "by": call["body"]["model"]})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            router, _, slept = self._router(handler, tmp)
+            out = asyncio.run(router.chat_json("listen", "s", "u"))
+        self.assertEqual(out["by"], "gemini-3.6-flash")
+        self.assertEqual(slept, [21.0])
+        self.assertNotIn("gemini-3.5-flash-lite", seen)
+
+    def test_daily_limit_moves_on_and_is_not_cached(self) -> None:
+        import tempfile
+
+        state = {"day_over": True}
+
+        def handler(call):
+            if call["body"]["model"] == "gemini-3.6-flash" and state["day_over"]:
+                return self.LIMIT_DAY
+            return chat_ok({"by": call["body"]["model"]})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            router, _, slept = self._router(handler, tmp)
+            first = asyncio.run(router.chat_json("listen", "s", "u"))
+            self.assertEqual(first["by"], "gemini-3.5-flash-lite")
+            self.assertEqual(slept, [])
+            # Next day the best model is back: the Lite answer was not cached, so Flash answers.
+            state["day_over"] = False
+            router.providers["gemini"].keys_for("gemini-3.6-flash").reset_cooldowns()
+            second = asyncio.run(router.chat_json("listen", "s", "u"))
+            self.assertEqual(second["by"], "gemini-3.6-flash")
+            self.assertEqual(asyncio.run(router.chat_json("listen", "s", "u"))["by"], "gemini-3.6-flash")
+            self.assertEqual(router.cache_hits, 1)
+
+    def test_unsure_deepgram_passes_to_next_service(self) -> None:
+        def handler(call):
+            if "deepgram" in call["url"]:
+                return HttpResponse(200, json.dumps({"results": {"channels": [{
+                    "detected_language": "tr", "language_confidence": 0.41, "alternatives": [{
+                        "transcript": "x", "words": [{"word": "x", "start": 0.0, "end": 0.4}]}]}]}}))
+            return HttpResponse(200, json.dumps({"text": "salom", "language": "uzbek", "duration": 1.0,
+                                                 "words": [{"word": "salom", "start": 0.0, "end": 0.5}]}))
+
+        router, _, _ = make_router(handler, keys={"deepgram": ["d1"], "groq": ["g1"]},
+                                   chains={"transcribe": "deepgram:nova-3,groq:whisper-large-v3"})
+        out = asyncio.run(router.transcribe(b"RIFF", "a.wav", language=None, prompt=None))
+        self.assertEqual(out["words"][0]["word"], "salom")
+        self.assertFalse(out["stt_best"])
+
+
+class AutoLanguageTests(unittest.TestCase):
+    """Auto language: answers stay within the speaker's languages (AUTO_LANGUAGES)."""
+
+    def test_fit_language(self) -> None:
+        from ai_router import fit_language
+        allowed = ("uz", "ru", "kk", "en")
+        self.assertEqual(fit_language("turkish", allowed), "uz")
+        self.assertEqual(fit_language("ky", allowed), "kk")
+        self.assertEqual(fit_language("ukrainian", allowed), "ru")
+        self.assertEqual(fit_language("kazakh", allowed), "kk")
+        self.assertIsNone(fit_language("ja", allowed))
+
+    def test_whisper_heard_turkish_is_asked_again_in_uzbek(self) -> None:
+        def handler(call):
+            if call["data"].get("language") == "uz":
+                return HttpResponse(200, json.dumps({"text": "bugun", "language": "uzbek", "duration": 1.0,
+                                                     "words": [{"word": "bugun", "start": 0.0, "end": 0.5}]}))
+            return HttpResponse(200, json.dumps({"text": "bugün", "language": "turkish", "duration": 1.0,
+                                                 "words": [{"word": "bugün", "start": 0.0, "end": 0.5}]}))
+
+        router, transport, _ = make_router(handler, keys={"groq": ["g1"]}, chains={"transcribe": "groq:whisper-large-v3"})
+        out = asyncio.run(router.transcribe(b"RIFF", "a.wav", language=None, prompt=None))
+        self.assertEqual(out["words"][0]["word"], "bugun")
+        self.assertEqual(out["language"], "uz")
+        self.assertEqual(len(transport.calls), 2)
+
+    def test_language_set_forces_nothing(self) -> None:
+        def handler(call):
+            return HttpResponse(200, json.dumps({"text": "x", "language": "russian", "duration": 1.0,
+                                                 "words": [{"word": "x", "start": 0.0, "end": 0.5}]}))
+
+        router, transport, _ = make_router(handler, keys={"groq": ["g1"]}, chains={"transcribe": "groq:whisper-large-v3"})
+        out = asyncio.run(router.transcribe(b"RIFF", "a.wav", language=None, prompt=None))
+        self.assertEqual(out["words"][0]["word"], "x")
+        self.assertEqual(len(transport.calls), 1)
+
+    def test_listen_prompt_names_languages_and_maps_lookalikes(self) -> None:
+        from ai_tasks import edit_transcript
+        seen = []
+
+        def handler(call):
+            seen.append(call["body"]["messages"][1]["content"][0]["text"])
+            return chat_ok({"lines": ["Bugun.", "Сәлем."], "langs": ["tr", "ky"], "cut": []})
+
+        router, _, _ = make_router(handler, keys={"gemini": ["m1"]}, chains={"listen": "gemini:gemini-3.6-flash"})
+        plan = asyncio.run(edit_transcript(
+            ["bugün", "салем"], language=None, ai=router, cut=True, fix=True, hook=False,
+            times=[(0.0, 1.0), (1.2, 2.0)], audio=(b"mp3", "mp3"),
+        ))
+        self.assertIn("The speaker only speaks: Uzbek, Russian, Kazakh, English", seen[0])
+        self.assertEqual(plan.langs, ["uz", "kk"])

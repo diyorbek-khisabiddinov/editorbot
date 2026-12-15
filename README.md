@@ -272,7 +272,15 @@ wrong. The bot now:
 - **more speech-to-text services, one after another**: ElevenLabs Scribe, **Gladia** Solaria-1 (Kazakh, Uzbek,
   Russian, language switching inside a video), **Deepgram** Nova-3 (Kazakh, Russian; skipped for Uzbek),
   Groq Whisper, **Cloudflare** Workers AI Whisper. A service without a key is skipped; one that runs out of
-  free credit or its daily limit passes the video to the next one, and only then does local Whisper run.
+  free credit or its daily limit passes the video to the next one, and only then does local Whisper run;
+- **quality never drops quietly**: when the best model only hit a per-minute limit, the bot waits it out
+  (`AI_WAIT_FOR_BEST_SEC`, 65 s) instead of using a weaker model; only a daily limit or no free quota moves
+  on. A fallback's answer or transcript is never cached, so the next time the best model is tried again.
+  Deepgram's automatic language is used only for Kazakh/Russian/English it is sure about (Uzbek goes on).
+- **auto language stays within the speaker's languages** (`AUTO_LANGUAGES`, default `uz,ru,kk,en`): a service
+  that heard Uzbek as Turkish or Kazakh as Kyrgyz is asked again in the right language (or the next service is
+  used), Gladia detects per sentence among exactly these, and the audio check decides each sentence's language
+  from the sound itself, never outside this list.
 
 Free keys: Gemini at aistudio.google.com/apikey (free limits are per Google project, so keys from 2-3
 projects give 2-3 times the free requests), Groq at console.groq.com/keys (Whisper: 2 h of audio a day free),

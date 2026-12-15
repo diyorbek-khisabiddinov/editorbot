@@ -96,13 +96,36 @@ def split_cloudflare_key(key: str) -> tuple[str, str]:
 
 
 # ISO 639-3 codes some speech APIs return, mapped to the 2-letter codes the bot uses.
-_LANG3 = {"uzb": "uz", "rus": "ru", "kaz": "kk", "eng": "en", "tur": "tr", "kir": "ky", "tgk": "tg", "tat": "tt"}
+_LANG3 = {"uzb": "uz", "rus": "ru", "kaz": "kk", "eng": "en", "tur": "tr", "kir": "ky", "tgk": "tg", "tat": "tt",
+          "aze": "az", "tuk": "tk", "bak": "ba", "ukr": "uk", "bel": "be", "mon": "mn", "uig": "ug"}
+
+# Languages speech models mistake for the speaker's own: Uzbek is often heard as Turkish or
+# Azerbaijani, Kazakh as Kyrgyz or Tatar, Russian as Ukrainian or Bulgarian.
+_CONFUSED_WITH = {
+    "tr": "uz", "az": "uz", "tk": "uz", "ug": "uz", "tg": "uz", "fa": "uz",
+    "ky": "kk", "tt": "kk", "ba": "kk", "mn": "kk",
+    "uk": "ru", "be": "ru", "bg": "ru", "sr": "ru", "mk": "ru",
+}
+
+
+def fit_language(code: Any, allowed: tuple[str, ...] | list[str]) -> str | None:
+    """Map a detected language onto the speaker's own languages; None when it can't be mapped."""
+    lang = normalize_lang(code)
+    if not allowed or lang in allowed:
+        return lang
+    near = _CONFUSED_WITH.get(lang or "")
+    return near if near in allowed else None
 
 
 def normalize_lang(code: Any) -> str | None:
     """'Uzbek' / 'uzb' / 'uz' -> 'uz'."""
     low = str(code or "").strip().lower()
-    names = {"uzbek": "uz", "russian": "ru", "english": "en", "kazakh": "kk", "turkish": "tr"}
+    names = {
+        "uzbek": "uz", "russian": "ru", "english": "en", "kazakh": "kk", "turkish": "tr",
+        "azerbaijani": "az", "turkmen": "tk", "kyrgyz": "ky", "kirghiz": "ky", "tatar": "tt",
+        "bashkir": "ba", "ukrainian": "uk", "belarusian": "be", "bulgarian": "bg", "mongolian": "mn",
+        "uyghur": "ug", "uighur": "ug", "tajik": "tg", "persian": "fa",
+    }
     if not low:
         return None
     return names.get(low) or _LANG3.get(low) or (low[:2] if len(low) in (2, 3) else low)
@@ -306,6 +329,27 @@ _BAD_KEY = re.compile(r"api[ _-]?key\W.{0,40}(not valid|invalid|expired)|invalid
                       re.IGNORECASE | re.DOTALL)
 
 
+_DAILY_LIMIT = re.compile(r"per\s*day|perday|\bRPD\b|\bTPD\b|daily|per\s*month|credit", re.IGNORECASE)
+_RETRY_IN = re.compile(
+    r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"|try again in\s+(?:(\d+)m)?(\d+(?:\.\d+)?)s', re.IGNORECASE
+)
+
+
+def retry_wait_sec(text: str) -> float | None:
+    """Seconds a short (per-minute) rate limit asks to wait; None for daily limits or no hint."""
+    if _DAILY_LIMIT.search(text):
+        return None
+    m = _RETRY_IN.search(text)
+    if not m:
+        return None
+    if m.group(1):
+        return float(m.group(1))
+    return int(m.group(2) or 0) * 60 + float(m.group(3))
+
+
+_WAIT_HINT = re.compile(r"HTTP 429 \(retry in (\d+(?:\.\d+)?)s\)")
+
+
 def classify_response(resp: HttpResponse) -> None:
     """Raise the error type that tells the router what to try next."""
     status, text = resp.status, resp.text[:600]
@@ -315,7 +359,11 @@ def classify_response(resp: HttpResponse) -> None:
         # e.g. Gemini "free_tier_requests, limit: 0": this model has no free quota on this
         # account at all. Waiting will not help: use the next model.
         raise NoQuotaError(f"HTTP 429 (no quota for this model): {text[:200]}")
-    if status in (401, 402, 403, 408, 409, 429) or status >= 500:
+    if status == 429:
+        wait = retry_wait_sec(resp.text[:4000])
+        hint = f" (retry in {wait:g}s)" if wait is not None else ""
+        raise RetryableKeyError(f"HTTP 429{hint}: {text[:160]}", status_code=status)
+    if status in (401, 402, 403, 408, 409) or status >= 500:
         raise RetryableKeyError(f"HTTP {status}: {text[:160]}", status_code=status)
     if status == 400 and _BAD_KEY.search(text):  # Gemini answers a bad key with 400, not 401
         raise RetryableKeyError(f"HTTP 401 (bad key, sent as 400): {text[:160]}", status_code=401)
@@ -437,6 +485,12 @@ class AiSettings:
     provider_keys: dict[str, list[str]] = field(default_factory=dict)
     chains: dict[str, str] = field(default_factory=dict)
     timeout_sec: float = 25.0
+    # When the best model of a quality job (listen, transcribe, edit) only hit a per-minute
+    # limit, wait up to this long and use it instead of a weaker model (0 = never wait).
+    wait_for_best_sec: float = 65.0
+    # Language set to "auto": the only languages the speaker uses (AUTO_LANGUAGES). Speech
+    # services may not answer with another one, e.g. Uzbek heard as Turkish.
+    auto_languages: tuple[str, ...] = ("uz", "ru", "kk", "en")
     key_cooldown_sec: int = 120
     cache_path: Path | None = Path("data/ai_cache.db")
     cache_days: float = 30.0
@@ -577,6 +631,47 @@ class AiRouter:
             logger.info("AI startup check: %s", summary)
         return summary
 
+    async def _fit_auto_language(
+        self, ref: ModelRef, provider: Provider, call: Callable[..., Awaitable[dict[str, Any] | None]],
+        payload: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Auto language: a service that heard a language the speaker never uses (Uzbek as
+        Turkish, Kazakh as Kyrgyz) is asked again in the nearest of the speaker's languages.
+        If that fails, the transcript is dropped and the next service is tried."""
+        allowed = self.cfg.auto_languages
+        heard = normalize_lang(payload.get("language"))
+        if not allowed or not heard or heard in allowed or provider.name in ("gladia", "deepgram"):
+            return payload
+        target = fit_language(heard, allowed) or allowed[0]
+        logger.info("%s heard %r, which is not one of %s; asking again in %r.", ref.label, heard, allowed, target)
+        try:
+            again = await provider.keys_for(ref.model).run(
+                lambda k: call(k, forced=target), task_name="transcribe:language"
+            )
+        except (KeysExhaustedError, PermanentApiError) as exc:
+            logger.info("%s retry in %r failed (%s); trying the next service.", ref.label, target, exc)
+            return None
+        if again is not None:
+            again["language"] = target
+        return again
+
+    # Patched in tests.
+    sleep = staticmethod(asyncio.sleep)
+
+    async def _wait_for_best(self, ref: ModelRef, job: str, exc: Exception) -> bool:
+        """The best model only hit a per-minute limit: wait it out instead of using a weaker one."""
+        limit = self.cfg.wait_for_best_sec
+        m = _WAIT_HINT.search(str(exc))
+        if job not in ("listen", "transcribe", "edit") or limit <= 0 or not m:
+            return False
+        wait = float(m.group(1))
+        if wait > limit:
+            return False
+        logger.info("AI %s: %s is rate-limited for %.0fs; waiting to keep the best model.", job, ref.label, wait)
+        await self.sleep(wait + 1.0)
+        self.providers[ref.provider].keys_for(ref.model).reset_cooldowns()
+        return True
+
     async def _keys_failed(self, ref: ModelRef, exc: Exception) -> None:
         if re.search(r"HTTP (401|403)", str(exc)):
             await self.alert(
@@ -621,6 +716,7 @@ class AiRouter:
             logger.info("AI %s served from cache.", name)
             return cached
         errors: list[str] = []
+        waited: set[str] = set()
         for ref in refs:
             provider = self.providers[ref.provider]
             stat = self._stat(ref)
@@ -649,6 +745,9 @@ class AiRouter:
                     await self._model_gone(ref, job, exc)
                 except KeysExhaustedError as exc:
                     stat.failed += 1
+                    if ref is refs[0] and ref.label not in waited and await self._wait_for_best(ref, job, exc):
+                        waited.add(ref.label)
+                        continue
                     errors.append(f"{ref.label}: {exc}")
                     await self._keys_failed(ref, exc)
                 except PermanentApiError as exc:
@@ -658,7 +757,10 @@ class AiRouter:
                     if data is not None:
                         stat.ok += 1
                         logger.info("AI %s answered by %s.", name, ref.label)
-                        await self.cache.set(key, data)
+                        if ref is refs[0]:
+                            # Only the best model's answers are kept: a fallback's answer must
+                            # not stand in for the best one when the same video comes again.
+                            await self.cache.set(key, data)
                         return data
                     stat.failed += 1
                     errors.append(f"{ref.label}: unusable answer")
@@ -722,15 +824,18 @@ class AiRouter:
             stat = self._stat(ref)
             stat.calls += 1
 
-            async def call(api_key: str, r: ModelRef = ref, p: Provider = provider) -> dict[str, Any] | None:
+            async def call(
+                api_key: str, r: ModelRef = ref, p: Provider = provider, forced: str | None = None
+            ) -> dict[str, Any] | None:
+                lang = forced or language
                 if p.name == "elevenlabs":
-                    return await self._scribe(p, r, api_key, audio, filename)
+                    return await self._scribe(p, r, api_key, audio, filename, forced)
                 if p.name == "gladia":
                     return await self._gladia(p, r, api_key, audio, filename, language)
                 if p.name == "deepgram":
                     return await self._deepgram(p, r, api_key, audio, language, prompt)
                 if p.name == "cloudflare":
-                    return await self._cloudflare(p, r, api_key, audio, language, prompt)
+                    return await self._cloudflare(p, r, api_key, audio, lang, prompt)
                 fields: dict[str, Any] = {
                     "model": r.model,
                     "response_format": "verbose_json",
@@ -738,8 +843,8 @@ class AiRouter:
                     "timestamp_granularities[]": ["word", "segment"],
                     **{k: str(v) for k, v in r.params.items()},
                 }
-                if language:
-                    fields["language"] = language
+                if lang:
+                    fields["language"] = lang
                 if prompt:
                     fields["prompt"] = prompt
                 resp = await self.transport.request(
@@ -752,7 +857,13 @@ class AiRouter:
                 return payload if isinstance(payload, dict) and payload.get("words") else None
 
             try:
-                payload = await provider.keys_for(ref.model).run(call, task_name="transcribe")
+                try:
+                    payload = await provider.keys_for(ref.model).run(call, task_name="transcribe")
+                except KeysExhaustedError as exc:
+                    if ref is not refs[0] or not await self._wait_for_best(ref, "transcribe", exc):
+                        raise
+                    stat.calls += 1
+                    payload = await provider.keys_for(ref.model).run(call, task_name="transcribe")
             except ModelUnavailableError as exc:
                 stat.failed += 1
                 errors.append(f"{ref.label}: gone")
@@ -767,6 +878,8 @@ class AiRouter:
                 stat.failed += 1
                 errors.append(f"{ref.label}: {exc}")
                 continue
+            if payload is not None and language is None:
+                payload = await self._fit_auto_language(ref, provider, call, payload)
             if payload is None:
                 stat.failed += 1
                 errors.append(f"{ref.label}: no word timestamps")
@@ -774,6 +887,8 @@ class AiRouter:
             stat.ok += 1
             stat.audio_sec += float(payload.get("duration") or 0.0)
             logger.info("Transcribed by %s.", ref.label)
+            payload["stt_best"] = ref is refs[0]  # a fallback's transcript is not cached
+            payload["stt_model"] = ref.label
             return payload
         if refs:
             await self.alert("failed:transcribe", "⚠️ Cloud transcription failed on every model, local whisper used: "
@@ -781,7 +896,8 @@ class AiRouter:
         return None
 
     async def _scribe(
-        self, provider: Provider, ref: ModelRef, api_key: str, audio: bytes, filename: str
+        self, provider: Provider, ref: ModelRef, api_key: str, audio: bytes, filename: str,
+        forced: str | None = None,
     ) -> dict[str, Any] | None:
         """ElevenLabs Scribe. Language is always auto-detected: it handles speakers who switch
         languages mid-video, which forcing one language would break. Returns verbose_json shape."""
@@ -791,6 +907,8 @@ class AiRouter:
             "tag_audio_events": "false",
             **{k: str(v) for k, v in ref.params.items()},
         }
+        if forced:  # only when auto detection heard a language the speaker does not use
+            fields["language_code"] = forced
         resp = await self.transport.request(
             "POST", f"{provider.base_url}/speech-to-text",
             headers=auth_headers(provider.name, api_key), data=fields,
@@ -806,7 +924,7 @@ class AiRouter:
         self, provider: Provider, ref: ModelRef, api_key: str, audio: bytes, filename: str, language: str | None
     ) -> dict[str, Any] | None:
         """Gladia: upload, start the job, wait for it. Languages are detected per sentence
-        (code switching) among `languages` (default uz,ru,kk,en; set `?languages=...`)."""
+        (code switching) among AUTO_LANGUAGES (or `?languages=...`)."""
         headers = auth_headers(provider.name, api_key)
         resp = await self.transport.request(
             "POST", f"{provider.base_url}/upload", headers=headers,
@@ -817,8 +935,9 @@ class AiRouter:
         if not audio_url:
             return None
         params = dict(ref.params)
+        default = ",".join(self.cfg.auto_languages) or "uz,ru,kk,en"
         langs = [language] if language else [
-            x.strip() for x in str(params.pop("languages", "uz,ru,kk,en")).split(",") if x.strip()
+            x.strip() for x in str(params.pop("languages", default)).split(",") if x.strip()
         ]
         params.pop("languages", None)
         body: dict[str, Any] = {
@@ -871,7 +990,16 @@ class AiRouter:
             content=audio, timeout=max(90.0, self.cfg.timeout_sec * 6),
         )
         classify_response(resp)
-        return deepgram_to_verbose(resp.json())
+        out = deepgram_to_verbose(resp.json())
+        if out is not None and not language:
+            # Auto language: only trust it for languages Nova-3 knows well, and only when it is
+            # sure. Uzbek (or unsure) speech goes to the next service rather than come out garbled.
+            ok = _DEEPGRAM_AUTO_OK & set(self.cfg.auto_languages or _DEEPGRAM_AUTO_OK)
+            if out.get("language") not in ok or float(out.get("language_confidence") or 0) < 0.7:
+                logger.info("Deepgram heard %s (confidence %.2f); passing to the next service.",
+                            out.get("language"), float(out.get("language_confidence") or 0))
+                return None
+        return out
 
     async def _cloudflare(
         self, provider: Provider, ref: ModelRef, api_key: str, audio: bytes, language: str | None,
@@ -950,6 +1078,9 @@ def gladia_to_verbose(job: Any) -> dict[str, Any] | None:
             "duration": float(duration), "words": words, "segments": segments}
 
 
+_DEEPGRAM_AUTO_OK = {"kk", "ru", "en"}
+
+
 def deepgram_to_verbose(payload: Any) -> dict[str, Any] | None:
     try:
         channel = payload["results"]["channels"][0]
@@ -962,6 +1093,7 @@ def deepgram_to_verbose(payload: Any) -> dict[str, Any] | None:
         return None
     duration = (payload.get("metadata") or {}).get("duration") or words[-1]["end"]
     return {"text": str(alt.get("transcript") or ""), "language": normalize_lang(channel.get("detected_language")),
+            "language_confidence": channel.get("language_confidence"),
             "duration": float(duration), "words": words, "segments": _segments_from_words(words)}
 
 

@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from config import Settings
-from ai_router import AiRouter, cache_key
+from ai_router import AiRouter, cache_key, fit_language
 from ai_tasks import GAP_TEXT, EditPlan, edit_transcript, listen_windows, transcribe_via_api
 from styles import CaptionStyle, CutProfile, EditOptions
 from textfit import fit_font_size
@@ -1231,7 +1231,8 @@ def _transcribe_sync(
         # Russian and Uzbek is not forced into the language of the first 30 seconds.
         multilingual=language is None,
     )
-    detected = language or getattr(info, "language", None)
+    heard = getattr(info, "language", None)
+    detected = language or fit_language(heard, settings.ai.auto_languages) or heard
     words: list[Word] = []
     segs: list[tuple[float, float, str]] = []
     for seg in segments:
@@ -1931,7 +1932,8 @@ class VideoEditor:
             if payload is not None:
                 t = transcript_from_api(payload, language)
                 if t.words:
-                    await self.ai.cache.set(ckey, _transcript_to_cache(t))
+                    if payload.get("stt_best", True):  # keep only the best service's transcript
+                        await self.ai.cache.set(ckey, _transcript_to_cache(t))
                     return t
             logger.info("API transcription unavailable; using local faster-whisper.")
             ckey = cache_key(

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from ai_router import DEFAULT_CHAINS, JOBS, KNOWN_PROVIDERS, AiSettings
+from ai_router import DEFAULT_CHAINS, JOBS, KNOWN_PROVIDERS, AiSettings, normalize_lang
 from subscription import SubscriptionSettings, normalize_channel
 
 try:
@@ -199,6 +199,10 @@ def parse_ai_settings(env: Mapping[str, str]) -> AiSettings:
         provider_keys={k: v for k, v in keys.items() if v},
         chains={k: v for k, v in chains.items() if v},
         timeout_sec=float((env.get("LLM_TIMEOUT_SEC") or "25").strip()),
+        wait_for_best_sec=max(0.0, float((env.get("AI_WAIT_FOR_BEST_SEC") or "65").strip())),
+        auto_languages=tuple(
+            normalize_lang(x) or x for x in (_csv(env.get("AUTO_LANGUAGES")) or ["uz", "ru", "kk", "en"])
+        ),
         key_cooldown_sec=int((env.get("KEY_COOLDOWN_SEC") or "120").strip()),
         cache_path=Path(cache_path) if cache_path else None,
         cache_days=float((env.get("AI_CACHE_DAYS") or "30").strip()),
