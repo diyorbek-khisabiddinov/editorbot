@@ -268,10 +268,17 @@ wrong. The bot now:
   there, so it gets captions too. Even when speech-to-text returns nothing at all;
 - **long videos are checked in parts** of `AI_LISTEN_WINDOW_SEC` (150 s): fewer misheard words, and the answer
   is never cut at the output limit. Cuts and the hook are then decided from the corrected text in one cheap request;
-- a heard line may be much longer than the garbled one it replaces, up to what can be said in its time range.
+- a heard line may be much longer than the garbled one it replaces, up to what can be said in its time range;
+- **more speech-to-text services, one after another**: ElevenLabs Scribe, **Gladia** Solaria-1 (Kazakh, Uzbek,
+  Russian, language switching inside a video), **Deepgram** Nova-3 (Kazakh, Russian; skipped for Uzbek),
+  Groq Whisper, **Cloudflare** Workers AI Whisper. A service without a key is skipped; one that runs out of
+  free credit or its daily limit passes the video to the next one, and only then does local Whisper run.
 
 Free keys: Gemini at aistudio.google.com/apikey (free limits are per Google project, so keys from 2-3
-projects give 2-3 times the free requests), Groq at console.groq.com/keys (Whisper: 2 h of audio a day free).
+projects give 2-3 times the free requests), Groq at console.groq.com/keys (Whisper: 2 h of audio a day free),
+Gladia at app.gladia.io (50 EUR free credit, ~178 h), Deepgram at console.deepgram.com ($200 free credit),
+Cloudflare at dash.cloudflare.com (Workers AI: 10,000 free units a day, ~200 min of Whisper; key is
+`ACCOUNT_ID:API_TOKEN`).
 Offline fallback: `WHISPER_MODEL=large-v3-turbo` hears Kazakh and Uzbek much better than `small`
 (about 1.5 GB RAM, about 2-3 times slower on CPU).
 

@@ -195,3 +195,82 @@ class FreeModelFallbackTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MoreSpeechServicesTests(unittest.TestCase):
+    """Gladia, Deepgram and Cloudflare answers become the same transcript shape, and the
+    chain moves on when one runs out of free credit."""
+
+    def _run(self, handler, keys, chain):
+        router, transport, alerts = make_router(handler, keys=keys, chains={"transcribe": chain})
+        router.poll_sec = 0
+        out = asyncio.run(router.transcribe(b"RIFF", "a.wav", language=None, prompt=None))
+        return out, transport, alerts
+
+    def test_gladia_upload_start_and_wait(self) -> None:
+        polls = []
+
+        def handler(call):
+            url = call["url"]
+            if url.endswith("/upload"):
+                return HttpResponse(200, json.dumps({"audio_url": "https://api.gladia.io/file/1"}))
+            if url.endswith("/pre-recorded"):
+                self.assertEqual(call["body"]["language_config"], {"languages": ["uz", "ru", "kk", "en"], "code_switching": True})
+                return HttpResponse(201, json.dumps({"id": "j1", "result_url": "https://api.gladia.io/v2/pre-recorded/j1"}))
+            polls.append(url)
+            if len(polls) == 1:
+                return HttpResponse(200, json.dumps({"status": "processing"}))
+            return HttpResponse(200, json.dumps({"status": "done", "result": {
+                "metadata": {"audio_duration": 3.0},
+                "transcription": {"full_transcript": "Сәлем. Salom.", "languages": ["kk", "uz"], "utterances": [
+                    {"start": 0.1, "end": 0.9, "text": "Сәлем.", "language": "kk",
+                     "words": [{"word": "Сәлем.", "start": 0.1, "end": 0.9}]},
+                    {"start": 1.2, "end": 2.0, "text": "Salom.", "language": "uz",
+                     "words": [{"word": "Salom.", "start": 1.2, "end": 2.0}]},
+                ]}}}))
+
+        out, transport, _ = self._run(handler, {"gladia": ["k1"]}, "gladia:solaria-1")
+        self.assertEqual([w["word"] for w in out["words"]], ["Сәлем.", "Salom."])
+        self.assertEqual([s["language"] for s in out["segments"]], ["kk", "uz"])
+        self.assertEqual(out["language"], "kk")
+        self.assertEqual(len(polls), 2)
+        self.assertEqual(transport.calls[0]["key"], "k1")
+
+    def test_deepgram_words_and_uzbek_skipped(self) -> None:
+        def handler(call):
+            self.assertIn("model=nova-3", call["url"])
+            self.assertIn("detect_language=true", call["url"])
+            self.assertEqual(call["content"], b"RIFF")
+            return HttpResponse(200, json.dumps({"metadata": {"duration": 2.0}, "results": {"channels": [{
+                "detected_language": "kk", "alternatives": [{"transcript": "бүгін", "words": [
+                    {"word": "бүгін", "punctuated_word": "Бүгін.", "start": 0.2, "end": 0.8}]}]}]}}))
+
+        out, transport, _ = self._run(handler, {"deepgram": ["d1"]}, "deepgram:nova-3")
+        self.assertEqual(out["words"][0]["word"], "Бүгін.")
+        self.assertEqual(out["language"], "kk")
+        self.assertEqual(transport.calls[0]["key"], "Token d1")
+        router, transport, _ = make_router(handler, keys={"deepgram": ["d1"]}, chains={"transcribe": "deepgram:nova-3"})
+        self.assertIsNone(asyncio.run(router.transcribe(b"RIFF", "a.wav", language="uz", prompt=None)))
+        self.assertEqual(transport.calls, [])
+
+    def test_cloudflare_account_in_url(self) -> None:
+        def handler(call):
+            self.assertEqual(call["url"], "https://api.cloudflare.com/client/v4/accounts/acc1/ai/run/@cf/openai/whisper-large-v3-turbo")
+            self.assertEqual(call["key"], "Bearer tok1")
+            return HttpResponse(200, json.dumps({"success": True, "result": {
+                "text": "salom", "transcription_info": {"language": "uz", "duration": 1.0},
+                "segments": [{"start": 0, "end": 1, "text": "salom", "words": [{"word": "salom", "start": 0.1, "end": 0.6}]}]}}))
+
+        out, _, _ = self._run(handler, {"cloudflare": ["acc1:tok1"]}, "cloudflare:@cf/openai/whisper-large-v3-turbo")
+        self.assertEqual(out["words"], [{"word": "salom", "start": 0.1, "end": 0.6}])
+
+    def test_credit_out_moves_to_next_service(self) -> None:
+        def handler(call):
+            if "gladia" in call["url"]:
+                return HttpResponse(402, '{"message":"no credit left"}')
+            return HttpResponse(200, json.dumps({"metadata": {"duration": 1.0}, "results": {"channels": [{
+                "alternatives": [{"transcript": "ok", "words": [{"word": "ok", "start": 0.0, "end": 0.5}]}]}]}}))
+
+        out, transport, _ = self._run(handler, {"gladia": ["k1"], "deepgram": ["d1"]}, "gladia:solaria-1,deepgram:nova-3")
+        self.assertEqual(out["words"][0]["word"], "ok")
+        self.assertTrue(any("deepgram" in c["url"] for c in transport.calls))

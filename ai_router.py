@@ -64,16 +64,35 @@ KNOWN_PROVIDERS: dict[str, str] = {
     "openrouter": "https://openrouter.ai/api/v1",
     "openai": "https://api.openai.com/v1",
     "elevenlabs": "https://api.elevenlabs.io/v1",  # Scribe speech-to-text (own API, not OpenAI-style)
+    # More speech-to-text services, each with its own API (all have free credit or a free tier):
+    "gladia": "https://api.gladia.io/v2",  # Solaria: 100+ languages incl. Kazakh/Uzbek, code switching
+    "deepgram": "https://api.deepgram.com/v1",  # Nova-3: Kazakh and Russian (no Uzbek)
+    # Workers AI: key is "ACCOUNT_ID:API_TOKEN"; Whisper large-v3-turbo, ~200 free minutes a day
+    "cloudflare": "https://api.cloudflare.com/client/v4/accounts",
 }
 
 # Providers whose /models list does not include their speech models: not checked at start.
-_NO_MODEL_LIST = {"elevenlabs"}
+_NO_MODEL_LIST = {"elevenlabs", "gladia", "deepgram", "cloudflare"}
 
 
 def auth_headers(provider: str, key: str) -> dict[str, str]:
     if provider == "elevenlabs":
         return {"xi-api-key": key}
+    if provider == "gladia":
+        return {"x-gladia-key": key}
+    if provider == "deepgram":
+        return {"Authorization": f"Token {key}"}
+    if provider == "cloudflare":
+        return {"Authorization": f"Bearer {split_cloudflare_key(key)[1]}"}
     return {"Authorization": f"Bearer {key}"}
+
+
+def split_cloudflare_key(key: str) -> tuple[str, str]:
+    """Cloudflare keys are written "ACCOUNT_ID:API_TOKEN" (the account id is part of the URL)."""
+    account, sep, token = key.partition(":")
+    if not sep or not account.strip() or not token.strip():
+        raise PermanentApiError("cloudflare key must be ACCOUNT_ID:API_TOKEN")
+    return account.strip(), token.strip()
 
 
 # ISO 639-3 codes some speech APIs return, mapped to the 2-letter codes the bot uses.
@@ -99,7 +118,13 @@ def normalize_lang(code: Any) -> str | None:
 # Cheapest capable model first. Entries whose provider has no keys are skipped, and the
 # startup check removes models a provider no longer serves.
 DEFAULT_CHAINS: dict[str, str] = {
-    "transcribe": "elevenlabs:scribe_v3,groq:whisper-large-v3,groq:whisper-large-v3-turbo",
+    # Best first; a service without keys is skipped and one out of free credit/limit passes the
+    # job to the next. Scribe and Gladia handle Kazakh/Uzbek best, Deepgram Kazakh/Russian,
+    # Whisper (Groq, Cloudflare) is the free daily backup.
+    "transcribe": (
+        "elevenlabs:scribe_v3,gladia:solaria-1,deepgram:nova-3,groq:whisper-large-v3,"
+        "cloudflare:@cf/openai/whisper-large-v3-turbo,groq:whisper-large-v3-turbo"
+    ),
     # Full Flash hears Uzbek/Kazakh far better than Flash-Lite; Lite is the fallback.
     "listen": "gemini:gemini-3.6-flash,gemini:gemini-3-flash-preview,gemini:gemini-3.5-flash-lite",
     "edit": (
@@ -229,6 +254,7 @@ class Transport(Protocol):
         json_body: Any = None,
         data: Any = None,
         files: Any = None,
+        content: bytes | None = None,
         timeout: float,
     ) -> HttpResponse: ...
 
@@ -245,13 +271,17 @@ class HttpxTransport:
         json_body: Any = None,
         data: Any = None,
         files: Any = None,
+        content: bytes | None = None,
         timeout: float,
     ) -> HttpResponse:
         import httpx
 
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
-                resp = await client.request(method, url, headers=dict(headers), json=json_body, data=data, files=files)
+                extra: dict[str, Any] = {"content": content} if content is not None else {}
+                resp = await client.request(
+                    method, url, headers=dict(headers), json=json_body, data=data, files=files, **extra
+                )
         except httpx.HTTPError as exc:
             raise RetryableKeyError(f"network: {type(exc).__name__}: {exc}") from exc
         return HttpResponse(resp.status_code, resp.text)
@@ -695,6 +725,12 @@ class AiRouter:
             async def call(api_key: str, r: ModelRef = ref, p: Provider = provider) -> dict[str, Any] | None:
                 if p.name == "elevenlabs":
                     return await self._scribe(p, r, api_key, audio, filename)
+                if p.name == "gladia":
+                    return await self._gladia(p, r, api_key, audio, filename, language)
+                if p.name == "deepgram":
+                    return await self._deepgram(p, r, api_key, audio, language, prompt)
+                if p.name == "cloudflare":
+                    return await self._cloudflare(p, r, api_key, audio, language, prompt)
                 fields: dict[str, Any] = {
                     "model": r.model,
                     "response_format": "verbose_json",
@@ -762,6 +798,187 @@ class AiRouter:
         )
         classify_response(resp)
         return scribe_to_verbose(resp.json())
+
+    # Seconds between checks of an unfinished Gladia job (tests set 0).
+    poll_sec = 2.0
+
+    async def _gladia(
+        self, provider: Provider, ref: ModelRef, api_key: str, audio: bytes, filename: str, language: str | None
+    ) -> dict[str, Any] | None:
+        """Gladia: upload, start the job, wait for it. Languages are detected per sentence
+        (code switching) among `languages` (default uz,ru,kk,en; set `?languages=...`)."""
+        headers = auth_headers(provider.name, api_key)
+        resp = await self.transport.request(
+            "POST", f"{provider.base_url}/upload", headers=headers,
+            files={"audio": (filename, audio, "audio/wav")}, timeout=max(90.0, self.cfg.timeout_sec * 6),
+        )
+        classify_response(resp)
+        audio_url = (resp.json() or {}).get("audio_url")
+        if not audio_url:
+            return None
+        params = dict(ref.params)
+        langs = [language] if language else [
+            x.strip() for x in str(params.pop("languages", "uz,ru,kk,en")).split(",") if x.strip()
+        ]
+        params.pop("languages", None)
+        body: dict[str, Any] = {
+            "audio_url": audio_url, "model": ref.model,
+            "language_config": {"languages": langs, "code_switching": len(langs) > 1},
+            **params,
+        }
+        resp = await self.transport.request(
+            "POST", f"{provider.base_url}/pre-recorded", headers=headers, json_body=body,
+            timeout=self.cfg.timeout_sec * 2,
+        )
+        classify_response(resp)
+        started = resp.json() or {}
+        result_url = started.get("result_url") or (
+            f"{provider.base_url}/pre-recorded/{started['id']}" if started.get("id") else None
+        )
+        if not result_url or not str(result_url).startswith(provider.base_url):
+            return None
+        deadline = time.monotonic() + max(180.0, self.cfg.timeout_sec * 12)
+        while True:
+            resp = await self.transport.request("GET", result_url, headers=headers, timeout=self.cfg.timeout_sec)
+            classify_response(resp)
+            job = resp.json() or {}
+            status = job.get("status")
+            if status == "done":
+                return gladia_to_verbose(job)
+            if status == "error":
+                raise PermanentApiError(f"gladia job failed: {str(job.get('error_code') or '')[:80]}")
+            if time.monotonic() > deadline:
+                raise PermanentApiError("gladia job took too long")
+            await asyncio.sleep(self.poll_sec)
+
+    async def _deepgram(
+        self, provider: Provider, ref: ModelRef, api_key: str, audio: bytes, language: str | None,
+        prompt: str | None,
+    ) -> dict[str, Any] | None:
+        """Deepgram (Nova-3). Uzbek is not supported: skipped for Uzbek videos."""
+        params: dict[str, Any] = {"model": ref.model, "smart_format": "true", "punctuate": "true"}
+        if language == "uz":
+            return None
+        if language:
+            params["language"] = language
+        else:
+            params["detect_language"] = "true"
+        params.update({k: str(v) for k, v in ref.params.items()})
+        query = "&".join(f"{k}={_quote(str(v))}" for k, v in params.items())
+        resp = await self.transport.request(
+            "POST", f"{provider.base_url}/listen?{query}",
+            headers={**auth_headers(provider.name, api_key), "Content-Type": "audio/wav"},
+            content=audio, timeout=max(90.0, self.cfg.timeout_sec * 6),
+        )
+        classify_response(resp)
+        return deepgram_to_verbose(resp.json())
+
+    async def _cloudflare(
+        self, provider: Provider, ref: ModelRef, api_key: str, audio: bytes, language: str | None,
+        prompt: str | None,
+    ) -> dict[str, Any] | None:
+        """Cloudflare Workers AI Whisper (free daily allowance)."""
+        account, _token = split_cloudflare_key(api_key)
+        body: dict[str, Any] = {"audio": base64.b64encode(audio).decode("ascii"), "vad_filter": True}
+        if language:
+            body["language"] = language
+        if prompt:
+            body["initial_prompt"] = prompt
+        body.update(ref.params)
+        resp = await self.transport.request(
+            "POST", f"{provider.base_url}/{account}/ai/run/{ref.model}",
+            headers=auth_headers(provider.name, api_key), json_body=body,
+            timeout=max(90.0, self.cfg.timeout_sec * 6),
+        )
+        classify_response(resp)
+        payload = resp.json() or {}
+        return cloudflare_to_verbose(payload.get("result") if isinstance(payload, dict) else None)
+
+
+def _quote(value: str) -> str:
+    from urllib.parse import quote
+
+    return quote(value, safe="")
+
+
+def _segments_from_words(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    segments: list[dict[str, Any]] = []
+    cur: list[dict[str, Any]] = []
+    for w in words:
+        if cur and (w["start"] - cur[-1]["end"] > 0.8 or cur[-1]["word"].endswith((".", "!", "?", "…"))):
+            segments.append({"start": cur[0]["start"], "end": cur[-1]["end"], "text": " ".join(x["word"] for x in cur)})
+            cur = []
+        cur.append(w)
+    if cur:
+        segments.append({"start": cur[0]["start"], "end": cur[-1]["end"], "text": " ".join(x["word"] for x in cur)})
+    return segments
+
+
+def _timed_word(text: Any, start: Any, end: Any) -> dict[str, Any] | None:
+    word = str(text or "").strip()
+    try:
+        s, e = float(start), float(end)
+    except (TypeError, ValueError):
+        return None
+    return {"word": word, "start": s, "end": e} if word and e > s else None
+
+
+def gladia_to_verbose(job: Any) -> dict[str, Any] | None:
+    """Gladia's finished job -> Whisper's verbose_json (words + segments with language)."""
+    try:
+        tr = job["result"]["transcription"]
+    except (KeyError, TypeError):
+        return None
+    words: list[dict[str, Any]] = []
+    segments: list[dict[str, Any]] = []
+    for utt in tr.get("utterances") or []:
+        if not isinstance(utt, dict):
+            continue
+        utt_words = [w for w in (_timed_word(x.get("word"), x.get("start"), x.get("end"))
+                                 for x in utt.get("words") or [] if isinstance(x, dict)) if w]
+        if not utt_words:
+            continue
+        words.extend(utt_words)
+        segments.append({"start": utt_words[0]["start"], "end": utt_words[-1]["end"],
+                         "text": str(utt.get("text") or " ".join(w["word"] for w in utt_words)).strip(),
+                         "language": normalize_lang(utt.get("language"))})
+    if not words:
+        return None
+    langs = tr.get("languages") or []
+    duration = (job.get("result", {}).get("metadata") or {}).get("audio_duration") or words[-1]["end"]
+    return {"text": str(tr.get("full_transcript") or ""), "language": normalize_lang(langs[0] if langs else None),
+            "duration": float(duration), "words": words, "segments": segments}
+
+
+def deepgram_to_verbose(payload: Any) -> dict[str, Any] | None:
+    try:
+        channel = payload["results"]["channels"][0]
+        alt = channel["alternatives"][0]
+    except (KeyError, IndexError, TypeError):
+        return None
+    words = [w for w in (_timed_word(x.get("punctuated_word") or x.get("word"), x.get("start"), x.get("end"))
+                         for x in alt.get("words") or [] if isinstance(x, dict)) if w]
+    if not words:
+        return None
+    duration = (payload.get("metadata") or {}).get("duration") or words[-1]["end"]
+    return {"text": str(alt.get("transcript") or ""), "language": normalize_lang(channel.get("detected_language")),
+            "duration": float(duration), "words": words, "segments": _segments_from_words(words)}
+
+
+def cloudflare_to_verbose(result: Any) -> dict[str, Any] | None:
+    if not isinstance(result, dict):
+        return None
+    words: list[dict[str, Any]] = []
+    for seg in result.get("segments") or []:
+        if isinstance(seg, dict):
+            words.extend(w for w in (_timed_word(x.get("word"), x.get("start"), x.get("end"))
+                                     for x in seg.get("words") or [] if isinstance(x, dict)) if w)
+    if not words:
+        return None
+    info = result.get("transcription_info") or {}
+    return {"text": str(result.get("text") or ""), "language": normalize_lang(info.get("language")),
+            "duration": float(info.get("duration") or words[-1]["end"]), "words": words,
+            "segments": _segments_from_words(words)}
 
 
 def scribe_to_verbose(payload: Any) -> dict[str, Any] | None:
