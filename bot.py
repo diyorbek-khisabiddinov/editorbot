@@ -28,7 +28,7 @@ from aiogram.types import (
 
 from config import LOCAL_API_WORKDIR, Settings, load_settings, setup_logging
 from db import EnqueueCheck, JobDatabase
-from editor import VideoEditor, cleanup_stale_tmp
+from editor import VideoEditor, cleanup_stale_tmp, probe_audio_filters
 from i18n import (
     LANG_NAMES,
     LANGS,
@@ -621,8 +621,12 @@ async def set_bot_commands(bot: Bot) -> None:
                 await bot.set_my_commands(commands)
 
 
-def check_ffmpeg(settings: Settings) -> None:
-    """Fail fast with a clear message if ffmpeg is missing or cannot burn subtitles."""
+def check_ffmpeg(settings: Settings) -> list[str]:
+    """Fail fast with a clear message if ffmpeg is missing or cannot burn subtitles.
+
+    Also tries every optional audio clean-up filter once; the ones this FFmpeg build cannot
+    run are skipped in renders. Returns a line per problem, for the admin alert.
+    """
     try:
         out = subprocess.run(
             [settings.ffmpeg_bin, "-hide_banner", "-filters"], capture_output=True, text=True, timeout=15
@@ -635,6 +639,30 @@ def check_ffmpeg(settings: Settings) -> None:
             "macOS: `brew install ffmpeg-full`; Linux: distro ffmpeg usually has it.",
             settings.ffmpeg_bin,
         )
+    problems: list[str] = []
+    if " ass " not in out:
+        problems.append("ass (subtitles): missing, captions cannot be burned")
+    version = ffmpeg_version(settings.ffmpeg_bin)
+    results = probe_audio_filters(settings.ffmpeg_bin)
+    bad = {name: res for name, res in results.items() if res != "ok"}
+    logger.info("FFmpeg %s audio filters: %s", version,
+                ", ".join(f"{n}={'ok' if r == 'ok' else 'OFF'}" for n, r in sorted(results.items())))
+    for name, res in sorted(bad.items()):
+        logger.warning("Audio filter %s is skipped (this FFmpeg cannot run it): %s", name, res)
+        problems.append(f"{name}: skipped ({res[:200]})")
+    if problems:
+        problems.insert(0, f"FFmpeg {version}")
+    return problems
+
+
+def ffmpeg_version(ffmpeg_bin: str) -> str:
+    try:
+        first = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-version"], capture_output=True, text=True, timeout=15
+        ).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return "?"
+    return first[0].replace("ffmpeg version ", "")[:80] if first else "?"
 
 
 async def tell_crashed(
@@ -656,7 +684,7 @@ async def main() -> None:
     """Initialize services, clean stale temp dirs, and run bot + worker."""
     settings = load_settings()
     setup_logging(settings)
-    check_ffmpeg(settings)
+    ffmpeg_problems = check_ffmpeg(settings)
     cleanup_stale_tmp(settings.tmp_dir)
 
     db = JobDatabase(settings.db_path)
@@ -689,6 +717,11 @@ async def main() -> None:
                 await bot.send_message(admin_id, text[:4000])
 
     ai.set_notifier(notify_admins)
+    if ffmpeg_problems:
+        await notify_admins(
+            "⚠️ Some FFmpeg filters do not work on this PC; videos are still edited without them:\n"
+            + "\n".join(ffmpeg_problems)
+        )
     if ai.providers and settings.ai.check_models:
         # Catch retired or misspelled models now instead of failing silently on every video.
         await ai.verify_models()

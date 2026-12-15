@@ -289,11 +289,12 @@ class RenderSafetyTests(unittest.TestCase):
             probe = await editor.probe_video(src)
             pieces = [Piece(0.0, 1.4, zoom=False, fade_out=True), Piece(1.6, 3.0, zoom=True, fade_in=True)]
             with mock.patch.object(editor, "_run_ffmpeg_with_progress", flaky):
-                return await ed._render(
+                out, _notes = await ed._render(
                     job_id=1, input_path=src, job_dir=tmp, probe=probe, pieces=pieces,
                     options=EditOptions(zoom=True, color=True), ass_name=None, duration=2.8,
                     noise_floor_db=-60.0, progress=None,
                 )
+                return out
 
         with tempfile.TemporaryDirectory() as tmp:
             out = asyncio.run(scenario(Path(tmp)))

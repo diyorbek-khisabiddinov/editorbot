@@ -27,6 +27,7 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import wave
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
@@ -1442,8 +1443,14 @@ def _even(x: float) -> int:
 
 
 def _filter_path(path: str) -> str:
-    """Escape a path for use inside a quoted filter option."""
-    return path.replace("\\", "/").replace("'", "'\\\\''").replace(":", "\\:")
+    """Escape a path for use inside a quoted filter option.
+
+    FFmpeg unescapes twice: the graph parser strips the quotes, then the filter's own option
+    parser. A ``:`` (Windows drive letter) stays ``\\:`` inside the quotes for the second level.
+    A ``'`` (a folder such as ``O'zbek``) has to close the quote, reach the second level as
+    ``\\'`` and reopen the quote.
+    """
+    return path.replace("\\", "/").replace(":", "\\:").replace("'", "'\\\\\\''")
 
 
 DEFAULT_SUBJECT_POS = (0.5, 0.35)  # no face found: punch in slightly above centre
@@ -1495,8 +1502,78 @@ def _fit_chain(
 
 
 LOUDNESS_TARGET = "I=-14:TP=-1.5"
+HIGHPASS = "highpass=f=70"
 DE_ESSER = "deesser=i=0.3:m=0.5:f=0.5"
 SPEECH_LEVELLER = "dynaudnorm=f=300:g=15:p=0.9:m=6:s=0"
+COMPRESSOR = "acompressor=threshold=-20dB:ratio=3:attack=5:release=150:makeup=2"
+
+
+# ---------------------------------------------------------------------------
+# Which optional audio filters this FFmpeg build can run
+# ---------------------------------------------------------------------------
+# FFmpeg builds differ: old distro packages (Ubuntu 20.04 ships 4.2) have no arnndn, some
+# builds lack deesser or an option, and the RNNoise model file may not load. Every optional
+# filter is tried once at startup; the ones that fail are left out of the chain instead of
+# failing every video.
+
+_unusable_filters: set[str] = set()
+
+
+def set_unusable_filters(names: Any) -> None:
+    _unusable_filters.clear()
+    _unusable_filters.update(names)
+
+
+def filter_usable(name: str) -> bool:
+    return name not in _unusable_filters
+
+
+def _filter_tests(rnn_model: Path | None) -> dict[str, str]:
+    tests = {
+        "highpass": HIGHPASS,
+        "afftdn": "afftdn=nf=-40:nr=14:tn=1",
+        "dynaudnorm": SPEECH_LEVELLER,
+        "acompressor": COMPRESSOR,
+        "deesser": DE_ESSER,
+        "loudnorm": f"loudnorm={LOUDNESS_TARGET}:LRA=9",
+    }
+    if rnn_model is not None:
+        tests["arnndn"] = f"aresample=48000,arnndn=m='{_filter_path(str(rnn_model))}':mix=0.95"
+    return tests
+
+
+def _short_ffmpeg_error(stderr: str, limit: int = 300) -> str:
+    """The line of FFmpeg's stderr that says what went wrong (not the banner or progress)."""
+    lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
+    keys = ("no such filter", "error", "invalid", "unable", "failed", "not found", "cannot", "option")
+    picked = [ln for ln in lines if any(k in ln.lower() for k in keys)]
+    text = " | ".join((picked or lines)[-3:])
+    return text[-limit:] if text else "no error text"
+
+
+def probe_audio_filters(
+    ffmpeg_bin: str, rnn_model: Path | None = None, timeout: float = 20.0
+) -> dict[str, str]:
+    """Run each optional audio filter once on a short tone. Returns {filter: "ok" or the error}
+    and remembers the failing ones so renders skip them. Blocking: call it once at startup."""
+    model = rnn_model if rnn_model is not None else _default_denoise_model()
+    results: dict[str, str] = {}
+    for name, chain in _filter_tests(model).items():
+        cmd = [
+            ffmpeg_bin, "-hide_banner", "-nostats", "-v", "error",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.5",
+            "-af", chain, "-f", "null", "-",
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                                  encoding="utf-8", errors="replace")
+            results[name] = "ok" if proc.returncode == 0 else _short_ffmpeg_error(proc.stderr)
+        except (OSError, subprocess.SubprocessError) as exc:
+            results[name] = f"{type(exc).__name__}: {exc}"[:300]
+    if model is None:
+        results["arnndn"] = "model file models/rnnoise_speech.rnnn not found"
+    set_unusable_filters(name for name, res in results.items() if res != "ok")
+    return results
 
 
 _AUTO_MODEL = object()
@@ -1512,16 +1589,19 @@ def denoise_filter(noise_floor_db: float | None, rnn_model: Any = _AUTO_MODEL) -
     A clean mic (very low floor) gets none: denoising silence-quiet audio only smears the
     voice. Otherwise the RNNoise voice model removes the room (fan, hiss, street hum) while
     keeping the voice; the quieter the room, the more of the original is mixed back in so the
-    voice stays natural. Without the model file, the FFT denoiser anchored on the floor is used.
+    voice stays natural. Without the model file (or when this FFmpeg cannot run it), the FFT
+    denoiser anchored on the floor is used; when neither works, no denoiser.
     """
     model = _default_denoise_model() if rnn_model is _AUTO_MODEL else rnn_model
     if noise_floor_db is not None and noise_floor_db < -62.0:
         return None
-    if model is not None:
+    if model is not None and filter_usable("arnndn"):
         floor = -45.0 if noise_floor_db is None else noise_floor_db
         mix = 0.9 if floor < -50 else 0.95 if floor < -40 else 1.0
         # RNNoise works on 48 kHz frames; phone audio is often 44.1 kHz.
         return f"aresample=48000,arnndn=m='{_filter_path(str(model))}':mix={mix:g}"
+    if not filter_usable("afftdn"):
+        return None
     if noise_floor_db is None:
         return "afftdn=nf=-28:tn=1"
     nf = min(-20.0, max(-60.0, noise_floor_db))
@@ -1535,36 +1615,47 @@ def audio_post_chain(
     noise_floor_db: float | None = None,
     loudness: dict[str, float] | None = None,
     measure: bool = False,
+    level: str = "full",
+    normalize: bool = True,
 ) -> str:
     """Filters applied to the joined speech: clean-up, compression, loudness, 48 kHz.
 
     With `loudness` (numbers measured by a first pass over this same audio) loudnorm runs in
     linear mode: one steady gain for the whole clip, so the voice no longer "breathes" the way
     single-pass loudnorm makes it. `measure` builds that first pass (prints JSON stats).
+    `level` "basic" / "plain" are the fallbacks used when the full chain fails to render.
+    Filters this FFmpeg cannot run (see `probe_audio_filters`) are left out.
     """
+    if level == "plain":
+        return "aresample=48000"
     lra = 9 if options.audio_fix else 11
     chain: list[str] = []
-    if options.audio_fix:
-        chain.append("highpass=f=70")
+    if options.audio_fix and filter_usable("highpass"):
+        chain.append(HIGHPASS)
+    if options.audio_fix and level == "full":
         dn = denoise_filter(noise_floor_db)
         if dn:
             chain.append(dn)
         # Speech leveller: a sentence said away from the mic comes up to the level of the rest
         # (4.5 s window, at most +15 dB, so pauses and breaths are not pumped up).
-        chain.append(SPEECH_LEVELLER)
-        chain.append("acompressor=threshold=-20dB:ratio=3:attack=5:release=150:makeup=2")
+        if filter_usable("dynaudnorm"):
+            chain.append(SPEECH_LEVELLER)
+        if filter_usable("acompressor"):
+            chain.append(COMPRESSOR)
         # Compression lifts harsh "s"/"sh"; tame them gently.
-        chain.append(DE_ESSER)
-    norm = f"loudnorm={LOUDNESS_TARGET}:LRA={lra}"
-    if measure:
-        norm += ":print_format=json"
-    elif loudness:
-        norm += (
-            f":measured_I={loudness['input_i']:.2f}:measured_TP={loudness['input_tp']:.2f}"
-            f":measured_LRA={loudness['input_lra']:.2f}:measured_thresh={loudness['input_thresh']:.2f}"
-            f":offset={loudness['target_offset']:.2f}:linear=true"
-        )
-    chain.append(norm)
+        if filter_usable("deesser"):
+            chain.append(DE_ESSER)
+    if normalize and filter_usable("loudnorm"):
+        norm = f"loudnorm={LOUDNESS_TARGET}:LRA={lra}"
+        if measure:
+            norm += ":print_format=json"
+        elif loudness and level == "full":
+            norm += (
+                f":measured_I={loudness['input_i']:.2f}:measured_TP={loudness['input_tp']:.2f}"
+                f":measured_LRA={loudness['input_lra']:.2f}:measured_thresh={loudness['input_thresh']:.2f}"
+                f":offset={loudness['target_offset']:.2f}:linear=true"
+            )
+        chain.append(norm)
     chain.append("aresample=48000")
     return ",".join(chain)
 
@@ -1598,6 +1689,24 @@ def build_audio_measure_graph(
 _LOUDNORM_KEYS = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
 
 
+def loudnorm_input_silent(stderr: str) -> bool:
+    """True when loudnorm's measurement says the audio is silence (-inf or below -70 LUFS)."""
+    start, end = stderr.rfind("{"), stderr.rfind("}")
+    if start < 0 or end <= start:
+        return False
+    try:
+        value = float(json.loads(stderr[start : end + 1])["input_i"])
+    except (ValueError, KeyError, TypeError):
+        return False
+    return not math.isfinite(value) or value < -70
+
+
+# loudnorm turns silence shorter than its 3 s window into NaN samples, which the AAC encoder
+# rejects ("Error submitting audio frame to the encoder"): a muted video note or a clip whose
+# speech was all cut. Such audio is not normalised at all.
+LOUDNORM_MIN_SEC = 3.0
+
+
 def parse_loudnorm_stats(stderr: str) -> dict[str, float] | None:
     """Pick loudnorm's JSON block out of ffmpeg's stderr. None for silence or junk."""
     start = stderr.rfind("{")
@@ -1623,6 +1732,8 @@ def build_filtergraph(
     fonts_dir: str | None,
     noise_floor_db: float | None = None,
     loudness: dict[str, float] | None = None,
+    audio_level: str = "full",
+    normalize: bool = True,
 ) -> tuple[str, str, str]:
     """Return `(filter_complex, video_label, audio_label)` for a single render pass."""
     w, h = options.frame_size
@@ -1666,7 +1777,9 @@ def build_filtergraph(
 
     a_out = ""
     if probe.has_audio:
-        chain = audio_post_chain(options, noise_floor_db=noise_floor_db, loudness=loudness)
+        chain = audio_post_chain(
+            options, noise_floor_db=noise_floor_db, loudness=loudness, level=audio_level, normalize=normalize
+        )
         parts.append(f"[ac]{chain}[aout]")
         a_out = "[aout]"
 
@@ -1755,10 +1868,14 @@ class VideoEditor:
             logger.info("Transcript served from cache.")
             return _transcript_from_cache(cached)
         if use_api:
-            payload = await transcribe_via_api(
-                audio_wav, language=language, prompt=stt_prompt(language, self.settings.stt_vocabulary),
-                ai=self.ai,
-            )
+            try:
+                payload = await transcribe_via_api(
+                    audio_wav, language=language, prompt=stt_prompt(language, self.settings.stt_vocabulary),
+                    ai=self.ai,
+                )
+            except Exception:  # noqa: BLE001 - cloud STT is optional; local Whisper still works
+                logger.exception("Cloud transcription crashed; using local faster-whisper.")
+                payload = None
             if payload is not None:
                 t = transcript_from_api(payload, language)
                 if t.words:
@@ -1889,6 +2006,8 @@ class VideoEditor:
             lang_arg = lang_arg or self.settings.whisper_language
             transcript = await self._transcribe(audio_wav, lang_arg, probe.duration_sec, progress)
             language = transcript.language
+            if not transcript.words:
+                notes.append("note.no_speech")  # still reframed and cleaned, just nothing to cut or caption
             await self._report(progress, "analyze", 0.0)
 
             # Fine speech map (Silero VAD refined by energy) drives both cutting and timing.
@@ -1932,10 +2051,16 @@ class VideoEditor:
             want_fix = style.mode != "none" or options.srt
             if all_words and (want_cut or want_fix or options.hook):
                 sentences = split_sentences(all_words)
-                listen = await self._listen_audio(audio_wav, probe.duration_sec, job_dir) if want_fix else None
-                remove, fixed_words, title, post_caption = await self._ai_edit(
-                    sentences, language, cut=want_cut, fix=want_fix, hook=options.hook, audio=listen
-                )
+                try:
+                    listen = await self._listen_audio(audio_wav, probe.duration_sec, job_dir) if want_fix else None
+                    remove, fixed_words, title, post_caption = await self._ai_edit(
+                        sentences, language, cut=want_cut, fix=want_fix, hook=options.hook, audio=listen
+                    )
+                except Exception:  # noqa: BLE001 - AI polish is optional: keep the video going
+                    logger.exception("job_id=%d AI edit step failed; using the transcript as is.", job_id)
+                    remove = cap_removals(sentences, find_retakes_local(sentences)) if want_cut else set()
+                    fixed_words = [list(s.words) for s in sentences]
+                    title = post_caption = None
                 for i in sorted(remove):
                     sent = sentences[i]
                     cut_spans.append((sent.start - 0.02, sent.end + 0.02))
@@ -1994,11 +2119,12 @@ class VideoEditor:
                 pieces = [replace(p, center=subject_center(track, p.start, p.end)) for p in pieces]
                 logger.info("job_id=%d face tracked: %d samples, centre=%s", job_id, len(track),
                             tuple(round(v, 2) for v in subject_center(track) or ()))
-        output_path = await self._render(
+        output_path, render_notes = await self._render(
             job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
             options=options, ass_name=ass_name, duration=edited_duration,
             noise_floor_db=noise_floor_db, progress=progress,
         )
+        notes += render_notes
 
         logger.info(
             "job_id=%d rendered: %.1fs -> %.1fs pieces=%d cuts=%d retakes=%d cues=%d lang=%s backend=%s",
@@ -2022,8 +2148,11 @@ class VideoEditor:
 
     async def _measure_loudness(
         self, input_path: Path, pieces: list[Piece], options: EditOptions, noise_floor_db: float | None
-    ) -> dict[str, float] | None:
-        """First loudness pass over the edited audio only (no video decoding, a second or two)."""
+    ) -> tuple[dict[str, float] | None, bool]:
+        """First loudness pass over the edited audio only (no video decoding, a second or two).
+
+        Returns the stats for linear loudnorm (None if unavailable) and whether the audio is silent.
+        """
         cmd = [
             self.settings.ffmpeg_bin, "-hide_banner", "-nostats", "-i", str(input_path),
             "-filter_complex", build_audio_measure_graph(pieces, options, noise_floor_db),
@@ -2033,11 +2162,12 @@ class VideoEditor:
             rc, _out, err = await _run_subprocess(cmd)
         except OSError:
             logger.warning("Loudness measurement could not start.", exc_info=True)
-            return None
+            return None, False
+        silent = rc == 0 and loudnorm_input_silent(err)
         stats = parse_loudnorm_stats(err) if rc == 0 else None
-        if stats is None:
+        if stats is None and not silent:
             logger.info("Loudness measurement unavailable (rc=%d); using one-pass loudnorm.", rc)
-        return stats
+        return stats, silent
 
     def _render_cmd(
         self, input_path: Path, output_path: Path, filter_complex: str, v_label: str, a_label: str,
@@ -2077,46 +2207,76 @@ class VideoEditor:
         duration: float,
         noise_floor_db: float | None,
         progress: ProgressCallback | None,
-    ) -> Path:
-        """Render the edit. If the full graph fails (out of memory, an odd input), try once more
-        in a lighter safe mode (no zoom, no colour, faster encoder) before giving up, and make
-        sure the file fits Telegram's upload limit."""
+    ) -> tuple[Path, list[str]]:
+        """Render the edit, stepping down until FFmpeg succeeds, then fit Telegram's limit.
+
+        1. the full edit; 2. safe mode (no zoom, no colour, faster encoder) for memory trouble or
+        an odd input; 3. safe mode with basic audio (high-pass + loudness) when an audio clean-up
+        filter fails on this FFmpeg build; 4. untouched audio; 5. without burned-in captions as a
+        last resort (the user is told). Returns the file and notes for the user.
+        """
         await self._report(progress, "render", 0.0)
-        loudness = (
-            await self._measure_loudness(input_path, pieces, options, noise_floor_db)
-            if probe.has_audio else None
-        )
+        notes: list[str] = []
+        loudness: dict[str, float] | None = None
+        silent = False
+        if probe.has_audio:
+            loudness, silent = await self._measure_loudness(input_path, pieces, options, noise_floor_db)
+        # Nothing to normalise in silence, and loudnorm breaks on short silence (see LOUDNORM_MIN_SEC).
+        normalize = not silent and not (loudness is None and duration < LOUDNORM_MIN_SEC)
+        if not normalize:
+            logger.info("job_id=%d audio is %s; loudness normalisation skipped.", job_id,
+                        "silent" if silent else f"short ({duration:.1f}s) and unmeasured")
         output_path = job_dir / f"edited_{job_id}.mp4"
         vkbps = video_bitrate_kbps(duration, self.settings.max_output_mb)
         safe_pieces = [replace(p, zoom=False) for p in pieces]
         safe_options = replace(options, zoom=False, color=False)
-        attempts = [(pieces, options, self.settings.ffmpeg_preset)]
-        if safe_pieces != pieces or safe_options != options or self.settings.ffmpeg_preset != "superfast":
-            attempts.append((safe_pieces, safe_options, "superfast"))
+        candidates = [
+            (pieces, options, self.settings.ffmpeg_preset, "full", ass_name),
+            (safe_pieces, safe_options, "superfast", "full", ass_name),
+        ]
+        if probe.has_audio:
+            candidates += [
+                (safe_pieces, safe_options, "superfast", "basic", ass_name),
+                (safe_pieces, safe_options, "superfast", "plain", ass_name),
+            ]
+        if ass_name:
+            candidates.append((safe_pieces, safe_options, "superfast", "basic" if probe.has_audio else "full", None))
+        attempts: list[tuple[list[Piece], EditOptions, str, str, str | None]] = []
+        for c in candidates:
+            if c not in attempts:
+                attempts.append(c)
 
         async def on_render(frac: float) -> None:
             await self._report(progress, "render", frac)
 
-        last_err = ""
-        for n, (r_pieces, r_options, preset) in enumerate(attempts, start=1):
+        errors: list[str] = []
+        for n, (r_pieces, r_options, preset, audio_level, r_ass) in enumerate(attempts, start=1):
             filter_complex, v_label, a_label = build_filtergraph(
-                probe=probe, pieces=r_pieces, options=r_options, ass_name=ass_name,
+                probe=probe, pieces=r_pieces, options=r_options, ass_name=r_ass,
                 fonts_dir=self._fonts_dir_rel(job_dir), noise_floor_db=noise_floor_db, loudness=loudness,
+                audio_level=audio_level, normalize=normalize,
             )
             cmd = self._render_cmd(input_path, output_path, filter_complex, v_label, a_label, vkbps, preset)
             rc, err = await _run_ffmpeg_with_progress(cmd, total_sec=duration, cwd=job_dir, on_progress=on_render)
             if rc == 0 and output_path.exists() and output_path.stat().st_size > 0:
                 if n > 1:
-                    logger.warning("job_id=%d rendered in safe mode after a failed full render.", job_id)
+                    logger.warning(
+                        "job_id=%d rendered on attempt %d (safe mode, audio=%s, captions=%s) after: %s",
+                        job_id, n, audio_level, "yes" if r_ass else "no", errors[0],
+                    )
+                if ass_name and not r_ass:
+                    notes.append("note.no_burned_captions")
                 break
-            last_err = err.strip()[-800:]
-            logger.error("job_id=%d render attempt %d failed (rc=%d): %s", job_id, n, rc, last_err)
+            short = _short_ffmpeg_error(err)
+            errors.append(f"#{n}: {short}")
+            logger.error("job_id=%d render attempt %d (audio=%s) failed (rc=%d): %s",
+                         job_id, n, audio_level, rc, err.strip()[-800:])
             output_path.unlink(missing_ok=True)
         else:
-            raise RuntimeError(f"FFmpeg render failed: {last_err}")
+            raise RuntimeError("FFmpeg render failed: " + " || ".join(errors)[-700:])
 
         await self._fit_size(output_path, duration, vkbps, job_id)
-        return output_path
+        return output_path, notes
 
     async def _fit_size(self, path: Path, duration: float, vkbps: int, job_id: int) -> None:
         """Re-encode once at a lower bitrate if the render came out over the upload limit."""

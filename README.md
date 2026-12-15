@@ -84,7 +84,10 @@ editorbot/
    - **Ubuntu/Debian:** `sudo apt update && sudo apt install -y ffmpeg`
    - **macOS:** `brew install ffmpeg-full` (the plain `ffmpeg` formula has no libass; the bot auto-detects ffmpeg-full)
    - **Windows:** `winget install Gyan.FFmpeg` (restart terminal after install)
-   The bot logs an error at startup if the `ass` filter is missing.
+   The bot logs an error at startup if the `ass` filter is missing. At startup it also tries each audio
+   clean-up filter (`arnndn`, `deesser`, `dynaudnorm`, ...) once: one that this FFmpeg build cannot run
+   (old builds such as Ubuntu 20.04's 4.2 have no `arnndn`) is skipped, logged and reported to admins,
+   instead of failing every video.
 3. **Recommended:** at least one AI provider key (free Groq key in `GROQ_API_KEYS` is enough) for accurate
    transcription and AI editing. More providers = more free quota and automatic fallback.
 
@@ -197,6 +200,14 @@ nssm start editorbot
 ```
 
 Logs are written to `logs/bot.log` (rotating 5 MB × 5 files) and stdout.
+
+When a video fails, users see a short friendly message; admins (`ADMIN_IDS`) get the real reason
+(the step and the error) in a private message, or in the status message if they sent the video.
+If a render fails, the bot retries in safe mode, then with simpler audio, then without burned-in
+captions (the user is told), before giving up.
+Silent audio (a muted round video note, or a clip whose speech was all cut) is not loudness-normalised,
+because FFmpeg's `loudnorm` breaks on silence shorter than 3 s; a clip with no speech is still reframed
+and cleaned, and the user is told nothing was cut or captioned.
 
 
 ## AI providers
