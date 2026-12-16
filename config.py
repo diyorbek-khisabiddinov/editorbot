@@ -12,8 +12,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from ai_router import DEFAULT_CHAINS, JOBS, KNOWN_PROVIDERS, AiSettings
-from downloader import LinkSettings, parse_link_settings
 from subscription import SubscriptionSettings, normalize_channel
+from downloader import LinkSettings, parse_link_settings  # noqa: I001  (kept apart for merges)
 
 try:
     from dotenv import load_dotenv
