@@ -48,11 +48,18 @@ Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom`) can
   (too big, too long, limits), styles, caption styles, formats and languages used.
   `/stats 1` or `/stats 30` changes the period (default 7 days).
 - `/fails` — the last 10 failed videos: type, length, size, step and the real error.
+- `/users` — who uses the bot: @username (or Telegram name), id, videos sent and done, first
+  and last time seen, the most recently active first (20 by default). `/users 50` shows more
+  (up to 200, split over several messages), `/users top` sorts by videos, `/users new` by
+  join date, `/users ali` or `/users @ali` searches by username or name, `/users 123456789`
+  by id. `/stats` also shows the 5 users who sent the most videos.
 
-Anyone else who types `/stats`, `/fails` or `/ai` gets no reply, as for an unknown command.
+Anyone else who types `/stats`, `/fails`, `/users` or `/ai` gets no reply, as for an unknown command.
 
 Set `STATS_DAILY_HOUR=21` to also get a short summary every day at 21:00.
-Only Telegram user ids, command names and message types are stored (no texts or files);
+Telegram user ids, @usernames and first/last names, command names and message types are
+stored (no texts or files). Users who wrote before this update get their names the next time
+they write, or when an admin opens `/users` (the bot asks Telegram for them);
 the user count includes everyone who used the bot before, while commands and other
 messages are counted from the update that added this. Events older than 6 months are dropped.
 - Rotation-aware (iPhone portrait), blurred backdrop for landscape input.
@@ -82,7 +89,7 @@ editorbot/
 ├── editor.py         # VAD/energy cutting, retake removal, word-synced ASS captions, FFmpeg render
 ├── styles.py         # Cut profiles, caption styles, formats, EditOptions and presets
 ├── db.py             # Async SQLite queue, rate-limiting, usage events, crash recovery
-├── stats.py          # /stats and /fails text for admins
+├── stats.py          # /stats, /fails and /users text for admins
 ├── admins.py         # ADMIN_IDS + ADMIN_USERNAMES (pinned to the first account)
 ├── ai_router.py      # Providers, per-job model chains, fallback, model check, alerts, cache, usage
 ├── ai_tasks.py       # AI jobs: cloud transcription, one-call edit/listen (cuts + word fixes + hook)

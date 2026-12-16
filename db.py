@@ -16,6 +16,12 @@ VALID_STATUSES = ("pending", "processing", "done", "failed")
 MAX_JOB_ATTEMPTS = 2
 
 
+def _clean_name(value: str | None, limit: int = 64) -> str | None:
+    """Trim a Telegram name/username for storage; empty means none."""
+    text = " ".join(str(value or "").split())[:limit]
+    return text or None
+
+
 @dataclass(frozen=True)
 class Job:
     """Represents a single video-editing job in the SQLite queue."""
@@ -139,8 +145,10 @@ class JobDatabase:
         await conn.commit()
 
     async def _create_stats_schema(self) -> None:
-        """Tables behind the admin /stats command. Only Telegram user ids are kept, no names.
+        """Tables behind the admin /stats and /users commands.
 
+        `users` keeps the Telegram id, the public @username and the first/last name shown in
+        Telegram, so admins can see who uses the bot. Never message text or files.
         On the first run after an update, `users` is filled from what the bot already knew
         (jobs, chosen language, saved settings), so the user count includes older users.
         """
@@ -157,6 +165,20 @@ class JobDatabase:
                 last_seen REAL NOT NULL
             );
             """
+        )
+        # Migration: names for /users. profile_checked = when Telegram was last asked for them.
+        async with conn.execute("PRAGMA table_info(users);") as cur:
+            user_cols = {str(row["name"]) async for row in cur}
+        for col, ddl in (
+            ("username", "TEXT"),
+            ("first_name", "TEXT"),
+            ("last_name", "TEXT"),
+            ("profile_checked", "REAL"),
+        ):
+            if col not in user_cols:
+                await conn.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl};")
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_users_username ON users (username COLLATE NOCASE);"
         )
         await conn.execute(
             """
@@ -191,16 +213,74 @@ class JobDatabase:
                 """
             )
 
-    async def touch_user(self, user_id: int, now: float | None = None) -> None:
-        """Record that a user wrote to the bot (first and last time seen)."""
+    async def touch_user(
+        self,
+        user_id: int,
+        now: float | None = None,
+        *,
+        username: str | None = None,
+        first_name: str | None = None,
+        last_name: str | None = None,
+        update_profile: bool = False,
+    ) -> None:
+        """Record that a user wrote to the bot (first and last time seen).
+
+        With `update_profile`, also store the user's current @username and name exactly as
+        Telegram sent them (a removed username becomes empty again).
+        """
         conn = self._require_conn()
         ts = time.time() if now is None else now
+        if not update_profile:
+            await conn.execute(
+                """
+                INSERT INTO users (user_id, first_seen, last_seen) VALUES (?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen);
+                """,
+                (user_id, ts, ts),
+            )
+        else:
+            await conn.execute(
+                """
+                INSERT INTO users (user_id, first_seen, last_seen, username, first_name, last_name,
+                                   profile_checked)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    last_seen = MAX(last_seen, excluded.last_seen),
+                    username = excluded.username,
+                    first_name = excluded.first_name,
+                    last_name = excluded.last_name,
+                    profile_checked = excluded.profile_checked;
+                """,
+                (user_id, ts, ts, _clean_name(username), _clean_name(first_name),
+                 _clean_name(last_name), ts),
+            )
+        await conn.commit()
+
+    async def set_user_profile(
+        self,
+        user_id: int,
+        *,
+        username: str | None,
+        first_name: str | None,
+        last_name: str | None,
+        now: float | None = None,
+    ) -> None:
+        """Store names fetched from Telegram for a user already in `users` (does not touch last_seen)."""
+        conn = self._require_conn()
         await conn.execute(
-            """
-            INSERT INTO users (user_id, first_seen, last_seen) VALUES (?, ?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen);
-            """,
-            (user_id, ts, ts),
+            "UPDATE users SET username = ?, first_name = ?, last_name = ?, profile_checked = ? "
+            "WHERE user_id = ?;",
+            (_clean_name(username), _clean_name(first_name), _clean_name(last_name),
+             time.time() if now is None else now, user_id),
+        )
+        await conn.commit()
+
+    async def mark_profile_checked(self, user_id: int, now: float | None = None) -> None:
+        """Telegram could not give this user's names (e.g. they blocked the bot); don't ask again soon."""
+        conn = self._require_conn()
+        await conn.execute(
+            "UPDATE users SET profile_checked = ? WHERE user_id = ?;",
+            (time.time() if now is None else now, user_id),
         )
         await conn.commit()
 

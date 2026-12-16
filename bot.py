@@ -44,7 +44,15 @@ from i18n import (
 )
 from admins import AdminRegistry
 from ai_router import AiRouter
-from stats import collect, format_report, parse_days, recent_failures
+from stats import (
+    collect,
+    format_report,
+    format_users,
+    list_users,
+    parse_days,
+    parse_users_args,
+    recent_failures,
+)
 from subscription import CHECK_CALLBACK, SubscriptionChecker
 from styles import (
     CAPTION_STYLES,
@@ -262,11 +270,52 @@ def is_admin_message(message: object, admin_ids: set[int]) -> bool:
     return False
 
 
+_PROFILE_RECHECK_SEC = 7 * 86400.0  # ask Telegram again for names it could not give after a week
+
+
+async def fill_missing_profiles(db: JobDatabase, bot: Bot, rows: list, max_calls: int = 50) -> int:
+    """Ask Telegram for the names of listed users the bot saw before it stored names.
+
+    Only for users who never wrote since the update; a user who blocked the bot is skipped for a
+    week. Returns how many users got names. Errors are logged and ignored.
+    """
+    now = time.time()
+    filled = 0
+    calls = 0
+    for row in rows:
+        if row["username"] or row["first_name"] or row["last_name"]:
+            continue
+        checked = row["profile_checked"]
+        if checked and now - float(checked) < _PROFILE_RECHECK_SEC:
+            continue
+        if calls >= max_calls:
+            break
+        calls += 1
+        user_id = int(row["user_id"])
+        try:
+            chat = await bot.get_chat(user_id)
+        except Exception:  # noqa: BLE001 - blocked the bot, deleted account, network...
+            logger.debug("Could not fetch names for user %s.", user_id, exc_info=True)
+            with contextlib.suppress(Exception):
+                await db.mark_profile_checked(user_id, now)
+            continue
+        await db.set_user_profile(
+            user_id,
+            username=getattr(chat, "username", None),
+            first_name=getattr(chat, "first_name", None),
+            last_name=getattr(chat, "last_name", None),
+            now=now,
+        )
+        filled += 1
+    return filled
+
+
 class ActivityMiddleware(BaseMiddleware):
     """Outer middleware for /stats: who writes to the bot and what they ask for.
 
-    Runs first, so it also finds admins by username before any other check. Stores only the
-    Telegram user id, the command name or the message type; never message text or files.
+    Runs first, so it also finds admins by username before any other check. Stores the
+    Telegram user id, @username and first/last name (for the admin /users list), the command
+    name or the message type; never message text or files.
     Any error here is logged and ignored: statistics must never break the bot.
     """
 
@@ -291,7 +340,14 @@ class ActivityMiddleware(BaseMiddleware):
             self._seen[user.id] = now
             if len(self._seen) > 5000:
                 self._seen.clear()
-            await self.db.touch_user(user.id, now)
+            await self.db.touch_user(
+                user.id,
+                now,
+                username=getattr(user, "username", None),
+                first_name=getattr(user, "first_name", None),
+                last_name=getattr(user, "last_name", None),
+                update_profile=True,
+            )
         if isinstance(event, CallbackQuery):
             return
         if getattr(event, "video", None) or getattr(event, "video_note", None):
@@ -501,6 +557,21 @@ def create_router(
         if not await _admin_only(message):
             return
         await message.answer(await recent_failures(db), parse_mode="HTML")
+
+    @router.message(Command("users"))
+    async def cmd_users(message: Message) -> None:
+        """Admin: who uses the bot, by @username or name. `/users 50`, `/users top`, `/users ali`."""
+        if not await _admin_only(message):
+            return
+        parts = (message.text or "").split(maxsplit=1)
+        query = parse_users_args(parts[1] if len(parts) > 1 else None)
+        rows = await list_users(db, query)
+        if message.bot is not None and await fill_missing_profiles(db, message.bot, rows):
+            rows = await list_users(db, query)
+        total_rows = await db.fetch_all("SELECT COUNT(*) AS n FROM users;")
+        total = int(total_rows[0]["n"]) if total_rows else len(rows)
+        for chunk in format_users(rows, query, total):
+            await message.answer(chunk, parse_mode="HTML")
 
     @router.message(Command("ai"))
     async def cmd_ai(message: Message) -> None:

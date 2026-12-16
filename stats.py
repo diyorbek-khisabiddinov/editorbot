@@ -117,6 +117,7 @@ class StatsReport:
     all_time_jobs: int = 0
     all_time_done: int = 0
     events_since: float | None = None
+    top_users: list = field(default_factory=list)  # (label, videos) for the period, most first
 
 
 async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> StatsReport:
@@ -194,7 +195,131 @@ async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> S
 
     for row in await db.fetch_all("SELECT lang, COUNT(*) AS n FROM user_lang GROUP BY lang;"):
         r.ui_langs[str(row["lang"])] = int(row["n"])
+
+    for row in await db.fetch_all(
+        "SELECT j.user_id, COUNT(*) AS n, u.username, u.first_name, u.last_name FROM jobs j "
+        "LEFT JOIN users u ON u.user_id = j.user_id WHERE j.created_at >= ? "
+        "AND COALESCE(j.error_message, '') NOT LIKE '%cancelled by user%' "
+        "GROUP BY j.user_id ORDER BY n DESC, MAX(j.created_at) DESC LIMIT 5;",
+        (since,),
+    ):
+        r.top_users.append((user_label(row), int(row["n"])))
     return r
+
+
+def user_label(row) -> str:  # type: ignore[no-untyped-def]
+    """@username, else the Telegram name, else the id. Already HTML-escaped."""
+    keys = row.keys() if hasattr(row, "keys") else row
+    get = (lambda k: row[k] if k in keys else None)
+    username = get("username")
+    if username:
+        return "@" + html.escape(str(username))
+    name = " ".join(str(x) for x in (get("first_name"), get("last_name")) if x)
+    if name:
+        return html.escape(name)
+    return f"id {int(row['user_id'])}"
+
+
+USERS_DEFAULT = 20
+USERS_MAX = 200
+
+
+@dataclass
+class UsersQuery:
+    limit: int = USERS_DEFAULT
+    order: str = "recent"  # recent | top | new
+    search: str | None = None
+
+
+def parse_users_args(arg: str | None) -> UsersQuery:
+    """`/users`, `/users 50`, `/users top`, `/users new 30`, `/users @name` or `/users ali`."""
+    q = UsersQuery()
+    words: list[str] = []
+    for word in (arg or "").split():
+        low = word.lower()
+        if low.isdigit() and int(low) <= 1000:
+            q.limit = max(1, min(USERS_MAX, int(low)))
+        elif low in ("top", "faol", "eng"):
+            q.order = "top"
+        elif low in ("new", "yangi"):
+            q.order = "new"
+        else:
+            words.append(word)
+    if words:
+        q.search = " ".join(words).lstrip("@")[:64] or None
+    return q
+
+
+async def list_users(db: JobDatabase, q: UsersQuery) -> list:
+    """Users with names, first/last seen and how many videos they sent (cancelled ones not counted)."""
+    order = {
+        "recent": "u.last_seen DESC",
+        "new": "u.first_seen DESC",
+        "top": "videos DESC, u.last_seen DESC",
+    }[q.order]
+    where, params = "", []
+    if q.search:
+        if q.search.isdigit():
+            where = "WHERE u.user_id = ?"
+            params.append(int(q.search))
+        else:
+            like = f"%{q.search}%"
+            where = ("WHERE u.username LIKE ? OR u.first_name LIKE ? OR u.last_name LIKE ? "
+                     "OR (COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) LIKE ?")
+            params += [like, like, like, like]
+    sql = (
+        "SELECT u.user_id, u.username, u.first_name, u.last_name, u.first_seen, u.last_seen, "
+        "u.profile_checked, "
+        "COALESCE(SUM(CASE WHEN j.id IS NOT NULL AND COALESCE(j.error_message, '') "
+        "NOT LIKE '%cancelled by user%' THEN 1 ELSE 0 END), 0) AS videos, "
+        "COALESCE(SUM(j.status = 'done'), 0) AS done "
+        f"FROM users u LEFT JOIN jobs j ON j.user_id = u.user_id {where} "
+        f"GROUP BY u.user_id ORDER BY {order} LIMIT ?;"
+    )
+    params.append(q.limit)
+    return await db.fetch_all(sql, tuple(params))
+
+
+def _day(ts: float | None, with_time: bool = False) -> str:
+    if not ts:
+        return "—"
+    return time.strftime("%d.%m.%y %H:%M" if with_time else "%d.%m.%y", time.localtime(float(ts)))
+
+
+def format_users(rows: list, q: UsersQuery, total: int, limit_chars: int = 3900) -> list[str]:
+    """Telegram messages (each under 4096 chars) listing the users, numbered."""
+    titles = {"recent": "oxirgi faollik bo'yicha", "new": "yangilari birinchi", "top": "eng ko'p video"}
+    head = f"👥 <b>Foydalanuvchilar</b> · {len(rows)} / {total} · {titles[q.order]}"
+    if q.search:
+        head = f"🔎 <b>«{html.escape(q.search)}»</b> · {len(rows)} ta topildi"
+    if not rows:
+        return [head + "\n\nHech kim topilmadi."]
+    lines: list[str] = []
+    for i, row in enumerate(rows, 1):
+        label = user_label(row)
+        name = " ".join(str(x) for x in (row["first_name"], row["last_name"]) if x)
+        extra = f" · {html.escape(name)}" if row["username"] and name else ""
+        lines.append(
+            f"{i}. <b>{label}</b>{extra} · <code>{int(row['user_id'])}</code>\n"
+            f"   🎬 {int(row['videos'])} (✅ {int(row['done'])}) · kelgan {_day(row['first_seen'])}"
+            f" · oxirgi {_day(row['last_seen'], True)}"
+        )
+    foot = "\n/users 50 · /users top · /users new · /users ism"
+    messages: list[str] = []
+    current = head
+    for line in lines:
+        if len(current) + len(line) + 2 > limit_chars:
+            messages.append(current)
+            current = line
+        else:
+            current += "\n\n" + line
+    if len(current) + len(foot) > limit_chars:
+        messages.append(current)
+        current = foot.strip()
+    else:
+        current += "\n" + foot
+    messages.append(current)
+    return messages
 
 
 def format_report(r: StatsReport, now: float | None = None) -> str:
@@ -212,6 +337,9 @@ def format_report(r: StatsReport, now: float | None = None) -> str:
     ]
     if r.sub_blocked_users:
         lines.append(f"• Kanalga obuna bo'lmay to'xtaganlar: {r.sub_blocked_users}")
+    if r.top_users:
+        lines.append("• Eng ko'p video: " + " · ".join(f"{name} {n}" for name, n in r.top_users))
+        lines.append("• Ro'yxat: /users")
     lines += [
         "",
         f"🎬 <b>Videolar: {sent}</b>",
@@ -250,7 +378,7 @@ def format_report(r: StatsReport, now: float | None = None) -> str:
     ]
     if r.events_since is None or r.events_since > now - d * DAY + 3600:
         lines += ["", "ℹ️ So'rovlar va faollik shu yangilanishdan beri hisoblanyapti."]
-    lines.append("\n/stats 1 · /stats 30 · /fails")
+    lines.append("\n/stats 1 · /stats 30 · /fails · /users")
     return "\n".join(lines)
 
 
