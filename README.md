@@ -152,6 +152,44 @@ If the check cannot be made (bot not an admin, wrong channel name), users are le
 locked out, and admins get one alert per hour. `ADMIN_IDS` never have to subscribe. Leave
 `REQUIRED_CHANNEL` empty to turn the check off.
 
+## Link orqali yuklash (Instagram, TikTok, YouTube...)
+
+Send the bot a link to a Reel, TikTok, YouTube Short, X/Twitter, Facebook, Threads, VK, Pinterest,
+Reddit or Likee video and it sends the video back. A "✂️ Montaj qilish" button under it opens the
+usual editing panel, so a downloaded video is edited only when the user chooses to.
+
+- Downloads use [yt-dlp](https://github.com/yt-dlp/yt-dlp) on their own small queue
+  (`LINK_CONCURRENCY=1`), at low CPU priority, never in the editing queue, so editing is not slowed.
+- Limits: one link at a time per user, `LINK_USER_HOURLY_LIMIT` per hour (admins have none),
+  `LINK_MAX_DURATION_SEC` (10 min) and `LINK_MAX_PENDING` links waiting.
+- A video Telegram cannot play or that is over Telegram's upload limit (50 MB without a local Bot
+  API server) is re-encoded to H.264 and compressed to fit. The same link is resent from
+  Telegram's copy for 72 hours without downloading it again.
+- Only links to the sites above are fetched (no other addresses, no local network).
+- Each failure gets a clear message (private, deleted, too long, site asks for login...).
+  `/stats` shows a "📥 Linklar" block, and admins are told when a site keeps failing.
+
+**Instagram, honestly:** Instagram often refuses downloads without login, more so after many
+downloads from one IP. The bot then tries again with cookies and as a real browser, but to make
+it steady give it cookies of a **spare** Instagram account (not your main one; it can get limited):
+
+1. In a browser, log in to the spare account and install an extension that exports `cookies.txt`
+   in Netscape format (for example "Get cookies.txt LOCALLY").
+2. Export the cookies for instagram.com to a file, e.g. `data/instagram_cookies.txt`.
+3. In `.env`: `INSTAGRAM_COOKIES_FILE=data/instagram_cookies.txt`, then restart the bot.
+
+Cookies expire after some weeks; when admins get "Instagram ... login" alerts, export them again.
+TikTok usually works without cookies. YouTube may also need [deno](https://deno.com) installed
+(`/ytdlp` shows whether it is found).
+
+**Keeping yt-dlp current.** Sites change and old yt-dlp versions stop working, so update it about
+once a month: `python -m pip install -U "yt-dlp[default,curl-cffi]"`, or send the bot `/ytdlp update`
+(admins only). `/ytdlp` shows the version, cookies and the last errors. The bot warns admins when
+yt-dlp is older than `YTDLP_MAX_AGE_DAYS`; `YTDLP_AUTO_UPDATE=1` makes it update by itself daily.
+
+Code: `downloader.py` (yt-dlp, retries, compressing, queue) and `link_bot.py` (Telegram handlers).
+Set `LINK_DOWNLOADS=0` to turn the feature off.
+
 ## Large Videos (no 20 MB limit)
 
 The bot itself limits only the video length (`MAX_DURATION_SEC`, 2:00 by default). Telegram's

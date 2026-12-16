@@ -58,6 +58,8 @@ from styles import (
     get_preset,
 )
 from worker import JobWorker
+from downloader import LinkDownloader, cleanup_stale_link_dirs
+from link_bot import EDIT_CALLBACK, create_link_router, link_report, ytdlp_maintenance
 
 logger = logging.getLogger(__name__)
 
@@ -493,7 +495,11 @@ def create_router(
         parts = (message.text or "").split(maxsplit=1)
         days = parse_days(parts[1] if len(parts) > 1 else None)
         report = await collect(db, days)
-        await message.answer(format_report(report)[:4000], parse_mode="HTML")
+        text = format_report(report)
+        links = await link_report(db, days)
+        if links:
+            text = f"{text}\n\n{links}"
+        await message.answer(text[:4000], parse_mode="HTML")
 
     @router.message(Command("fails"))
     async def cmd_fails(message: Message) -> None:
@@ -514,25 +520,36 @@ def create_router(
     async def handle_video(message: Message) -> None:
         if message.from_user is None:
             return
-        _prune_pending()
-        user_id = message.from_user.id
-        lang = await _lang(message.from_user)
-
         media = message.video or message.video_note or message.document
         if media is None:
             return
+        media_kind = "video" if message.video else "video_note" if message.video_note else "document"
+        await _log(message.from_user.id, "video_in", media_kind)
+
+        await _offer_edit(
+            user=message.from_user,
+            chat_id=message.chat.id,
+            media=media,
+            media_kind=media_kind,
+            caption=message.caption,
+            reply=message.reply,
+        )
+
+    async def _offer_edit(*, user: User, chat_id: int, media, media_kind: str, caption: str | None, reply) -> None:  # type: ignore[no-untyped-def]
+        """Check limits, then show the settings panel (or queue at once for a preset caption)."""
+        _prune_pending()
+        user_id = user.id
+        lang = await _lang(user)
         file_size = int(getattr(media, "file_size", 0) or 0)
         duration = float(getattr(media, "duration", 0) or 0.0)
-        media_kind = "video" if message.video else "video_note" if message.video_note else "document"
-        await _log(user_id, "video_in", media_kind)
 
         if file_size > settings.max_file_bytes:
             await _log(user_id, "reject", "too_big")
-            await message.reply(t(lang, "too_big", size=file_size / (1024 * 1024), max_mb=settings.max_file_mb))
+            await reply(t(lang, "too_big", size=file_size / (1024 * 1024), max_mb=settings.max_file_mb))
             return
         if duration > settings.duration_limit_with_grace:
             await _log(user_id, "reject", "too_long")
-            await message.reply(t(lang, "too_long", dur=fmt_dur(duration), max_dur=fmt_dur(settings.max_duration_sec)))
+            await reply(t(lang, "too_long", dur=fmt_dur(duration), max_dur=fmt_dur(settings.max_duration_sec)))
             return
 
         check = await db.check_enqueue_allowed(
@@ -540,18 +557,18 @@ def create_router(
             max_queue_size=settings.max_queue_size,
             user_max_active_jobs=settings.user_max_active_jobs,
             user_hourly_limit=settings.user_hourly_limit,
-            unlimited=settings.is_unlimited(user_id, message.from_user.username)
+            unlimited=settings.is_unlimited(user_id, user.username)
             or user_id in settings.admin_ids,
         )
         if not check.allowed:
             await _log(user_id, "reject", check.reason)
-            await message.reply(_format_rejection(check, settings, lang))
+            await reply(_format_rejection(check, settings, lang))
             return
 
         options = await _user_options(user_id)
         item = PendingSelection(
             user_id=user_id,
-            chat_id=message.chat.id,
+            chat_id=chat_id,
             file_id=media.file_id,
             file_unique_id=media.file_unique_id,
             file_size_bytes=file_size,
@@ -563,12 +580,12 @@ def create_router(
         )
 
         # Shortcut: caption with a preset key (e.g. "reels_dynamic") starts immediately.
-        caption_key = (message.caption or "").strip().lower()
+        caption_key = (caption or "").strip().lower()
         if caption_key in PRESETS:
             item.options = dataclasses.replace(
                 PRESETS[caption_key].options, language=options.language, highlight=options.highlight
             )
-            status = await message.reply(t(lang, "queuing"))
+            status = await reply(t(lang, "queuing"))
             job_id, position = await _enqueue(item, status.message_id)
             await status.edit_text(
                 t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)),
@@ -579,7 +596,28 @@ def create_router(
         token = secrets.token_urlsafe(6)
         pending[token] = item
         text, markup = render_panel(token, item, has_ai=has_ai)
-        await message.reply(text, parse_mode="HTML", reply_markup=markup)
+        await reply(text, parse_mode="HTML", reply_markup=markup)
+
+    @router.callback_query(F.data.startswith(EDIT_CALLBACK))
+    async def handle_link_edit(callback: CallbackQuery) -> None:
+        """The ✂️ button under a video downloaded from a link: the usual settings panel for it."""
+        owner = (callback.data or "")[len(EDIT_CALLBACK):]
+        user = callback.from_user
+        lang = await _lang(user)
+        if owner != str(user.id):
+            await callback.answer(t(lang, "err.not_yours"), show_alert=True)
+            return
+        msg = callback.message
+        video = getattr(msg, "video", None) if isinstance(msg, Message) else None
+        if video is None:
+            await callback.answer(t(lang, "err.expired"), show_alert=True)
+            return
+        await callback.answer()
+        await _log(user.id, "link_edit")
+        await _log(user.id, "video_in", "link")
+        await _offer_edit(
+            user=user, chat_id=msg.chat.id, media=video, media_kind="video", caption=None, reply=msg.reply
+        )
 
     async def _get_item(callback: CallbackQuery, token: str) -> PendingSelection | None:
         item = pending.get(token)
@@ -811,6 +849,7 @@ async def main() -> None:
         settings.admin_ids, settings.admin_usernames, db.pin_admin, await db.get_pinned_admins()
     )
 
+    cleanup_stale_link_dirs(settings.tmp_dir)
     ai = AiRouter(settings.ai)
     editor = VideoEditor(settings=settings, ai=ai)
 
@@ -841,6 +880,19 @@ async def main() -> None:
             "⚠️ Some FFmpeg filters do not work on this PC; videos are still edited without them:\n"
             + "\n".join(ffmpeg_problems)
         )
+    links = LinkDownloader(
+        settings.links,
+        tmp_dir=settings.tmp_dir,
+        max_upload_bytes=settings.max_output_mb * 1024 * 1024,
+        ffmpeg_bin=settings.ffmpeg_bin,
+        ffprobe_bin=settings.ffprobe_bin,
+        notify=notify_admins,
+    )
+    if settings.links.enabled:
+        await links.check_version()
+        problem = links.version_problem()
+        if problem:
+            await notify_admins("⚠️ " + problem)
     if ai.providers and settings.ai.check_models:
         # Catch retired or misspelled models now instead of failing silently on every video.
         await ai.verify_models()
@@ -865,6 +917,9 @@ async def main() -> None:
         dp.include_router(create_subscription_router(db))
 
     dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai))
+    if settings.links.enabled:
+        # After the main router: commands and videos go there first; a link is never an edit job.
+        dp.include_router(create_link_router(db=db, settings=settings, downloader=links))
 
     await set_bot_commands(bot)
 
@@ -872,6 +927,11 @@ async def main() -> None:
     daily_task = (
         asyncio.create_task(daily_summary(db, notify_admins, settings.stats_daily_hour), name="daily-stats")
         if 0 <= settings.stats_daily_hour <= 23
+        else None
+    )
+    links_task = (
+        asyncio.create_task(ytdlp_maintenance(links, notify_admins), name="ytdlp-check")
+        if settings.links.enabled
         else None
     )
     if not settings.bot_api_url:
@@ -889,6 +949,8 @@ async def main() -> None:
         logger.info("Shutting down bot and worker...")
         if daily_task is not None:
             daily_task.cancel()
+        if links_task is not None:
+            links_task.cancel()
         worker.stop()
         try:
             await asyncio.wait_for(worker_task, timeout=15.0)
