@@ -82,12 +82,64 @@ class SoundTests(unittest.TestCase):
         chain = audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats)
         self.assertIn("dynaudnorm", chain)
         self.assertIn("deesser", chain)
-        self.assertIn("measured_I=-23.41", chain)
-        self.assertIn("linear=true", chain)
+        self.assertIn("equalizer=f=3300", chain)  # voice presence EQ
+        # measured -23.41 LUFS -> one fixed +9.41 dB gain and a true-peak limiter (no pumping)
+        self.assertIn("volume=9.41dB,aresample=192000,alimiter=limit=0.794", chain)
+        self.assertTrue(chain.startswith("afade=t=in:d=0.03,"))
+        self.assertNotIn("loudnorm", chain)
         self.assertTrue(chain.endswith("aresample=48000"))
         # audio clean-up off: loudness only, as before
         plain = audio_post_chain(EditOptions(audio_fix=False))
         self.assertEqual(plain, "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000")
+
+    def test_final_stage_falls_back_and_caps_gain(self) -> None:
+        stats = parse_loudnorm_stats(LOUDNORM_STDERR)
+        assert stats is not None
+        try:
+            # FFmpeg without alimiter: the measured, linear loudnorm as before
+            editor.set_unusable_filters({"alimiter", "voice_eq"})
+            chain = audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats)
+            self.assertIn("measured_I=-23.41", chain)
+            self.assertIn("linear=true", chain)
+            self.assertNotIn("equalizer", chain)
+        finally:
+            editor.set_unusable_filters(set())
+        # a near-silent recording is not blasted up by more than MAX_GAIN_DB
+        quiet = dict(stats, input_i=-60.0)
+        chain = audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=quiet)
+        self.assertIn(f"volume={editor.MAX_GAIN_DB:.2f}dB", chain)
+        # an already loud one is turned down, never clipped
+        loud = dict(stats, input_i=-8.0)
+        self.assertIn("volume=-6.00dB", audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=loud))
+
+    @unittest.skipUnless(HAS_FFMPEG, "ffmpeg not installed")
+    def test_loud_voice_never_clips(self) -> None:
+        """Real FFmpeg: a loud voice with sharp peaks comes out at about -14 LUFS with true peaks
+        under -1 dBFS after AAC encoding."""
+        editor.probe_audio_filters("ffmpeg")
+        if not editor.filter_usable("alimiter"):
+            self.skipTest("this FFmpeg has no alimiter")
+        with tempfile.TemporaryDirectory() as tmp:
+            src, out = Path(tmp) / "in.wav", Path(tmp) / "out.m4a"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                            ("aevalsrc='0.3*(sin(2*PI*150*t)+0.6*sin(2*PI*300*t+1)+0.3*sin(2*PI*2900*t))"
+                             "*(0.5+0.5*sin(2*PI*3*t))*between(mod(t\\,2.3)\\,0\\,1.7)':s=48000:d=8"),
+                            str(src)], check=True)
+            m = audio_post_chain(EditOptions(), noise_floor_db=-60.0, measure=True)
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-af", m, "-f", "null", "-"],
+                               capture_output=True, text=True, check=True)
+            stats = parse_loudnorm_stats(r.stderr)
+            assert stats is not None
+            chain = audio_post_chain(EditOptions(), noise_floor_db=-60.0, loudness=stats)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", chain,
+                            "-c:a", "aac", "-b:a", "160k", str(out)], check=True)
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(out), "-af", "ebur128=peak=true",
+                                "-f", "null", "-"], capture_output=True, text=True, check=True)
+            summary = r.stderr[r.stderr.rfind("Summary"):]
+            lufs = float(summary.split("I:")[1].split("LUFS")[0])
+            peak = float(summary.split("Peak:")[1].split("dBFS")[0])
+            self.assertLess(abs(lufs - editor.LOUDNESS_I), 2.0)
+            self.assertLess(peak, -1.0)
 
     def test_loudnorm_parse_rejects_silence_and_junk(self) -> None:
         self.assertIsNone(parse_loudnorm_stats("no json here"))
@@ -302,7 +354,7 @@ class RenderSafetyTests(unittest.TestCase):
         self.assertEqual(len(graphs), 2)
         self.assertIn("eq=contrast", graphs[0])
         self.assertNotIn("eq=contrast", graphs[1])  # safe mode: no colour, no zoom
-        self.assertIn("linear=true", graphs[1])  # loudness was measured first
+        self.assertIn("alimiter", graphs[1])  # loudness was measured first: fixed gain + limiter
 
     def test_oversized_output_is_reencoded_under_the_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

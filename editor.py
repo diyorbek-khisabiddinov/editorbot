@@ -35,8 +35,8 @@ from pathlib import Path
 from typing import Any
 
 from config import Settings
-from ai_router import AiRouter, cache_key
-from ai_tasks import edit_transcript, transcribe_via_api
+from ai_router import AiRouter, cache_key, fit_language
+from ai_tasks import GAP_TEXT, EditPlan, edit_transcript, listen_windows, transcribe_via_api
 from styles import CaptionStyle, CutProfile, EditOptions
 from textfit import fit_font_size
 
@@ -1231,7 +1231,8 @@ def _transcribe_sync(
         # Russian and Uzbek is not forced into the language of the first 30 seconds.
         multilingual=language is None,
     )
-    detected = language or getattr(info, "language", None)
+    heard = getattr(info, "language", None)
+    detected = language or fit_language(heard, settings.ai.auto_languages) or heard
     words: list[Word] = []
     segs: list[tuple[float, float, str]] = []
     for seg in segments:
@@ -1263,6 +1264,7 @@ class Sentence:
     start: float
     end: float
     words: tuple[Word, ...]
+    gap: bool = False  # speech that recognition missed; the audio-hearing model writes its words
 
     @property
     def text(self) -> str:
@@ -1289,6 +1291,57 @@ def split_sentences(words: list[Word], max_gap: float = 0.7, max_words: int = 40
     if cur:
         out.append(Sentence(cur[0].start, cur[-1].end, tuple(cur)))
     return out
+
+
+def find_missed_speech(
+    speech: list[tuple[float, float]],
+    words: list[Word],
+    *,
+    min_len: float = 1.0,
+    pad: float = 0.15,
+    max_gaps: int = 40,
+) -> list[tuple[float, float]]:
+    """Stretches of real speech (VAD) that no recognised word covers.
+
+    Speech-to-text drops segments it is unsure of (often whole Kazakh or Uzbek phrases, or
+    a phrase in a second language), and those would never get captions. These stretches are
+    sent to the model that hears the audio, which writes what is said there. Shorter blobs
+    are left alone: they are usually fillers ("eee", "mmm") that are cut anyway.
+    """
+    merged = _merge_overlapping(sorted(speech), gap=0.3)
+    covered = _merge_overlapping(sorted((w.start - pad, w.end + pad) for w in words))
+    out: list[tuple[float, float]] = []
+    for s, e in merged:
+        for gs, ge in subtract_spans([(s, e)], covered):
+            if ge - gs >= min_len:
+                out.append((round(gs, 3), round(ge, 3)))
+    if len(out) > max_gaps:  # recognition basically failed: keep the longest stretches
+        out = sorted(sorted(out, key=lambda x: x[1] - x[0], reverse=True)[:max_gaps])
+    return out
+
+
+def gap_sentences(gaps: list[tuple[float, float]]) -> list[Sentence]:
+    return [Sentence(s, e, (Word(s, e, GAP_TEXT),), gap=True) for s, e in gaps]
+
+
+def spread_words(text: str, start: float, end: float) -> list[Word]:
+    """Timed words for a line that has no recognised words: spread over the span by length."""
+    toks = [t for t in text.split() if t.strip(" .…")]
+    if not toks or end <= start:
+        return []
+    weights = [max(1, len(t)) for t in toks]
+    total = float(sum(weights))
+    out: list[Word] = []
+    t = start
+    for tok, wgt in zip(toks, weights):
+        dur = (end - start) * wgt / total
+        out.append(Word(t, t + dur, tok))
+        t += dur
+    return out
+
+
+def _is_gap_text(text: str | None) -> bool:
+    return not text or not text.strip(" .…-")
 
 
 def _norm_tokens(text: str) -> list[str]:
@@ -1506,6 +1559,19 @@ HIGHPASS = "highpass=f=70"
 DE_ESSER = "deesser=i=0.3:m=0.5:f=0.5"
 SPEECH_LEVELLER = "dynaudnorm=f=300:g=15:p=0.9:m=6:s=0"
 COMPRESSOR = "acompressor=threshold=-20dB:ratio=3:attack=5:release=150:makeup=2"
+# Broadcast-style voice EQ, gentle so it suits any voice: less "boxy" low-mids (phone rooms),
+# a little presence where consonants live (clearer words), a touch of air on top.
+VOICE_EQ = "equalizer=f=250:t=q:w=1.1:g=-2,equalizer=f=3300:t=q:w=1.3:g=2,treble=g=1.5:f=9500"
+# Final stage: one fixed gain to the target loudness plus a peak limiter. Unlike loudnorm,
+# which falls back to "breathing" dynamic gain when a peak would go over, this never pumps.
+# For recognition only (never heard by viewers): rumble cut, quiet speech evened out.
+RECOGNITION_FILTER = "highpass=f=70,dynaudnorm=f=250:g=15:p=0.9:m=5:s=0"
+START_FADE = "afade=t=in:d=0.03"
+LOUDNESS_I = -14.0
+# The limiter runs at 4x the sample rate so it also catches peaks between samples (true
+# peaks) that would otherwise clip after AAC encoding; -2 dBFS leaves room for the codec.
+PEAK_LIMIT = "aresample=192000,alimiter=limit=0.794:attack=1:release=50:level=false"
+MAX_GAIN_DB = 24.0
 
 
 # ---------------------------------------------------------------------------
@@ -1536,6 +1602,8 @@ def _filter_tests(rnn_model: Path | None) -> dict[str, str]:
         "acompressor": COMPRESSOR,
         "deesser": DE_ESSER,
         "loudnorm": f"loudnorm={LOUDNESS_TARGET}:LRA=9",
+        "voice_eq": VOICE_EQ,
+        "alimiter": f"volume=3dB,{PEAK_LIMIT}",
     }
     if rnn_model is not None:
         tests["arnndn"] = f"aresample=48000,arnndn=m='{_filter_path(str(rnn_model))}':mix=0.95"
@@ -1630,12 +1698,18 @@ def audio_post_chain(
         return "aresample=48000"
     lra = 9 if options.audio_fix else 11
     chain: list[str] = []
+    if options.audio_fix and level == "full":
+        # 30 ms fade at the very start: a voice that starts on the first sample would hit the
+        # leveller and limiter at full gain, and the clipped edge overshoots in the AAC encoder.
+        chain.append(START_FADE)
     if options.audio_fix and filter_usable("highpass"):
         chain.append(HIGHPASS)
     if options.audio_fix and level == "full":
         dn = denoise_filter(noise_floor_db)
         if dn:
             chain.append(dn)
+        if filter_usable("voice_eq"):
+            chain.append(VOICE_EQ)
         # Speech leveller: a sentence said away from the mic comes up to the level of the rest
         # (4.5 s window, at most +15 dB, so pauses and breaths are not pumped up).
         if filter_usable("dynaudnorm"):
@@ -1645,7 +1719,10 @@ def audio_post_chain(
         # Compression lifts harsh "s"/"sh"; tame them gently.
         if filter_usable("deesser"):
             chain.append(DE_ESSER)
-    if normalize and filter_usable("loudnorm"):
+    if normalize and loudness and not measure and level == "full" and filter_usable("alimiter"):
+        gain = min(MAX_GAIN_DB, LOUDNESS_I - loudness["input_i"])
+        chain.append(f"volume={gain:.2f}dB,{PEAK_LIMIT}")
+    elif normalize and filter_usable("loudnorm"):
         norm = f"loudnorm={LOUDNESS_TARGET}:LRA={lra}"
         if measure:
             norm += ":print_format=json"
@@ -1879,7 +1956,8 @@ class VideoEditor:
             if payload is not None:
                 t = transcript_from_api(payload, language)
                 if t.words:
-                    await self.ai.cache.set(ckey, _transcript_to_cache(t))
+                    if payload.get("stt_best", True):  # keep only the best service's transcript
+                        await self.ai.cache.set(ckey, _transcript_to_cache(t))
                     return t
             logger.info("API transcription unavailable; using local faster-whisper.")
             ckey = cache_key(
@@ -1901,62 +1979,167 @@ class VideoEditor:
             await self.ai.cache.set(ckey, _transcript_to_cache(t))
         return t
 
-    async def _listen_audio(self, audio_wav: Path | None, duration: float, job_dir: Path) -> tuple[bytes, str] | None:
-        """Small mono MP3 of the speech for a model that hears audio (tokens are per second,
-        so the size only matters for upload). None when no such model is set or it is too long."""
+    async def _recognition_audio(self, audio_wav: Path, job_dir: Path) -> Path:
+        """A copy of the speech that is easier to recognise: rumble below 70 Hz cut and quiet
+        sentences (said away from the mic, at the end of a breath) brought up to the level of
+        the rest, at most +14 dB so pauses stay quiet. Same timeline, so word times hold.
+        Any problem -> the raw track, never an error."""
+        if not (filter_usable("highpass") and filter_usable("dynaudnorm")):
+            return audio_wav
+        out = job_dir / "voice.wav"
+        rc, _out, err = await _run_subprocess(
+            [self.settings.ffmpeg_bin, "-y", "-i", str(audio_wav), "-af", RECOGNITION_FILTER,
+             "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le", str(out)]
+        )
+        if rc != 0 or not out.exists() or out.stat().st_size <= 44:
+            logger.warning("Could not prepare audio for recognition; using it as is: %s", err.strip()[-200:])
+            return audio_wav
+        return out
+
+    def _can_listen(self, audio_wav: Path | None, duration: float) -> bool:
         if audio_wav is None or not self.ai.enabled("listen"):
-            return None
+            return False
         if duration > self.settings.ai_listen_max_min * 60:
             logger.info("Audio check skipped: %.0f min is over AI_LISTEN_MAX_MIN.", duration / 60)
-            return None
-        mp3 = job_dir / "listen.mp3"
-        rc, _out, err = await _run_subprocess(
-            [self.settings.ffmpeg_bin, "-y", "-i", str(audio_wav), "-ac", "1", "-ar", "16000",
-             "-c:a", "libmp3lame", "-b:a", "32k", str(mp3)]
-        )
+            return False
+        return True
+
+    async def _listen_audio(
+        self, audio_wav: Path, job_dir: Path, start: float = 0.0, end: float | None = None, name: str = "listen.mp3"
+    ) -> tuple[bytes, str] | None:
+        """Small mono MP3 of the speech (or of one stretch of it) for a model that hears audio.
+        Tokens are per second, so the size only matters for upload."""
+        mp3 = job_dir / name
+        cmd = [self.settings.ffmpeg_bin, "-y"]
+        if start > 0:
+            cmd += ["-ss", f"{start:.3f}"]
+        cmd += ["-i", str(audio_wav)]
+        if end is not None:
+            cmd += ["-t", f"{max(0.5, end - start):.3f}"]
+        # The audio check bills by seconds, not bytes: a cleaner 64k copy costs nothing extra
+        # and keeps consonants (s/sh/ch, Kazakh қ ғ) distinct.
+        cmd += ["-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "64k", str(mp3)]
+        rc, _out, err = await _run_subprocess(cmd)
         if rc != 0 or not mp3.exists():
             logger.warning("Could not prepare audio for the AI check: %s", err.strip()[-200:])
             return None
         return mp3.read_bytes(), "mp3"
 
+    async def _listen_plan(
+        self, sentences: list[Sentence], language: str | None, *, cut: bool, hook: bool,
+        audio_wav: Path, job_dir: Path,
+    ) -> EditPlan:
+        """Every subtitle line checked by a model that hears the recording.
+
+        Short videos: one request for everything. Longer ones: the audio is checked in windows
+        of about AI_LISTEN_WINDOW_SEC (fewer misheard words, no answer cut at the output
+        limit), then one cheap text request decides cuts and the hook from the corrected lines.
+        """
+        texts = [s.text for s in sentences]
+        times = [(s.start, s.end) for s in sentences]
+        vocab = self.settings.stt_vocabulary
+        windows = listen_windows(times, self.settings.ai_listen_window_sec)
+        if len(windows) <= 1:
+            audio = await self._listen_audio(audio_wav, job_dir)
+            if audio is None:
+                return EditPlan()
+            return await edit_transcript(
+                texts, language=language, ai=self.ai, cut=cut, fix=True, hook=hook,
+                times=times, audio=audio, vocabulary=vocab,
+            )
+        lines = list(texts)
+        langs: list[str | None] = [None] * len(texts)
+        heard_any = False
+        for k, win in enumerate(windows):
+            ws = max(0.0, times[win[0]][0] - 0.4)
+            we = times[win[-1]][1] + 0.4
+            audio = await self._listen_audio(audio_wav, job_dir, ws, we, name=f"listen{k}.mp3")
+            if audio is None:
+                continue
+            sub = await edit_transcript(
+                [texts[i] for i in win], language=language, ai=self.ai, cut=False, fix=True, hook=False,
+                times=[(times[i][0] - ws, times[i][1] - ws) for i in win], audio=audio, vocabulary=vocab,
+            )
+            if sub.lines is None:
+                logger.info("Audio check of part %d/%d failed; its lines keep the recognised text.",
+                            k + 1, len(windows))
+                continue
+            heard_any = True
+            for j, i in enumerate(win):
+                lines[i] = sub.lines[j]
+                if sub.langs:
+                    langs[i] = sub.langs[j]
+        if not heard_any:
+            return EditPlan()
+        plan = EditPlan(lines=lines, langs=langs, heard=True)
+        if cut or hook:
+            real = [i for i in range(len(lines)) if not _is_gap_text(lines[i])]
+            if real:
+                tp = await edit_transcript(
+                    [lines[i] for i in real], language=language, ai=self.ai, cut=cut, fix=False, hook=hook,
+                    vocabulary=vocab,
+                )
+                if tp.cut is not None:
+                    plan.cut = {real[j] for j in tp.cut if 0 <= j < len(real)}
+                plan.title, plan.caption = tp.title, tp.caption
+        return plan
+
     async def _ai_edit(
         self, sentences: list[Sentence], language: str | None, *, cut: bool, fix: bool, hook: bool,
-        audio: tuple[bytes, str] | None = None,
+        audio_wav: Path | None = None, job_dir: Path | None = None,
     ) -> tuple[set[int], list[list[Word]], str | None, str | None]:
         """One AI request for cuts + subtitle fixes + hook, with local fallbacks.
 
-        With `audio`, a model that hears the recording corrects every word (mixed languages
-        included); if that fails, the same request is made from the transcript text alone.
+        With `audio_wav`, a model that hears the recording corrects every word (mixed languages
+        included) and writes the speech that recognition missed (`Sentence.gap`); if that
+        fails, the same request is made from the transcript text alone (gaps then stay empty).
         Returns (sentence ids to remove, words of every sentence after text correction,
         hook title, post caption).
         """
         texts = [s.text for s in sentences]
-        plan = None
-        if audio is not None and fix:
-            plan = await edit_transcript(
-                texts, language=language, ai=self.ai, cut=cut, fix=fix, hook=hook,
-                times=[(s.start, s.end) for s in sentences], audio=audio,
-                vocabulary=self.settings.stt_vocabulary,
-            )
+        plan: EditPlan | None = None
+        if audio_wav is not None and job_dir is not None and fix:
+            plan = await self._listen_plan(sentences, language, cut=cut, hook=hook,
+                                           audio_wav=audio_wav, job_dir=job_dir)
             if plan.empty:
                 plan = None
         if plan is None:
-            plan = await edit_transcript(
-                texts, language=language, ai=self.ai, cut=cut, fix=fix, hook=hook,
+            real = [i for i, s in enumerate(sentences) if not s.gap]
+            sub = await edit_transcript(
+                [texts[i] for i in real], language=language, ai=self.ai, cut=cut, fix=fix, hook=hook,
                 vocabulary=self.settings.stt_vocabulary,
-            )
+            ) if real else EditPlan()
+            plan = EditPlan(title=sub.title, caption=sub.caption)
+            if sub.cut is not None:
+                plan.cut = {real[j] for j in sub.cut if 0 <= j < len(real)}
+            if sub.lines is not None:
+                plan.lines = list(texts)
+                plan.langs = [None] * len(texts)
+                for j, i in enumerate(real):
+                    plan.lines[i] = sub.lines[j]
+                    plan.langs[i] = sub.langs[j] if sub.langs else None
         remove: set[int] = set()
         if cut:
             remove = cap_removals(sentences, plan.cut if plan.cut is not None else find_retakes_local(sentences))
         fixed: list[list[Word]] = []
+        filled = 0
         for i, sent in enumerate(sentences):
-            ws = list(sent.words)
-            if plan.lines is not None and i not in remove and plan.lines[i] != sent.text:
-                ws = apply_text_corrections(ws, plan.lines[i])
-                lang = plan.langs[i] if plan.langs else language
-                if lang == "uz":  # Uzbek in Latin; Russian/Kazakh sentences keep Cyrillic
-                    ws = [w if looks_russian(w.text) else Word(w.start, w.end, uz_cyr_to_lat(w.text)) for w in ws]
+            line = plan.lines[i] if plan.lines is not None else None
+            lang = (plan.langs[i] if plan.langs else None) or language
+            if sent.gap:
+                ws = [] if i in remove or _is_gap_text(line) else spread_words(line or "", sent.start, sent.end)
+                filled += bool(ws)
+            else:
+                ws = list(sent.words)
+                if line is not None and i not in remove and line != sent.text:
+                    ws = apply_text_corrections(ws, line)
+                else:
+                    lang = None  # text unchanged: nothing to convert
+            if lang == "uz":  # Uzbek in Latin; Russian/Kazakh sentences keep Cyrillic
+                ws = [w if looks_russian(w.text) else Word(w.start, w.end, uz_cyr_to_lat(w.text)) for w in ws]
             fixed.append(ws)
+        if filled:
+            logger.info("Speech missed by recognition captioned from the audio check: %d stretch(es).", filled)
         return remove, fixed, plan.title, plan.caption
 
     async def _process_impl(
@@ -2001,10 +2184,14 @@ class VideoEditor:
             if rc != 0:
                 raise RuntimeError(f"Audio extraction failed: {err.strip()[-300:]}")
 
+            # Recognition hears an evened-out copy (quiet sentences brought up, rumble cut);
+            # the raw track stays for the speech map and the noise measurement.
+            voice_wav = await self._recognition_audio(audio_wav, job_dir)
+
             await self._report(progress, "transcribe", 0.0)
             lang_arg = None if options.language == "auto" else options.language
             lang_arg = lang_arg or self.settings.whisper_language
-            transcript = await self._transcribe(audio_wav, lang_arg, probe.duration_sec, progress)
+            transcript = await self._transcribe(voice_wav, lang_arg, probe.duration_sec, progress)
             language = transcript.language
             if not transcript.words:
                 notes.append("note.no_speech")  # still reframed and cleaned, just nothing to cut or caption
@@ -2023,6 +2210,7 @@ class VideoEditor:
             all_words = transcript.words
             if speech:
                 all_words = snap_words_to_speech(all_words, speech)
+            heard_words = list(all_words)  # every recognised word, before filler/retake removal
             cut_spans: list[tuple[float, float]] = []
             if options.fillers:
                 cut_spans += [(w.start - 0.03, w.end + 0.03) for w in all_words if is_filler(w.text)]
@@ -2049,17 +2237,24 @@ class VideoEditor:
             #    reads only the transcript text (never frames), sent once.
             want_cut = profile.enabled and options.smart_cut
             want_fix = style.mode != "none" or options.srt
-            if all_words and (want_cut or want_fix or options.hook):
-                sentences = split_sentences(all_words)
+            can_listen = want_fix and self._can_listen(audio_wav, probe.duration_sec)
+            gaps: list[tuple[float, float]] = []
+            if can_listen and speech:
+                gaps = find_missed_speech(speech, heard_words)
+                if gaps:
+                    logger.info("job_id=%d speech with no recognised words: %s", job_id,
+                                [(round(a, 1), round(b, 1)) for a, b in gaps])
+            if (all_words or gaps) and (want_cut or want_fix or options.hook):
+                sentences = sorted(split_sentences(all_words) + gap_sentences(gaps), key=lambda x: x.start)
                 try:
-                    listen = await self._listen_audio(audio_wav, probe.duration_sec, job_dir) if want_fix else None
                     remove, fixed_words, title, post_caption = await self._ai_edit(
-                        sentences, language, cut=want_cut, fix=want_fix, hook=options.hook, audio=listen
+                        sentences, language, cut=want_cut, fix=want_fix, hook=options.hook,
+                        audio_wav=voice_wav if can_listen else None, job_dir=job_dir,
                     )
                 except Exception:  # noqa: BLE001 - AI polish is optional: keep the video going
                     logger.exception("job_id=%d AI edit step failed; using the transcript as is.", job_id)
                     remove = cap_removals(sentences, find_retakes_local(sentences)) if want_cut else set()
-                    fixed_words = [list(s.words) for s in sentences]
+                    fixed_words = [[] if s.gap else list(s.words) for s in sentences]
                     title = post_caption = None
                 for i in sorted(remove):
                     sent = sentences[i]
@@ -2067,6 +2262,8 @@ class VideoEditor:
                     logger.info("job_id=%d drops sentence: %r", job_id, sent.text)
                 removed_sentences += len(remove)
                 all_words = [w for i, ws in enumerate(fixed_words) if i not in remove for w in ws]
+                if all_words and "note.no_speech" in notes:
+                    notes.remove("note.no_speech")  # recognition heard nothing, the audio check did
 
             if profile.enabled:
                 if speech is None:

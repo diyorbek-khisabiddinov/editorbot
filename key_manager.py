@@ -104,6 +104,11 @@ class KeyManager:
                 return state
         return None
 
+    def reset_cooldowns(self) -> None:
+        """Make every key usable again (after waiting out a short rate limit)."""
+        for state in self._states:
+            state.cooldown_until = 0.0
+
     def mark_cooldown(self, state: _KeyState, reason: str) -> None:
         state.cooldown_until = self._time_fn() + self._cooldown_sec
         state.total_failures += 1
