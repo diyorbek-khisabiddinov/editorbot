@@ -54,7 +54,7 @@ Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom`) can
   join date, `/users ali` or `/users @ali` searches by username or name, `/users 123456789`
   by id. `/stats` also shows the 5 users who sent the most videos.
 
-Anyone else who types `/stats`, `/fails`, `/users` or `/ai` gets no reply, as for an unknown command.
+Anyone else who types `/stats`, `/fails`, `/users`, `/ai`, `/update`, `/restart` or `/version` gets no reply, as for an unknown command.
 
 Set `STATS_DAILY_HOUR=21` to also get a short summary every day at 21:00.
 Telegram user ids, @usernames and first/last names, command names and message types are
@@ -95,6 +95,10 @@ editorbot/
 ├── ai_tasks.py       # AI jobs: cloud transcription, one-call edit/listen (cuts + word fixes + hook)
 ├── key_manager.py    # Per-provider API key rotation and shared error types
 ├── subscription.py   # Required channel subscription check (REQUIRED_CHANNEL)
+├── updater.py        # /update steps: git fetch/pull, pip, tests, rollback
+├── update_bot.py     # /update, /restart, /version admin commands and the after-restart report
+├── run.py            # Supervisor: restarts the bot after /update, /restart or a crash; rolls back
+├── start.bat / start.sh  # Start the bot through run.py (Windows / Linux, macOS)
 ├── fonts/            # Montserrat (SIL OFL) used for captions
 ├── models/           # YuNet face detector (MIT, OpenCV Zoo) for face-aware framing
 ├── config.py         # .env loader, Settings dataclass, rotating file + console logging
@@ -136,9 +140,36 @@ cp .env.example .env
 
 ## Running the Bot
 
+Start it through the supervisor, so it can be updated and restarted from Telegram:
+
 ```bash
-python bot.py
+./start.sh          # Linux / macOS
+start.bat           # Windows (or double-click it)
 ```
+
+Both run `run.py` with the project's `.venv` / `venv` Python if there is one. `python bot.py` still
+works, but then `/update` and `/restart` cannot bring the bot back after it exits.
+
+## Telegram'dan yangilash (/update)
+
+Bot `start.bat` yoki `./start.sh` orqali yoqilgan bo'lsa, admin uni telefondan yangilaydi:
+
+- `/update` — GitHub'da nima yangi borligini ko'rsatadi (commit nomlari) va "✅ Yangilash" tugmasini beradi.
+  Bosilganda bot hozirgi video tugashini kutadi (navbatdagilar yo'qolmaydi), `git pull` qiladi,
+  `requirements.txt` o'zgargan bo'lsa `pip install -r requirements.txt` qiladi, testlarni o'tkazadi
+  va qayta ishga tushib "✅ Yangilandi" deb yozadi.
+- Biror qadam o'tmasa (internet, pip, testlar), bot eski versiyada qoladi va sababini yozadi.
+  Testlar shu kompyuterda o'tmasa, "Testsiz yangilash" tugmasi chiqadi.
+- Yangi versiya ishga tushmasa yoki 30 soniya ichida yiqilsa, `run.py` avvalgi commit'ga qaytaradi,
+  eski versiyani yoqadi va adminga xatoni yuboradi.
+- Kompyuterda kuzatiladigan fayllar o'zgartirilgan bo'lsa (`git status`), bot yangilamaydi va qaysi
+  fayllar ekanini yozadi. `.env`, `data/`, `logs/` git'da yo'q, ular hech qachon o'zgarmaydi.
+- `/restart` — video tugashini kutib, botni qayta yoqadi. `/version` — hozirgi commit, Python va
+  bot `start.bat`/`start.sh` orqali yoqilganmi.
+- Bot qulab tushsa, `run.py` uni 5 soniyadan keyin qayta yoqadi (tez-tez qulasa, 5 daqiqagacha kutadi)
+  va keyingi ishga tushishda adminga oxirgi xato qatorlarini yuboradi. Ctrl+C ikkalasini ham to'xtatadi.
+
+Faqat `ADMIN_IDS` / `ADMIN_USERNAMES` adminlari ishlata oladi; boshqalarga bot javob bermaydi.
 
 Run unit tests:
 
@@ -228,7 +259,7 @@ Wants=network-online.target
 Type=simple
 User=ubuntu
 WorkingDirectory=/opt/editorbot
-ExecStart=/opt/editorbot/.venv/bin/python /opt/editorbot/bot.py
+ExecStart=/opt/editorbot/.venv/bin/python /opt/editorbot/run.py
 Restart=always
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1
@@ -247,7 +278,7 @@ sudo journalctl -u editorbot -f
 
 ### macOS (`launchd`)
 
-Create `~/Library/LaunchAgents/com.editorbot.plist` pointing `ProgramArguments` to `/path/to/.venv/bin/python` and `/path/to/bot.py` with `KeepAlive` set to `true`, then load it:
+Create `~/Library/LaunchAgents/com.editorbot.plist` pointing `ProgramArguments` to `/path/to/.venv/bin/python` and `/path/to/run.py` with `KeepAlive` set to `true`, then load it:
 
 ```bash
 launchctl load -w ~/Library/LaunchAgents/com.editorbot.plist
@@ -258,7 +289,7 @@ launchctl load -w ~/Library/LaunchAgents/com.editorbot.plist
 Using [NSSM](https://nssm.cc/):
 
 ```powershell
-nssm install editorbot C:\path\to\editorbot\.venv\Scripts\python.exe C:\path\to\editorbot\bot.py
+nssm install editorbot C:\path\to\editorbot\.venv\Scripts\python.exe C:\path\to\editorbot\run.py
 nssm set editorbot AppDirectory C:\path\to\editorbot
 nssm set editorbot AppRestartDelay 5000
 nssm start editorbot
