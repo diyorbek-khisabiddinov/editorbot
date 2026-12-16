@@ -254,7 +254,41 @@ wrong. The bot now:
    each sentence exactly as spoken, in the right language and script. Timing still comes from step 1,
    so captions stay in sync. Without a Gemini key, a text-only model fixes spelling instead;
 3. writes Uzbek in Latin but leaves Russian and Kazakh phrases in Cyrillic (no more Latin-transliterated
-   Russian).
+   Russian), and keeps Kazakh letters (ә ғ қ ң ө ұ ү һ і).
+
+**Every language, for free.** Whisper is weak on Kazakh and Uzbek (on FLEURS Kazakh large-v3 gets about
+31% of words wrong), and Flash-Lite hears them worse than full Flash. So:
+
+- the listen chain starts with full **Gemini Flash** (`gemini-3.6-flash`, then `gemini-3-flash-preview`), with
+  `gemini-3.5-flash-lite` as the fallback, all on Google AI Studio's free tier. A model your key has no free
+  quota for is skipped at its first answer (admins get one note), and a rate limit on one model no longer
+  blocks the same key for the others;
+- **speech that recognition missed** (VAD hears a phrase, speech-to-text wrote nothing, which happens a lot
+  with Kazakh, Uzbek or a phrase in a second language) is sent to the same check, which writes what is said
+  there, so it gets captions too. Even when speech-to-text returns nothing at all;
+- **long videos are checked in parts** of `AI_LISTEN_WINDOW_SEC` (150 s): fewer misheard words, and the answer
+  is never cut at the output limit. Cuts and the hook are then decided from the corrected text in one cheap request;
+- a heard line may be much longer than the garbled one it replaces, up to what can be said in its time range;
+- **more speech-to-text services, one after another**: ElevenLabs Scribe, **Gladia** Solaria-1 (Kazakh, Uzbek,
+  Russian, language switching inside a video), **Deepgram** Nova-3 (Kazakh, Russian; skipped for Uzbek),
+  Groq Whisper, **Cloudflare** Workers AI Whisper. A service without a key is skipped; one that runs out of
+  free credit or its daily limit passes the video to the next one, and only then does local Whisper run;
+- **quality never drops quietly**: when the best model only hit a per-minute limit, the bot waits it out
+  (`AI_WAIT_FOR_BEST_SEC`, 65 s) instead of using a weaker model; only a daily limit or no free quota moves
+  on. A fallback's answer or transcript is never cached, so the next time the best model is tried again.
+  Deepgram's automatic language is used only for Kazakh/Russian/English it is sure about (Uzbek goes on).
+- **auto language stays within the speaker's languages** (`AUTO_LANGUAGES`, default `uz,ru,kk,en`): a service
+  that heard Uzbek as Turkish or Kazakh as Kyrgyz is asked again in the right language (or the next service is
+  used), Gladia detects per sentence among exactly these, and the audio check decides each sentence's language
+  from the sound itself, never outside this list.
+
+Free keys: Gemini at aistudio.google.com/apikey (free limits are per Google project, so keys from 2-3
+projects give 2-3 times the free requests), Groq at console.groq.com/keys (Whisper: 2 h of audio a day free),
+Gladia at app.gladia.io (50 EUR free credit, ~178 h), Deepgram at console.deepgram.com ($200 free credit),
+Cloudflare at dash.cloudflare.com (Workers AI: 10,000 free units a day, ~200 min of Whisper; key is
+`ACCOUNT_ID:API_TOKEN`).
+Offline fallback: `WHISPER_MODEL=large-v3-turbo` hears Kazakh and Uzbek much better than `small`
+(about 1.5 GB RAM, about 2-3 times slower on CPU).
 
 **What it costs.** For one minute of speech (about 150 words):
 
@@ -262,8 +296,8 @@ wrong. The bot now:
 |---|---|---|---|---|
 | Transcription | ElevenLabs `scribe_v3` | 1 min audio | about $0.0033 | 5 hours |
 | or | Groq `whisper-large-v3` | 1 min audio | about $0.0019 | yes |
-| Listen (word check + cuts + hook) | Gemini `gemini-3.5-flash-lite` | ~1,900 audio + ~500 text in, ~900 out | about $0.003 | yes |
-| or Edit, text only | Groq `openai/gpt-oss-120b`, low reasoning | ~1,000 in + ~900 out | about $0.001 | yes |
+| Listen (word check + cuts + hook) | Gemini `gemini-3.6-flash` (Lite as fallback) | ~1,900 audio + ~500 text in, ~900 out | about $0.003 | yes |
+| or Edit, text only | Gemini `gemini-3.6-flash` (Groq `openai/gpt-oss-120b` next) | ~1,000 in + ~900 out | about $0.001 | yes |
 | Same video sent again | cache | 0 | $0 | - |
 
 So about **$0.005 per minute** with Groq + Gemini (best accuracy for the price), $0.0065 with Scribe +

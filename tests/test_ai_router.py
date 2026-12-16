@@ -36,8 +36,10 @@ class FakeTransport:
         self.calls: list[dict[str, Any]] = []
 
     async def request(self, method: str, url: str, *, headers: Any, json_body: Any = None,
-                      data: Any = None, files: Any = None, timeout: float) -> HttpResponse:
-        call = {"method": method, "url": url, "key": headers.get("Authorization", ""), "body": json_body, "data": data}
+                      data: Any = None, files: Any = None, content: bytes | None = None,
+                      timeout: float) -> HttpResponse:
+        call = {"method": method, "url": url, "key": headers.get("Authorization", "") or headers.get("x-gladia-key", ""),
+                "body": json_body, "data": data, "content": content, "files": files}
         self.calls.append(call)
         return self.handler(call)
 
