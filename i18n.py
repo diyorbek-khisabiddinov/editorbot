@@ -57,7 +57,8 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Video yuboring — men uni o'zim montaj qilaman:\n"
         "✂️ ortiqcha pauza va «eee-mmm»larni kesaman\n"
         "💬 chiroyli subtitr qo'shaman\n"
-        "📐 Reels / Stories formatiga keltiraman\n\n"
+        "📐 Reels / Stories formatiga keltiraman\n"
+        "📥 Instagram, TikTok yoki YouTube linkini yuborsangiz, videoni yuklab beraman\n\n"
         "<b>Qanday ishlatiladi?</b>\n"
         "1️⃣ Video yuboring\n"
         "2️⃣ Uslubni tanlang\n"
@@ -71,7 +72,8 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Отправьте видео — я смонтирую его сам:\n"
         "✂️ вырежу лишние паузы и «эээ-ммм»\n"
         "💬 добавлю красивые субтитры\n"
-        "📐 приведу к формату Reels / Stories\n\n"
+        "📐 приведу к формату Reels / Stories\n"
+        "📥 Пришлите ссылку из Instagram, TikTok или YouTube — скачаю видео\n\n"
         "<b>Как пользоваться?</b>\n"
         "1️⃣ Отправьте видео\n"
         "2️⃣ Выберите стиль\n"
@@ -85,7 +87,8 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Бейне жіберіңіз — мен оны өзім монтаждаймын:\n"
         "✂️ артық үзілістер мен «эээ-ммм» дыбыстарын қиып тастаймын\n"
         "💬 әдемі субтитр қосамын\n"
-        "📐 Reels / Stories форматына келтіремін\n\n"
+        "📐 Reels / Stories форматына келтіремін\n"
+        "📥 Instagram, TikTok не YouTube сілтемесін жіберсеңіз, бейнені жүктеп беремін\n\n"
         "<b>Қалай қолдану керек?</b>\n"
         "1️⃣ Бейне жіберіңіз\n"
         "2️⃣ Стильді таңдаңыз\n"
@@ -99,7 +102,8 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Send me a video and I'll edit it for you:\n"
         "✂️ cut long pauses and “umm-uhh”\n"
         "💬 add stylish subtitles\n"
-        "📐 fit it to the Reels / Stories format\n\n"
+        "📐 fit it to the Reels / Stories format\n"
+        "📥 send an Instagram, TikTok or YouTube link and I'll download the video\n\n"
         "<b>How to use</b>\n"
         "1️⃣ Send a video\n"
         "2️⃣ Pick a style\n"
@@ -553,6 +557,133 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Отменить видео в очереди",
         "Кезектегі бейнені болдырмау",
         "Cancel a queued video",
+    ),
+    # --- downloads from a link (downloader.py, link_bot.py) ---------------------
+    "dl.working": (
+        "⏳ Videoni yuklab olyapman...",
+        "⏳ Скачиваю видео...",
+        "⏳ Бейнені жүктеп жатырмын...",
+        "⏳ Downloading the video...",
+    ),
+    "dl.queued": (
+        "⏳ Navbatdasiz: oldingizda {n} ta link. Tez orada yuklayman.",
+        "⏳ Вы в очереди: перед вами {n} ссылок. Скоро скачаю.",
+        "⏳ Кезектесіз: алдыңызда {n} сілтеме. Жақында жүктеймін.",
+        "⏳ You're in line: {n} link(s) ahead of you. Starting soon.",
+    ),
+    "dl.compress": (
+        "🗜 Video katta, Telegramga sig'ishi uchun siqyapman...",
+        "🗜 Видео большое, сжимаю, чтобы поместилось в Telegram...",
+        "🗜 Бейне үлкен, Telegram-ға сыюы үшін сығып жатырмын...",
+        "🗜 The video is large, compressing it to fit Telegram...",
+    ),
+    "dl.caption": ("📥 {platform}", "📥 {platform}", "📥 {platform}", "📥 {platform}"),
+    "dl.btn_edit": ("✂️ Montaj qilish", "✂️ Смонтировать", "✂️ Монтаждау", "✂️ Edit this video"),
+    "dl.unsupported": (
+        "🔗 Bu saytdan video yuklay olmayman.\nIshlaydi: {sites}.",
+        "🔗 С этого сайта скачать не могу.\nРаботает: {sites}.",
+        "🔗 Бұл сайттан бейне жүктей алмаймын.\nЖұмыс істейді: {sites}.",
+        "🔗 I can't download from this site.\nSupported: {sites}.",
+    ),
+    "dl.busy": (
+        "⏳ Oldingi linkingiz hali yuklanyapti. Tugagach, keyingisini yuboring.",
+        "⏳ Ваша прошлая ссылка ещё скачивается. Пришлите следующую после неё.",
+        "⏳ Алдыңғы сілтемеңіз әлі жүктеліп жатыр. Ол біткен соң келесісін жіберіңіз.",
+        "⏳ Your previous link is still downloading. Send the next one after it.",
+    ),
+    "dl.hourly": (
+        "🚫 Soatiga {limit} ta link yuklash mumkin. Keyingisini {wait} daqiqadan so'ng yuboring.",
+        "🚫 Можно скачать {limit} ссылок в час. Следующую можно через {wait} мин.",
+        "🚫 Сағатына {limit} сілтеме жүктеуге болады. Келесісін {wait} минуттан соң жіберіңіз.",
+        "🚫 You can download {limit} links per hour. Send the next one in {wait} min.",
+    ),
+    "dl.queue_full": (
+        "😔 Hozir yuklash navbati to'la. Bir necha daqiqadan keyin qayta yuboring.",
+        "😔 Очередь загрузок сейчас заполнена. Пришлите ссылку через пару минут.",
+        "😔 Жүктеу кезегі қазір толы. Бірнеше минуттан соң қайта жіберіңіз.",
+        "😔 The download queue is full right now. Please resend the link in a few minutes.",
+    ),
+    "dl.off": (
+        "🔧 Link orqali yuklash hozir vaqtincha ishlamayapti. Keyinroq urinib ko'ring.",
+        "🔧 Скачивание по ссылке временно не работает. Попробуйте позже.",
+        "🔧 Сілтеме арқылы жүктеу уақытша істемейді. Кейінірек көріңіз.",
+        "🔧 Downloading from links is temporarily unavailable. Please try later.",
+    ),
+    "dl.e.private": (
+        "🔒 Bu video yopiq (private) akkauntda. Faqat ochiq videolarni yuklay olaman.",
+        "🔒 Это видео в закрытом аккаунте. Скачиваю только открытые видео.",
+        "🔒 Бұл бейне жабық аккаунтта. Тек ашық бейнелерді жүктей аламын.",
+        "🔒 This video is on a private account. I can only download public videos.",
+    ),
+    "dl.e.login": (
+        "😔 {platform} hozir bu videoni bermayapti (vaqtincha cheklov). "
+        "Bir necha daqiqadan keyin qayta urinib ko'ring yoki videoni fayl qilib yuboring.",
+        "😔 {platform} сейчас не отдаёт это видео (временное ограничение). "
+        "Попробуйте через пару минут или пришлите видео файлом.",
+        "😔 {platform} қазір бұл бейнені бермей тұр (уақытша шектеу). "
+        "Бірнеше минуттан соң қайталаңыз немесе бейнені файл етіп жіберіңіз.",
+        "😔 {platform} is not giving out this video right now (a temporary limit). "
+        "Try again in a few minutes or send the video as a file.",
+    ),
+    "dl.e.rate_limited": (
+        "😔 {platform} juda ko'p so'rov deyapti. Bir necha daqiqadan keyin qayta yuboring.",
+        "😔 {platform} ограничивает число запросов. Пришлите ссылку через пару минут.",
+        "😔 {platform} сұраныс тым көп дейді. Бірнеше минуттан соң қайта жіберіңіз.",
+        "😔 {platform} says there are too many requests. Resend the link in a few minutes.",
+    ),
+    "dl.e.unavailable": (
+        "❌ Video topilmadi: o'chirilgan yoki link noto'g'ri.",
+        "❌ Видео не найдено: удалено или ссылка неверная.",
+        "❌ Бейне табылмады: өшірілген немесе сілтеме қате.",
+        "❌ Video not found: it was deleted or the link is wrong.",
+    ),
+    "dl.e.no_video": (
+        "🖼 Bu linkda video yo'q (faqat rasm yoki matn).",
+        "🖼 По этой ссылке нет видео (только фото или текст).",
+        "🖼 Бұл сілтемеде бейне жоқ (тек сурет не мәтін).",
+        "🖼 There's no video at this link (only photos or text).",
+    ),
+    "dl.e.too_long": (
+        "⏱ Video juda uzun yoki jonli efir. {max_dur} gacha bo'lgan videolarni yuklayman.",
+        "⏱ Видео слишком длинное или это прямой эфир. Скачиваю видео до {max_dur}.",
+        "⏱ Бейне тым ұзақ немесе тікелей эфир. {max_dur} дейінгі бейнелерді жүктеймін.",
+        "⏱ The video is too long or it's a live stream. I download videos up to {max_dur}.",
+    ),
+    "dl.e.live": (
+        "📡 Bu jonli efir. Efir tugagach, yozuvini yuboring.",
+        "📡 Это прямой эфир. Пришлите запись после окончания.",
+        "📡 Бұл тікелей эфир. Эфир біткен соң жазбасын жіберіңіз.",
+        "📡 This is a live stream. Send the recording once it ends.",
+    ),
+    "dl.e.too_big": (
+        "📦 Video Telegramga sig'maydigan darajada katta, siqsam ham bo'lmadi.",
+        "📦 Видео слишком большое для Telegram, даже после сжатия.",
+        "📦 Бейне Telegram үшін тым үлкен, сыққанда да болмады.",
+        "📦 The video is too big for Telegram, even after compressing.",
+    ),
+    "dl.e.unsupported": (
+        "🔗 Bu linkni ocholmadim. Videoning to'liq linkini yuboring.\nIshlaydi: {sites}.",
+        "🔗 Не удалось открыть ссылку. Пришлите полную ссылку на видео.\nРаботает: {sites}.",
+        "🔗 Сілтемені аша алмадым. Бейненің толық сілтемесін жіберіңіз.\nЖұмыс істейді: {sites}.",
+        "🔗 I couldn't open this link. Send the full link to the video.\nSupported: {sites}.",
+    ),
+    "dl.e.network": (
+        "📶 {platform} bilan aloqa uzildi. Bir ozdan keyin qayta yuboring.",
+        "📶 Не удалось связаться с {platform}. Пришлите ссылку чуть позже.",
+        "📶 {platform} байланысы үзілді. Сәл кейінірек қайта жіберіңіз.",
+        "📶 Couldn't reach {platform}. Please resend the link a bit later.",
+    ),
+    "dl.e.timeout": (
+        "⌛ Yuklash juda uzoq cho'zildi. Keyinroq qayta urinib ko'ring.",
+        "⌛ Загрузка заняла слишком много времени. Попробуйте позже.",
+        "⌛ Жүктеу тым ұзаққа созылды. Кейінірек қайталаңыз.",
+        "⌛ The download took too long. Please try again later.",
+    ),
+    "dl.e.other": (
+        "😔 Videoni yuklab bo'lmadi. Birozdan keyin qayta urinib ko'ring.",
+        "😔 Не удалось скачать видео. Попробуйте ещё раз чуть позже.",
+        "😔 Бейнені жүктеу мүмкін болмады. Сәл кейін қайталаңыз.",
+        "😔 Couldn't download the video. Please try again a bit later.",
     ),
 }
 
