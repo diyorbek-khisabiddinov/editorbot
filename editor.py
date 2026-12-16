@@ -1559,6 +1559,19 @@ HIGHPASS = "highpass=f=70"
 DE_ESSER = "deesser=i=0.3:m=0.5:f=0.5"
 SPEECH_LEVELLER = "dynaudnorm=f=300:g=15:p=0.9:m=6:s=0"
 COMPRESSOR = "acompressor=threshold=-20dB:ratio=3:attack=5:release=150:makeup=2"
+# Broadcast-style voice EQ, gentle so it suits any voice: less "boxy" low-mids (phone rooms),
+# a little presence where consonants live (clearer words), a touch of air on top.
+VOICE_EQ = "equalizer=f=250:t=q:w=1.1:g=-2,equalizer=f=3300:t=q:w=1.3:g=2,treble=g=1.5:f=9500"
+# Final stage: one fixed gain to the target loudness plus a peak limiter. Unlike loudnorm,
+# which falls back to "breathing" dynamic gain when a peak would go over, this never pumps.
+# For recognition only (never heard by viewers): rumble cut, quiet speech evened out.
+RECOGNITION_FILTER = "highpass=f=70,dynaudnorm=f=250:g=15:p=0.9:m=5:s=0"
+START_FADE = "afade=t=in:d=0.03"
+LOUDNESS_I = -14.0
+# The limiter runs at 4x the sample rate so it also catches peaks between samples (true
+# peaks) that would otherwise clip after AAC encoding; -2 dBFS leaves room for the codec.
+PEAK_LIMIT = "aresample=192000,alimiter=limit=0.794:attack=1:release=50:level=false"
+MAX_GAIN_DB = 24.0
 
 
 # ---------------------------------------------------------------------------
@@ -1589,6 +1602,8 @@ def _filter_tests(rnn_model: Path | None) -> dict[str, str]:
         "acompressor": COMPRESSOR,
         "deesser": DE_ESSER,
         "loudnorm": f"loudnorm={LOUDNESS_TARGET}:LRA=9",
+        "voice_eq": VOICE_EQ,
+        "alimiter": f"volume=3dB,{PEAK_LIMIT}",
     }
     if rnn_model is not None:
         tests["arnndn"] = f"aresample=48000,arnndn=m='{_filter_path(str(rnn_model))}':mix=0.95"
@@ -1683,12 +1698,18 @@ def audio_post_chain(
         return "aresample=48000"
     lra = 9 if options.audio_fix else 11
     chain: list[str] = []
+    if options.audio_fix and level == "full":
+        # 30 ms fade at the very start: a voice that starts on the first sample would hit the
+        # leveller and limiter at full gain, and the clipped edge overshoots in the AAC encoder.
+        chain.append(START_FADE)
     if options.audio_fix and filter_usable("highpass"):
         chain.append(HIGHPASS)
     if options.audio_fix and level == "full":
         dn = denoise_filter(noise_floor_db)
         if dn:
             chain.append(dn)
+        if filter_usable("voice_eq"):
+            chain.append(VOICE_EQ)
         # Speech leveller: a sentence said away from the mic comes up to the level of the rest
         # (4.5 s window, at most +15 dB, so pauses and breaths are not pumped up).
         if filter_usable("dynaudnorm"):
@@ -1698,7 +1719,10 @@ def audio_post_chain(
         # Compression lifts harsh "s"/"sh"; tame them gently.
         if filter_usable("deesser"):
             chain.append(DE_ESSER)
-    if normalize and filter_usable("loudnorm"):
+    if normalize and loudness and not measure and level == "full" and filter_usable("alimiter"):
+        gain = min(MAX_GAIN_DB, LOUDNESS_I - loudness["input_i"])
+        chain.append(f"volume={gain:.2f}dB,{PEAK_LIMIT}")
+    elif normalize and filter_usable("loudnorm"):
         norm = f"loudnorm={LOUDNESS_TARGET}:LRA={lra}"
         if measure:
             norm += ":print_format=json"
@@ -1955,6 +1979,23 @@ class VideoEditor:
             await self.ai.cache.set(ckey, _transcript_to_cache(t))
         return t
 
+    async def _recognition_audio(self, audio_wav: Path, job_dir: Path) -> Path:
+        """A copy of the speech that is easier to recognise: rumble below 70 Hz cut and quiet
+        sentences (said away from the mic, at the end of a breath) brought up to the level of
+        the rest, at most +14 dB so pauses stay quiet. Same timeline, so word times hold.
+        Any problem -> the raw track, never an error."""
+        if not (filter_usable("highpass") and filter_usable("dynaudnorm")):
+            return audio_wav
+        out = job_dir / "voice.wav"
+        rc, _out, err = await _run_subprocess(
+            [self.settings.ffmpeg_bin, "-y", "-i", str(audio_wav), "-af", RECOGNITION_FILTER,
+             "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le", str(out)]
+        )
+        if rc != 0 or not out.exists() or out.stat().st_size <= 44:
+            logger.warning("Could not prepare audio for recognition; using it as is: %s", err.strip()[-200:])
+            return audio_wav
+        return out
+
     def _can_listen(self, audio_wav: Path | None, duration: float) -> bool:
         if audio_wav is None or not self.ai.enabled("listen"):
             return False
@@ -1975,7 +2016,9 @@ class VideoEditor:
         cmd += ["-i", str(audio_wav)]
         if end is not None:
             cmd += ["-t", f"{max(0.5, end - start):.3f}"]
-        cmd += ["-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "32k", str(mp3)]
+        # The audio check bills by seconds, not bytes: a cleaner 64k copy costs nothing extra
+        # and keeps consonants (s/sh/ch, Kazakh қ ғ) distinct.
+        cmd += ["-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "64k", str(mp3)]
         rc, _out, err = await _run_subprocess(cmd)
         if rc != 0 or not mp3.exists():
             logger.warning("Could not prepare audio for the AI check: %s", err.strip()[-200:])
@@ -2141,10 +2184,14 @@ class VideoEditor:
             if rc != 0:
                 raise RuntimeError(f"Audio extraction failed: {err.strip()[-300:]}")
 
+            # Recognition hears an evened-out copy (quiet sentences brought up, rumble cut);
+            # the raw track stays for the speech map and the noise measurement.
+            voice_wav = await self._recognition_audio(audio_wav, job_dir)
+
             await self._report(progress, "transcribe", 0.0)
             lang_arg = None if options.language == "auto" else options.language
             lang_arg = lang_arg or self.settings.whisper_language
-            transcript = await self._transcribe(audio_wav, lang_arg, probe.duration_sec, progress)
+            transcript = await self._transcribe(voice_wav, lang_arg, probe.duration_sec, progress)
             language = transcript.language
             if not transcript.words:
                 notes.append("note.no_speech")  # still reframed and cleaned, just nothing to cut or caption
@@ -2202,7 +2249,7 @@ class VideoEditor:
                 try:
                     remove, fixed_words, title, post_caption = await self._ai_edit(
                         sentences, language, cut=want_cut, fix=want_fix, hook=options.hook,
-                        audio_wav=audio_wav if can_listen else None, job_dir=job_dir,
+                        audio_wav=voice_wav if can_listen else None, job_dir=job_dir,
                     )
                 except Exception:  # noqa: BLE001 - AI polish is optional: keep the video going
                     logger.exception("job_id=%d AI edit step failed; using the transcript as is.", job_id)

@@ -150,12 +150,15 @@ DEFAULT_CHAINS: dict[str, str] = {
     ),
     # Full Flash hears Uzbek/Kazakh far better than Flash-Lite; Lite is the fallback.
     "listen": "gemini:gemini-3.6-flash,gemini:gemini-3-flash-preview,gemini:gemini-3.5-flash-lite",
+    # Text only (no audio model answered): full Gemini Flash knows Uzbek/Kazakh spelling best,
+    # then GPT-OSS 120B on Groq, then the lighter ones. All free tiers.
     "edit": (
-        "groq:openai/gpt-oss-120b,gemini:gemini-3.5-flash-lite,"
-        "mistral:mistral-small-latest,openrouter:openai/gpt-oss-120b"
+        "gemini:gemini-3.6-flash,groq:openai/gpt-oss-120b,gemini:gemini-3.5-flash-lite,"
+        "mistral:mistral-medium-latest,openrouter:openai/gpt-oss-120b"
     ),
+    # Hook / post caption alone: a strong writer still matters for a title people read.
     "light": (
-        "groq:openai/gpt-oss-20b,gemini:gemini-3.5-flash-lite,"
+        "gemini:gemini-3.5-flash-lite,groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b,"
         "mistral:mistral-small-latest,openrouter:openai/gpt-oss-20b"
     ),
 }

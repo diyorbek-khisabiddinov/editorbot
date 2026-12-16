@@ -5,8 +5,14 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
 
+import editor
 from ai_router import HttpResponse, NoQuotaError, classify_response
 from ai_tasks import GAP_TEXT, _clean_lines, listen_windows
 from tests.test_ai_router import chat_ok, make_router
@@ -417,3 +423,51 @@ class AutoLanguageTests(unittest.TestCase):
         ))
         self.assertIn("The speaker only speaks: Uzbek, Russian, Kazakh, English", seen[0])
         self.assertEqual(plan.langs, ["uz", "kk"])
+
+
+class RecognitionAudioTests(unittest.TestCase):
+    """Recognition hears an evened-out copy; any problem falls back to the raw track."""
+
+    def _run(self, coro: Any) -> Any:
+        return asyncio.run(coro)
+
+    def test_falls_back_to_raw_track(self) -> None:
+        import types
+
+        from editor import VideoEditor
+        fake = types.SimpleNamespace(settings=types.SimpleNamespace(ffmpeg_bin="ffmpeg"))
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "audio.wav"
+            raw.write_bytes(b"")
+            try:
+                editor.set_unusable_filters({"dynaudnorm"})  # old FFmpeg without the leveller
+                self.assertEqual(self._run(VideoEditor._recognition_audio(fake, raw, Path(tmp))), raw)
+            finally:
+                editor.set_unusable_filters(set())
+            failing = mock.AsyncMock(return_value=(1, "", "Invalid data found"))
+            with mock.patch.object(editor, "_run_subprocess", failing):  # broken input: no crash
+                self.assertEqual(self._run(VideoEditor._recognition_audio(fake, raw, Path(tmp))), raw)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
+    def test_clean_copy_keeps_the_timeline(self) -> None:
+        import subprocess
+        import types
+        import wave
+
+        from editor import VideoEditor
+        fake = types.SimpleNamespace(settings=types.SimpleNamespace(ffmpeg_bin="ffmpeg"))
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "audio.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                            "aevalsrc='0.01*sin(2*PI*200*t)+0.5*sin(2*PI*1000*t)*between(t\\,5\\,5.05)':s=16000:d=10",
+                            "-c:a", "pcm_s16le", str(raw)], check=True)
+            out = self._run(VideoEditor._recognition_audio(fake, raw, Path(tmp)))
+            self.assertNotEqual(out, raw)
+
+            def loudest(p: Path) -> float:
+                import array
+                with wave.open(str(p)) as w:
+                    a = array.array("h", w.readframes(w.getnframes()))
+                return max(range(len(a)), key=lambda k: abs(a[k])) / 16000
+
+            self.assertAlmostEqual(loudest(out), loudest(raw), delta=0.01)  # word times still hold

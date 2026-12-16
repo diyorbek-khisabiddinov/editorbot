@@ -297,7 +297,7 @@ Offline fallback: `WHISPER_MODEL=large-v3-turbo` hears Kazakh and Uzbek much bet
 | Transcription | ElevenLabs `scribe_v3` | 1 min audio | about $0.0033 | 5 hours |
 | or | Groq `whisper-large-v3` | 1 min audio | about $0.0019 | yes |
 | Listen (word check + cuts + hook) | Gemini `gemini-3.6-flash` (Lite as fallback) | ~1,900 audio + ~500 text in, ~900 out | about $0.003 | yes |
-| or Edit, text only | Groq `openai/gpt-oss-120b`, low reasoning | ~1,000 in + ~900 out | about $0.001 | yes |
+| or Edit, text only | Gemini `gemini-3.6-flash` (Groq `openai/gpt-oss-120b` next) | ~1,000 in + ~900 out | about $0.001 | yes |
 | Same video sent again | cache | 0 | $0 | - |
 
 So about **$0.005 per minute** with Groq + Gemini (best accuracy for the price), $0.0065 with Scribe +
