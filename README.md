@@ -35,6 +35,7 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 - Uzbek UI with one settings panel per video: 4 presets, captions, highlight colour, position, cut level,
   9:16 / 4:5 / 1:1, language, toggles. Choices are remembered per user (`/settings`).
 - Interface in Uzbek, Russian, Kazakh and English: chosen on first `/start`, changed with `/language`.
+  The "/" command menu follows that choice (not the Telegram app language); admins also see their commands there.
 - Simple settings: one tap on a style, or "More settings" with one screen per option and a short explanation for each choice.
 - Progress bar while editing, `/cancel`, `/stats` for admins.
 
@@ -97,6 +98,7 @@ editorbot/
 ├── retention.py      # reminders, /invite bonus, /notify, /broadcast
 ├── stats.py          # /stats, /fails and /users text for admins
 ├── admins.py         # ADMIN_IDS + ADMIN_USERNAMES (pinned to the first account)
+├── menu.py           # "/" command menu in each user's /language choice; admin commands for admins
 ├── ai_router.py      # Providers, per-job model chains, fallback, model check, alerts, cache, usage
 ├── ai_tasks.py       # AI jobs: cloud transcription, one-call edit/listen (cuts + word fixes + hook)
 ├── key_manager.py    # Per-provider API key rotation and shared error types

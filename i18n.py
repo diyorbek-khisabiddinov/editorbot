@@ -558,6 +558,16 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Кезектегі бейнені болдырмау",
         "Cancel a queued video",
     ),
+    # Admin menu: shown only in admins' own chats (menu.py).
+    "cmd.stats": ("Statistika", "Статистика", "Статистика", "Statistics"),
+    "cmd.users": ("Foydalanuvchilar", "Пользователи", "Пайдаланушылар", "Users"),
+    "cmd.fails": ("Xato bo'lgan videolar", "Видео с ошибками", "Қатесі бар бейнелер", "Failed videos"),
+    "cmd.broadcast": ("Hammaga xabar yuborish", "Рассылка всем", "Барлығына хабарлама", "Message everyone"),
+    "cmd.ai": ("AI holati", "Состояние AI", "AI күйі", "AI status"),
+    "cmd.ytdlp": ("Link yuklovchi holati", "Загрузчик по ссылкам", "Сілтеме жүктегіш күйі", "Link downloader status"),
+    "cmd.version": ("Bot versiyasi", "Версия бота", "Бот нұсқасы", "Bot version"),
+    "cmd.update": ("Botni yangilash", "Обновить бота", "Ботты жаңарту", "Update the bot"),
+    "cmd.restart": ("Botni qayta ishga tushirish", "Перезапустить бота", "Ботты қайта іске қосу", "Restart the bot"),
     # --- downloads from a link (downloader.py, link_bot.py) ---------------------
     "dl.working": (
         "⏳ Videoni yuklab olyapman...",
