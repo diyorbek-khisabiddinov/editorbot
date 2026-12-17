@@ -1061,6 +1061,8 @@ async def main() -> int:
     ai.set_notifier(notify_admins)
     if tls.problems:
         await notify_admins("⚠️ Sertifikat sozlamasi: " + "; ".join(tls.problems))
+    for note in settings.ai.key_notes:
+        await notify_admins("ℹ️ " + note)
     if ffmpeg_problems:
         await notify_admins(
             "⚠️ Some FFmpeg filters do not work on this PC; videos are still edited without them:\n"

@@ -87,6 +87,10 @@ class KeyManager:
     def has_keys(self) -> bool:
         return len(self._states) > 0
 
+    def describe_keys(self) -> str:
+        """Each key as `key#1(...abcd, 56 belgi)`: only the last 4 characters, never the key."""
+        return ", ".join(f"{st.masked[:-1]}, {len(st.key)} belgi)" for st in self._states)
+
     def available_count(self) -> int:
         now = self._time_fn()
         return sum(1 for state in self._states if state.cooldown_until <= now)
@@ -105,16 +109,26 @@ class KeyManager:
         return None
 
     def reset_cooldowns(self) -> None:
-        """Make every key usable again (after waiting out a short rate limit)."""
-        for state in self._states:
-            state.cooldown_until = 0.0
+        """Make every key usable again (after waiting out a short rate limit).
 
-    def mark_cooldown(self, state: _KeyState, reason: str) -> None:
-        state.cooldown_until = self._time_fn() + self._cooldown_sec
+        Keys the service refused stay parked: waiting does not make a dead key work."""
+        short_until = self._time_fn() + self._cooldown_sec
+        for state in self._states:
+            if state.cooldown_until <= short_until:
+                state.cooldown_until = 0.0
+
+    # A key the service refused (401/403) is not tried again for this long: a dead key would
+    # otherwise cost every request a failed try first. It comes back after that, in case the
+    # refusal was a passing hiccup on the service's side.
+    REJECTED_COOLDOWN_SEC = 1800
+
+    def mark_cooldown(self, state: _KeyState, reason: str, *, rejected: bool = False) -> None:
+        seconds = max(self._cooldown_sec, self.REJECTED_COOLDOWN_SEC) if rejected else self._cooldown_sec
+        state.cooldown_until = self._time_fn() + seconds
         state.total_failures += 1
         logger.warning(
             "API %s placed in cooldown for %ds (%s). Available keys: %d/%d",
-            state.masked, self._cooldown_sec, reason, self.available_count(), len(self._states),
+            state.masked, seconds, reason, self.available_count(), len(self._states),
         )
 
     async def run(self, operation: Callable[[str], Awaitable[T]], *, task_name: str = "llm_task") -> T:
@@ -141,7 +155,7 @@ class KeyManager:
                 raise
             except RetryableKeyError as exc:
                 last_error = str(exc)
-                self.mark_cooldown(state, last_error)
+                self.mark_cooldown(state, last_error, rejected=exc.status_code in (401, 403))
             except Exception as exc:  # network errors, timeouts, unexpected payloads
                 last_error = f"{type(exc).__name__}: {exc}"
                 self.mark_cooldown(state, last_error)

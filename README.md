@@ -373,7 +373,10 @@ and cleaned, and the user is told nothing was cut or captioned.
 All AI settings are in `.env` (see `.env.example`).
 
 1. **Keys.** Put keys in `GROQ_API_KEYS`, `GEMINI_API_KEYS`, `MISTRAL_API_KEYS`, `OPENROUTER_API_KEYS`,
-   `OPENAI_API_KEYS`, `ELEVENLABS_API_KEYS` (comma-separated; several keys of one provider are rotated). Any other
+   `OPENAI_API_KEYS`, `ELEVENLABS_API_KEYS` (comma-separated; several keys of one provider are rotated). `;` or
+   spaces between keys and quotes around them also work, and `GROQ_API_KEY` is used together with `GROQ_API_KEYS`.
+   A key in `.env` wins over the same variable set in Windows. At start every key is checked once; a refused key is
+   parked for 30 minutes and admins see only its last 4 characters and where it was read from. Any other
    OpenAI-compatible API: `AI_PROVIDER_<NAME>_URL=https://...` plus `<NAME>_API_KEYS`.
 2. **Chains.** `AI_TRANSCRIBE`, `AI_LISTEN`, `AI_EDIT`, `AI_LIGHT` list `provider:model` entries tried in order.
    Providers without keys are skipped. Extra request fields: `groq:openai/gpt-oss-120b?reasoning_effort=medium`.
