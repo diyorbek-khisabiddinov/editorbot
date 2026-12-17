@@ -226,3 +226,144 @@ class OptionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FaceAvoidTests(unittest.TestCase):
+    """Captions step off the speaker's face, using the face the framing step already found."""
+
+    def _zones(self, cy: float, fh: float = 0.18):
+        from editor import Piece, VideoProbe, face_zones
+
+        probe = VideoProbe(duration_sec=10, width=1080, height=1920, has_audio=True)
+        pieces = [Piece(0.0, 4.0, center=(0.5, cy), face_h=fh), Piece(4.0, 8.0)]
+        return face_zones(pieces, probe, 1080, 1920)
+
+    def test_zone_follows_the_face_and_output_time(self) -> None:
+        zones = self._zones(0.7)
+        self.assertEqual(len(zones), 1)  # the piece with no face gives no zone
+        t0, t1, top, bottom = zones[0]
+        self.assertEqual((t0, t1), (0.0, 4.0))
+        self.assertLess(top, 0.7 * 1920)
+        self.assertGreater(bottom, 0.7 * 1920)
+        self.assertGreater(bottom - top, 0.18 * 1920)
+
+    def test_dodge_moves_below_then_above_and_stays_in_bounds(self) -> None:
+        from editor import _dodge_face
+
+        zone = (0.0, 4.0, 1100.0, 1450.0)
+        # A caption over the mouth goes under the chin.
+        shift = _dodge_face(1300, 1400, 1.0, 2.0, [zone], 290, 1600)
+        self.assertGreaterEqual(1300 + shift, 1450)
+        self.assertLessEqual(1400 + shift, 1600)
+        # No room below: it goes above the forehead.
+        shift = _dodge_face(1300, 1400, 1.0, 2.0, [(0.0, 4.0, 1100.0, 1500.0)], 290, 1540)
+        self.assertLessEqual(1400 + shift, 1100)
+        self.assertGreaterEqual(1300 + shift, 290)
+        # Clear of the face, or at another time: nothing moves.
+        self.assertEqual(_dodge_face(1500, 1580, 1.0, 2.0, [zone], 290, 1600), 0.0)
+        self.assertEqual(_dodge_face(1300, 1400, 5.0, 6.0, [zone], 290, 1540), 0.0)
+
+    def test_dodge_never_leaves_the_safe_area(self) -> None:
+        from editor import _dodge_face
+
+        shift = _dodge_face(900, 1000, 0.0, 1.0, [(0.0, 1.0, 250.0, 1700.0)], 290, 1540)
+        self.assertGreaterEqual(900 + shift, 290)
+        self.assertLessEqual(1000 + shift, 1540)
+
+    def test_captions_skip_the_face_in_the_ass_file(self) -> None:
+        from editor import Word, build_cues, write_ass_subtitles
+        from styles import CAPTION_STYLES
+
+        for key in ("karaoke", "pill", "minimal", "clean", "box", "word"):
+            style = CAPTION_STYLES[key]
+            words = [Word(0.2 + i * 0.4, 0.5 + i * 0.4, t) for i, t in enumerate("bu juda oddiy usul".split())]
+            cues = build_cues(words, style, 3.0)
+            face = (0.0, 3.0, 1050.0, 1500.0)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "c.ass"
+                write_ass_subtitles(cues, style, path, width=1080, height=1920, position="bottom", avoid=[face])
+                text = path.read_text(encoding="utf-8")
+            ys = [int(m.group(2)) for ln in _events(text, "Default") for m in [POS.search(ln)] if m]
+            self.assertTrue(ys, key)
+            for y in ys:
+                with self.subTest(style=key, y=y):
+                    self.assertFalse(face[2] < y < face[3])
+                    self.assertLess(y, 1920 * 0.82)
+
+    def test_subject_size_reads_new_and_old_samples(self) -> None:
+        from editor import subject_size
+
+        self.assertIsNone(subject_size([(0.0, 0.5, 0.5), (1.0, 0.5, 0.5)]))
+        track = [(0.0, 0.5, 0.4, 0.2), (1.0, 0.5, 0.4, 0.22), (5.0, 0.5, 0.4, 0.4)]
+        self.assertAlmostEqual(subject_size(track, 0.0, 1.0), 0.21)
+        self.assertAlmostEqual(subject_size(track), 0.22)
+
+
+class SizeTests(unittest.TestCase):
+    def test_short_lines_grow_a_little_long_ones_do_not(self) -> None:
+        from editor import _length_scale
+        from styles import CAPTION_STYLES
+
+        style = CAPTION_STYLES["clean"]
+        self.assertGreater(_length_scale(["Salom"], style), 1.0)
+        self.assertEqual(_length_scale(["x" * style.max_chars_per_line], style), 1.0)
+        self.assertEqual(_length_scale(["bir", "ikki"], style), 1.0)
+
+    def test_every_style_is_readable_on_a_phone(self) -> None:
+        from styles import CAPTION_STYLES
+        from textfit import cap_height_px
+
+        for key, style in CAPTION_STYLES.items():
+            if style.mode == "none":
+                continue
+            with self.subTest(style=key):
+                self.assertGreaterEqual(cap_height_px(style.font_size, style.font_name), 26)
+
+    def test_long_word_still_fits_the_frame(self) -> None:
+        for key in ("karaoke", "clean", "minimal", "box"):
+            text = _write(key, "Assalomu alaykum qadrdonlarimizga muvaffaqiyatlaringizni tilaymiz")
+            for ln in _events(text, "Default"):
+                m = POS.search(ln)
+                self.assertIsNotNone(m)
+                self.assertTrue(0 < int(m.group(1)) < 1080)
+
+
+class EmphasisTests(unittest.TestCase):
+    def test_ai_word_is_coloured_and_number_rule_is_the_fallback(self) -> None:
+        from editor import emphasis_index, emphasis_words
+
+        tokens = ["Men", "3", "oyda", "boyidim"]
+        self.assertEqual(emphasis_index(tokens, {"boyidim"}), 3)
+        self.assertEqual(emphasis_index(tokens, None), 1)
+        self.assertIsNone(emphasis_index(tokens, {"pul"}))
+        self.assertIn("natija", emphasis_words(["Натижа!"]) or set())  # Uzbek Cyrillic matches Latin text
+
+    def test_clean_emphasis_keeps_only_words_from_the_text(self) -> None:
+        from ai_tasks import clean_emphasis
+
+        got = clean_emphasis(["natija", "bomba", "two words", "NATIJA", 5, "pul!"],
+                             ["Bu natija ajoyib", "pul kerak"])
+        self.assertEqual(got, ["natija", "pul"])
+        self.assertIsNone(clean_emphasis("natija", ["natija"]))
+
+    def test_edit_transcript_asks_for_emphasis_with_the_hook(self) -> None:
+        import asyncio
+
+        from ai_tasks import edit_transcript
+
+        seen: dict = {}
+
+        class _Ai:
+            cfg = None
+
+            def enabled(self, job: str) -> bool:
+                return True
+
+            async def chat_json(self, job, system, user, **kw):
+                seen["user"] = user
+                return {"title": "Pul topish siri", "caption": "x", "emphasis": ["siri", "million"]}
+
+        plan = asyncio.run(edit_transcript(["Bu pul topish siri", "million yo'l bor"], language="uz",
+                                           ai=_Ai(), cut=False, fix=False, hook=True))
+        self.assertIn("emphasis", seen["user"])
+        self.assertEqual(plan.emphasis, ["siri", "million"])

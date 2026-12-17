@@ -26,6 +26,12 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
   cover Latin, Cyrillic, Uzbek (oʻ, gʻ, ў, қ, ғ, ҳ) and Kazakh letters.
 - Safe zones for 9:16: captions sit in the lower-middle, clear of the like/share buttons on the right and
   the caption + music bar at the bottom; the hook title sits in white rounded boxes near the top.
+- Captions step off the speaker's face: the face the framing step already found (no extra detection, no AI)
+  marks forehead-to-chin, and a caption that would cover it moves just under the chin or above the head,
+  still inside the safe zone. Short phrases get slightly bigger letters, long ones shrink only as needed.
+- The colored key word is picked by the same AI request that writes the hook, from the transcript text only
+  (a few extra tokens, no frames); only words that really are in the text count. With no AI, a word with a
+  number is colored.
 - Cover (oblojka): the sharpest of ~8 frames from the steadiest part of the video, framed and graded like
   the video, with the hook in big letters (one word in the accent colour) inside the middle 3:4 that
   Instagram's profile grid shows. Sent as a photo after the video; also used as the video's preview.

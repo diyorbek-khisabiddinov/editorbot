@@ -93,6 +93,7 @@ class Piece:
     fade_in: bool = False
     fade_out: bool = False
     center: tuple[float, float] | None = None  # speaker's face, normalised to the source frame
+    face_h: float | None = None  # speaker's face height, share of the source frame height
 
 
 @dataclass
@@ -275,7 +276,8 @@ FACE_MODEL_PATH = Path(__file__).resolve().parent / "models" / "face_detection_y
 # FFmpeg's arnndn filter. Without the file the bot falls back to the FFT denoiser.
 DENOISE_MODEL_PATH = Path(__file__).resolve().parent / "models" / "rnnoise_speech.rnnn"
 FACE_INPUT = 640  # the bundled YuNet model takes a fixed 640x640 BGR image
-FaceSample = tuple[float, float, float]  # (time, cx, cy), centre normalised to the display frame
+# (time, cx, cy[, face height]): centre and height normalised to the display frame
+FaceSample = tuple[float, ...]
 _face_session: Any = None
 
 
@@ -333,7 +335,7 @@ def _detect_faces_in_frames(raw: bytes, fw: int, fh: int, rate: float) -> list[F
         x, y, bw, bh, _s = max((b for b in boxes if b[4] >= best * 0.8), key=lambda b: b[2] * b[3])
         cx = min(1.0, max(0.0, (x + bw / 2) / fw))
         cy = min(1.0, max(0.0, (y + bh / 2) / fh))
-        samples.append(((k + 0.5) / rate, cx, cy))
+        samples.append(((k + 0.5) / rate, cx, cy, min(1.0, bh / fh)))
     return samples
 
 
@@ -390,6 +392,15 @@ def subject_center(
     if abs(local[0] - overall[0]) < 0.04 and abs(local[1] - overall[1]) < 0.04:
         return overall
     return local
+
+
+def subject_size(track: list[FaceSample], start: float | None = None, end: float | None = None) -> float | None:
+    """Median face height (share of the frame) inside [start, end], or over the whole video."""
+    sized = [s for s in track if len(s) > 3]
+    if not sized:
+        return None
+    inside = [s for s in sized if start is None or end is None or start - 0.25 <= s[0] <= end + 0.25]
+    return _median([s[3] for s in (inside or sized)])
 
 
 # ---------------------------------------------------------------------------
@@ -1092,8 +1103,13 @@ def write_ass_subtitles(
     position: str = "bottom",
     title: str | None = None,
     title_duration: float = 3.2,
+    avoid: list[FaceZone] | None = None,
+    emphasis: set[str] | None = None,
 ) -> None:
     """Write an ASS file: karaoke word highlight (colour or pill), single-word pop, or phrases.
+
+    `avoid`: where the speaker's face is (see `face_zones`); captions move off it.
+    `emphasis`: key words to paint in the accent colour in phrase and single-word styles.
 
     Every caption line is its own event placed at an exact point (``\\an5\\pos``): lines get
     tight, even spacing, and boxes drawn behind a word or a line land exactly under it.
@@ -1106,6 +1122,10 @@ def write_ass_subtitles(
     pop = "\\fscx80\\fscy80\\t(0,110,\\fscx100\\fscy100)" if style.pop_animation else ""
     fade = f"\\fad({style.fade_ms},{style.fade_ms})" if style.fade_ms > 0 else ""
     blur = f"\\blur{style.blur:g}" if style.blur > 0 else ""
+    tall = height >= width * 1.6
+    safe_lo = height * (0.15 if tall else 0.06)
+    safe_hi = height * (0.80 if tall else 0.94)
+    title_end = min(title_duration, 3.2) if title and title_duration > 0 else (3.2 if title else 0.0)
 
     def fmt_token(t: str) -> str:
         return t.upper() if style.uppercase else t
@@ -1123,12 +1143,21 @@ def write_ass_subtitles(
             line_texts = [" ".join(tokens[i] for i in line) for line in lines]
             # libass never wraps here (WrapStyle 2): shrink a line that would run off the frame.
             pad_x = style.font_size * 0.2 if (style.line_box or style.active == "pill") else 0.0
-            size = fit_font_size(line_texts, style.font_size, room - 2 * pad_x,
+            base = round(style.font_size * _length_scale(line_texts, style))
+            size = fit_font_size(line_texts, base, room - 2 * pad_x,
                                  outline=style.outline_width, font=style.font_name)
-            fs = f"\\fs{size}" if size < style.font_size else ""
+            fs = f"\\fs{size}" if size != style.font_size else ""
             reset = fs + blur
             ys = _line_centres(len(lines), size, style, lay)
             cap = cap_height_px(size, style.font_name)
+            if avoid:
+                margin = size * 0.4  # pill / box / outline around the letters
+                lo = safe_lo
+                if title and cue.start < title_end:
+                    lo = max(lo, lay.title_top + 2.4 * TITLE_FONT_SIZE)
+                shift = _dodge_face(ys[0] - cap / 2 - margin, ys[-1] + cap / 2 + margin,
+                                    cue.start, cue.end, avoid, lo, safe_hi)
+                ys = [y + shift for y in ys]
 
             if style.mode == "karaoke" and len(words) > 1:
                 for k, w in enumerate(words):
@@ -1149,18 +1178,29 @@ def write_ass_subtitles(
                                 extra="\\fscx86\\fscy86\\t(0,90,\\fscx100\\fscy100)",
                             ))
             elif style.mode == "word":
-                emphasise = any(len(_clean_token(t)) >= 7 or any(c.isdigit() for c in t) for t in tokens)
+                if emphasis is not None:
+                    emphasise = emphasis_index(tokens, emphasis) is not None
+                else:
+                    emphasise = any(len(_clean_token(t)) >= 7 or any(c.isdigit() for c in t) for t in tokens)
                 color = f"\\1c{_ass_color_tag(style.highlight_color)}" if emphasise else ""
                 for li, line in enumerate(lines):
                     tags = "{" + place(ys[li]) + fs + blur + pop + color + "}"
                     out.append(_dialogue(cue.start, cue.end, tags + _render_line(tokens, line, None, style),
                                          layer=1))
             else:
-                active = 0 if style.mode == "karaoke" else None  # one-word karaoke cue
+                # One-word karaoke cue lights its word; phrases light their key word, if any.
+                active = 0 if style.mode == "karaoke" else emphasis_index(tokens, emphasis)
                 for li, line in enumerate(lines):
                     tags = "{" + place(ys[li]) + fs + blur + fade + pop + "}"
                     out.append(_dialogue(cue.start, cue.end, tags + _render_line(tokens, line, active, style, reset),
                                          layer=1))
+                    if style.active == "pill" and active is not None and active in line:
+                        px, ww = _word_box(tokens, line, active, size, style.font_name, cx)
+                        out.append(_box_event(
+                            cue.start, cue.end, px, ys[li] - size * 0.02, ww + 2 * size * 0.2,
+                            cap + 2 * size * 0.19, size * 0.18, style.highlight_color, layer=0,
+                            extra="\\fscx86\\fscy86\\t(0,90,\\fscx100\\fscy100)",
+                        ))
                     if style.line_box:
                         lw = text_width_px(line_texts[li], size, font=style.font_name)
                         step = _line_step(style.font_name, size, style.uppercase, style.leading)
@@ -1236,8 +1276,13 @@ def cover_title_lines(title: str) -> list[str]:
     return [" ".join(tokens[i] for i in line) for line in wrapped]
 
 
-def _cover_accent_word(lines: list[str]) -> tuple[int, int] | None:
-    """(line, word) of the word painted in the accent colour: the longest one."""
+def _cover_accent_word(lines: list[str], emphasis: set[str] | None = None) -> tuple[int, int] | None:
+    """(line, word) of the word painted in the accent colour: a key word the AI chose, else the longest."""
+    if emphasis:
+        for li, line in enumerate(lines):
+            for wi, word in enumerate(line.split()):
+                if _clean_token(word).lower() in emphasis:
+                    return li, wi
     best: tuple[int, int] | None = None
     best_len = 0
     for li, line in enumerate(lines):
@@ -1248,7 +1293,9 @@ def _cover_accent_word(lines: list[str]) -> tuple[int, int] | None:
     return best if best_len >= 3 else None
 
 
-def write_cover_ass(title: str | None, path: Path, *, width: int, height: int, accent: str) -> bool:
+def write_cover_ass(
+    title: str | None, path: Path, *, width: int, height: int, accent: str, emphasis: set[str] | None = None
+) -> bool:
     """Subtitle file for the cover picture. Returns False when there is no text to draw."""
     lines = cover_title_lines(title or "")
     if not lines:
@@ -1259,7 +1306,7 @@ def write_cover_ass(title: str | None, path: Path, *, width: int, height: int, a
     step = cap * 1.75
     centre_y = height * 0.665
     top_y = centre_y - step * (len(lines) - 1) / 2
-    accent_at = _cover_accent_word(lines)
+    accent_at = _cover_accent_word(lines, emphasis)
     header = (
         "[Script Info]\nScriptType: v4.00+\n"
         f"PlayResX: {width}\nPlayResY: {height}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
@@ -1833,6 +1880,105 @@ def _fit_chain(
     return chain, (center[0], ((h - fg_h) / 2 + center[1] * fg_h) / h)
 
 
+FaceZone = tuple[float, float, float, float]  # (output start, output end, top px, bottom px)
+
+
+def face_zones(pieces: list[Piece], probe: VideoProbe, w: int, h: int) -> list[FaceZone]:
+    """Where the speaker's face is in the edited video, piece by piece (output time, pixels).
+
+    Uses the face the framing step already found (no extra detection, no AI): the same
+    geometry as `_fit_chain`, plus the punch-in growth on zoomed pieces. The zone runs from
+    the forehead to just under the chin, where a caption would cover the mouth.
+    """
+    zones: list[FaceZone] = []
+    t = 0.0
+    if not (probe.width and probe.height):
+        return zones
+    src_ar, dst_ar = probe.width / probe.height, w / h
+    for p in pieces:
+        dur = p.end - p.start
+        if p.center is not None and p.face_h:
+            _chain, (_ox, oy) = _fit_chain(probe, w, h, "[i]", "[o]", "f", p.center)
+            if src_ar <= dst_ar * 1.3:
+                scale = max(w / probe.width, h / probe.height)
+            else:
+                scale = min(w / probe.width, h / probe.height)
+            face_px = p.face_h * probe.height * scale * (ZOOM_FACTOR if p.zoom else 1.0)
+            cy = oy * h
+            zones.append((t, t + dur, cy - face_px * 0.6, cy + face_px * 0.7))
+        t += dur
+    return zones
+
+
+def _dodge_face(top: float, bottom: float, start: float, end: float, zones: list[FaceZone],
+                lo: float, hi: float) -> float:
+    """Vertical shift that keeps a caption block [top, bottom] off the face during [start, end].
+
+    Tries just below the face first (the usual lower-middle spot), then just above it, staying
+    inside [lo, hi] (the safe area). 0 when there is no face or it is already clear.
+    """
+    best: FaceZone | None = None
+    best_t = 0.0
+    for z in zones:
+        overlap_t = min(end, z[1]) - max(start, z[0])
+        if overlap_t > best_t:
+            best, best_t = z, overlap_t
+    if best is None or bottom <= best[2] or top >= best[3]:
+        return 0.0
+    gap = 12.0
+    height = bottom - top
+    below = best[3] + gap
+    if below + height <= hi:
+        return below - top
+    above = best[2] - gap - height
+    if above >= lo:
+        return above - top
+    # Face fills the frame: the lowest safe spot covers the chin rather than the mouth.
+    return max(lo, hi - height) - top
+
+
+def _length_scale(line_texts: list[str], style: CaptionStyle) -> float:
+    """Short punchy captions a little bigger, full ones at the base size (fit still applies)."""
+    if style.mode == "word" or len(line_texts) > 1:
+        return 1.0
+    ratio = len(line_texts[0]) / max(1, style.max_chars_per_line)
+    if ratio <= 0.5:
+        return 1.12
+    if ratio <= 0.75:
+        return 1.06
+    return 1.0
+
+
+def emphasis_words(raw: object) -> set[str] | None:
+    """Lower-cased key words from the AI (both Uzbek scripts), or None to use the local rule."""
+    if not raw or not isinstance(raw, (list, tuple, set)):
+        return None
+    out: set[str] = set()
+    for item in raw:
+        word = _clean_token(str(item)).lower()
+        if word:
+            out.add(word)
+            out.add(uz_cyr_to_lat(word).lower())
+    return out or None
+
+
+def emphasis_index(tokens: list[str], emphasis: set[str] | None) -> int | None:
+    """The one word of a caption painted in the accent colour.
+
+    `emphasis` holds the key words the AI picked from the transcript text; without them only
+    a number stands out (a safe, free rule).
+    """
+    if emphasis:
+        for i, tok in enumerate(tokens):
+            if _clean_token(tok).lower() in emphasis:
+                return i
+        return None
+    for i, tok in enumerate(tokens):
+        if any(c.isdigit() for c in tok):
+            return i
+    return None
+
+
 LOUDNESS_TARGET = "I=-14:TP=-1.5"
 HIGHPASS = "highpass=f=70"
 DE_ESSER = "deesser=i=0.3:m=0.5:f=0.5"
@@ -2360,12 +2506,12 @@ class VideoEditor:
                 )
                 if tp.cut is not None:
                     plan.cut = {real[j] for j in tp.cut if 0 <= j < len(real)}
-                plan.title, plan.caption = tp.title, tp.caption
+                plan.title, plan.caption, plan.emphasis = tp.title, tp.caption, tp.emphasis
         return plan
 
     async def _ai_edit(
         self, sentences: list[Sentence], language: str | None, *, cut: bool, fix: bool, hook: bool,
-        audio_wav: Path | None = None, job_dir: Path | None = None,
+        audio_wav: Path | None = None, job_dir: Path | None = None, extras: dict | None = None,
     ) -> tuple[set[int], list[list[Word]], str | None, str | None]:
         """One AI request for cuts + subtitle fixes + hook, with local fallbacks.
 
@@ -2373,7 +2519,8 @@ class VideoEditor:
         included) and writes the speech that recognition missed (`Sentence.gap`); if that
         fails, the same request is made from the transcript text alone (gaps then stay empty).
         Returns (sentence ids to remove, words of every sentence after text correction,
-        hook title, post caption).
+        hook title, post caption). `extras`, when given, receives "emphasis": the key words
+        the model chose to colour (None when it chose none).
         """
         texts = [s.text for s in sentences]
         plan: EditPlan | None = None
@@ -2388,7 +2535,7 @@ class VideoEditor:
                 [texts[i] for i in real], language=language, ai=self.ai, cut=cut, fix=fix, hook=hook,
                 vocabulary=self.settings.stt_vocabulary,
             ) if real else EditPlan()
-            plan = EditPlan(title=sub.title, caption=sub.caption)
+            plan = EditPlan(title=sub.title, caption=sub.caption, emphasis=sub.emphasis)
             if sub.cut is not None:
                 plan.cut = {real[j] for j in sub.cut if 0 <= j < len(real)}
             if sub.lines is not None:
@@ -2419,6 +2566,8 @@ class VideoEditor:
             fixed.append(ws)
         if filled:
             logger.info("Speech missed by recognition captioned from the audio check: %d stretch(es).", filled)
+        if extras is not None:
+            extras["emphasis"] = plan.emphasis
         return remove, fixed, plan.title, plan.caption
 
     async def _process_impl(
@@ -2449,6 +2598,7 @@ class VideoEditor:
         title: str | None = None
         post_caption: str | None = None
         noise_floor_db: float | None = None
+        emphasis: set[str] | None = None  # key words the AI chose to colour (None = local rule)
 
         needs_speech = probe.has_audio and (
             profile.enabled or style.mode != "none" or options.srt or options.hook
@@ -2525,11 +2675,13 @@ class VideoEditor:
                                 [(round(a, 1), round(b, 1)) for a, b in gaps])
             if (all_words or gaps) and (want_cut or want_fix or options.hook):
                 sentences = sorted(split_sentences(all_words) + gap_sentences(gaps), key=lambda x: x.start)
+                extras: dict = {}
                 try:
                     remove, fixed_words, title, post_caption = await self._ai_edit(
                         sentences, language, cut=want_cut, fix=want_fix, hook=options.hook,
-                        audio_wav=voice_wav if can_listen else None, job_dir=job_dir,
+                        audio_wav=voice_wav if can_listen else None, job_dir=job_dir, extras=extras,
                     )
+                    emphasis = emphasis_words(extras.get("emphasis"))
                 except Exception:  # noqa: BLE001 - AI polish is optional: keep the video going
                     logger.exception("job_id=%d AI edit step failed; using the transcript as is.", job_id)
                     remove = cap_removals(sentences, find_retakes_local(sentences)) if want_cut else set()
@@ -2568,8 +2720,25 @@ class VideoEditor:
         # The hook is on by default; with no AI key it is simply skipped (the startup check
         # already tells the admin which keys are missing), so no note on every video.
 
-        ass_name: str | None = None
         w, h = options.frame_size
+        srt_path: Path | None = None
+        if options.srt and words:
+            srt_path = job_dir / f"subtitles_{job_id}.srt"
+            write_srt(build_cues(words, CaptionStyleForSrt, edited_duration), srt_path)
+
+        pieces = plan_pieces(keep, source_words, zoom=options.zoom, fps=probe.fps)
+        avoid: list[FaceZone] = []
+        if self._framing_matters(probe, options):
+            track = await detect_face_track(input_path, probe, self.settings.ffmpeg_bin)
+            if track:
+                pieces = [replace(p, center=subject_center(track, p.start, p.end),
+                                  face_h=subject_size(track, p.start, p.end)) for p in pieces]
+                avoid = face_zones(pieces, probe, w, h)
+                logger.info("job_id=%d face tracked: %d samples, centre=%s", job_id, len(track),
+                            tuple(round(v, 2) for v in subject_center(track) or ()))
+
+        # Captions are written after face tracking, so they can step off the speaker's face.
+        ass_name: str | None = None
         if (cues and style.mode != "none") or title:
             ass_name = "captions.ass"
             write_ass_subtitles(
@@ -2581,20 +2750,9 @@ class VideoEditor:
                 position=options.position,
                 title=title,
                 title_duration=min(3.2, edited_duration),
+                avoid=avoid or None,
+                emphasis=emphasis,
             )
-
-        srt_path: Path | None = None
-        if options.srt and words:
-            srt_path = job_dir / f"subtitles_{job_id}.srt"
-            write_srt(build_cues(words, CaptionStyleForSrt, edited_duration), srt_path)
-
-        pieces = plan_pieces(keep, source_words, zoom=options.zoom, fps=probe.fps)
-        if self._framing_matters(probe, options):
-            track = await detect_face_track(input_path, probe, self.settings.ffmpeg_bin)
-            if track:
-                pieces = [replace(p, center=subject_center(track, p.start, p.end)) for p in pieces]
-                logger.info("job_id=%d face tracked: %d samples, centre=%s", job_id, len(track),
-                            tuple(round(v, 2) for v in subject_center(track) or ()))
         output_path, render_notes = await self._render(
             job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
             options=options, ass_name=ass_name, duration=edited_duration,
@@ -2603,7 +2761,7 @@ class VideoEditor:
         notes += render_notes
         cover_path, thumb_path = await self._make_cover(
             job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
-            options=options, title=title, duration=probe.duration_sec,
+            options=options, title=title, duration=probe.duration_sec, emphasis=emphasis,
         )
 
         logger.info(
@@ -2639,13 +2797,15 @@ class VideoEditor:
         options: EditOptions,
         title: str | None,
         duration: float,
+        emphasis: set[str] | None = None,
     ) -> tuple[Path | None, Path | None]:
         """Cover picture + Telegram thumbnail. Never fails the job: no cover is fine."""
         try:
             w, h = options.frame_size
             at, center = pick_cover_time(pieces, duration)
             ass_name = "cover.ass" if write_cover_ass(
-                title, job_dir / "cover.ass", width=w, height=h, accent=options.caption_style.highlight_color
+                title, job_dir / "cover.ass", width=w, height=h, accent=options.caption_style.highlight_color,
+                emphasis=emphasis,
             ) else None
             cmd = build_cover_command(
                 self.settings.ffmpeg_bin, input_path.resolve(), probe, at=at, center=center, width=w, height=h,
