@@ -54,7 +54,12 @@ Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom`) can
   join date, `/users ali` or `/users @ali` searches by username or name, `/users 123456789`
   by id. `/stats` also shows the 5 users who sent the most videos.
 
-Anyone else who types `/stats`, `/fails`, `/users`, `/ai`, `/update`, `/restart` or `/version` gets no reply, as for an unknown command.
+- `/broadcast <text>` — sends a message to everyone who started the bot, except people who
+  turned reminders off or blocked the bot. Reply `/broadcast` to any message (photo, video,
+  text) to send a copy of it. The bot first shows how many people will get it, with
+  "Yuborish" / "Bekor qilish" buttons, then reports how many got it.
+
+Anyone else who types `/stats`, `/fails`, `/users`, `/ai`, `/update`, `/restart`, `/version` or `/broadcast` gets no reply, as for an unknown command.
 
 Set `STATS_DAILY_HOUR=21` to also get a short summary every day at 21:00.
 Telegram user ids, @usernames and first/last names, command names and message types are
@@ -89,6 +94,7 @@ editorbot/
 ├── editor.py         # VAD/energy cutting, retake removal, word-synced ASS captions, FFmpeg render
 ├── styles.py         # Cut profiles, caption styles, formats, EditOptions and presets
 ├── db.py             # Async SQLite queue, rate-limiting, usage events, crash recovery
+├── retention.py      # reminders, /invite bonus, /notify, /broadcast
 ├── stats.py          # /stats, /fails and /users text for admins
 ├── admins.py         # ADMIN_IDS + ADMIN_USERNAMES (pinned to the first account)
 ├── ai_router.py      # Providers, per-job model chains, fallback, model check, alerts, cache, usage
@@ -176,6 +182,25 @@ Run unit tests:
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## Odamlarni qaytarish (eslatma, taklif, bonus)
+
+- **Eslatma**: `/start` bosib video yubormagan odamga bir marta (24 soatdan keyin), videolar
+  qilib keyin jim bo'lgan odamga 7 kundan keyin qisqa eslatma va bitta foydali maslahat.
+  Bir odamga 14 kunda bir martadan ko'p emas, javobsiz 3 tadan keyin to'xtaydi, 90 kundan
+  ko'p jim bo'lganlarga yozilmaydi, faqat soat 10–20 orasida. Har eslatmada
+  "🔕 Eslatmalarni o'chirish" tugmasi bor, `/notify` bilan ham o'chadi va yoqiladi.
+  Botni bloklaganlar belgilanadi va ularga boshqa yozilmaydi.
+- **Taklif**: `/invite` shaxsiy link beradi (`t.me/<bot>?start=r<id>`). Do'st shu link
+  bilan kelib birinchi videosi tayyor bo'lsa, taklif qilgan odam 3 ta bonus video oladi
+  (soatlik limitga qaramaydi). Soatlik limitga yetgan odamga shu imkoniyat aytiladi.
+- **Video ostida tugmalar**: "🔁 Boshqa uslubda" (shu videoni qayta yuklamasdan boshqa
+  uslub tanlash) va "👥 Do'stga ulashish".
+- **`/broadcast`** (adminlar uchun): yangilik haqida hammaga xabar.
+- `/stats` da "🔁 Qaytish" bo'limi: qaytayotganlar, eslatmadan keyin qaytganlar, taklif
+  bilan kelganlar, bonus ishlatilgani, eslatmani o'chirgan va bloklaganlar.
+
+Hammasi `.env` dagi "Bringing people back" bo'limida sozlanadi.
 
 ## Required channel subscription
 

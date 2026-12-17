@@ -118,6 +118,18 @@ class StatsReport:
     all_time_done: int = 0
     events_since: float | None = None
     top_users: list = field(default_factory=list)  # (label, videos) for the period, most first
+    # Bringing people back (retention.py)
+    returning: int = 0  # all time: users with finished videos on 2+ different days
+    repeat: int = 0  # in the period: users with a video who also had one before the period
+    with_videos: int = 0  # in the period: users with at least one video
+    reminders: Counter = field(default_factory=Counter)  # first / idle
+    comebacks: int = 0
+    ref_joined: int = 0
+    ref_rewarded: int = 0
+    bonus_used: int = 0
+    reedits: int = 0
+    notify_off: int = 0
+    blocked: int = 0
 
 
 async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> StatsReport:
@@ -186,12 +198,42 @@ async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> S
             r.rejects[detail or "?"] += 1
         elif kind == "video_in":
             r.videos_in += 1
+        elif kind == "remind":
+            r.reminders[detail or "?"] += 1
+        elif kind == "comeback":
+            r.comebacks += 1
+        elif kind == "ref_join":
+            r.ref_joined += 1
+        elif kind == "ref_bonus":
+            r.ref_rewarded += 1
+        elif kind == "bonus_used":
+            r.bonus_used += 1
+        elif kind == "reedit":
+            r.reedits += 1
     rows = await db.fetch_all(
         "SELECT COUNT(DISTINCT user_id) AS n FROM events WHERE kind = 'sub_block' AND ts >= ?;", (since,)
     )
     r.sub_blocked_users = int(rows[0]["n"] or 0)
     rows = await db.fetch_all("SELECT MIN(ts) AS t FROM events;")
     r.events_since = float(rows[0]["t"]) if rows and rows[0]["t"] is not None else None
+
+    rows = await db.fetch_all(
+        "SELECT COUNT(*) AS n FROM (SELECT user_id FROM jobs WHERE status = 'done' "
+        "GROUP BY user_id HAVING COUNT(DISTINCT date(created_at, 'unixepoch', 'localtime')) >= 2);"
+    )
+    r.returning = int(rows[0]["n"] or 0)
+    rows = await db.fetch_all(
+        "SELECT COUNT(DISTINCT p.user_id) AS n, "
+        "COUNT(DISTINCT CASE WHEN EXISTS (SELECT 1 FROM jobs o WHERE o.user_id = p.user_id "
+        "AND o.created_at < ? AND o.status = 'done') THEN p.user_id END) AS rep "
+        "FROM jobs p WHERE p.created_at >= ? AND p.status = 'done';",
+        (since, since),
+    )
+    r.with_videos, r.repeat = int(rows[0]["n"] or 0), int(rows[0]["rep"] or 0)
+    rows = await db.fetch_all(
+        "SELECT COALESCE(SUM(notify_off), 0) AS off, COUNT(blocked_at) AS bl FROM users;"
+    )
+    r.notify_off, r.blocked = int(rows[0]["off"] or 0), int(rows[0]["bl"] or 0)
 
     for row in await db.fetch_all("SELECT lang, COUNT(*) AS n FROM user_lang GROUP BY lang;"):
         r.ui_langs[str(row["lang"])] = int(row["n"])
@@ -352,6 +394,25 @@ def format_report(r: StatsReport, now: float | None = None) -> str:
         lines.append(f"• O'rtacha uzunlik {fmt_secs(r.avg_duration)}"
                      + (f", montaj {fmt_secs(r.avg_work)}" if r.avg_work >= 1 else ""))
     lines.append(f"• Hamma vaqt: {r.all_time_jobs} ta, {r.all_time_done} tayyor")
+
+    lines += [
+        "",
+        "🔁 <b>Qaytish</b>",
+        f"• Bir necha kun video qilganlar (hamma vaqt): {r.returning}",
+        f"• Shu davrda video qilganlar: {r.with_videos}, shundan oldin ham qilgan: {r.repeat}",
+    ]
+    if r.reminders or r.comebacks:
+        lines.append(
+            f"• Eslatma yuborildi: {sum(r.reminders.values())}"
+            f" (birinchi video {r.reminders.get('first', 0)} · uzoq jim {r.reminders.get('idle', 0)})"
+            f" · eslatmadan keyin qaytdi: {r.comebacks}"
+        )
+    if r.ref_joined or r.ref_rewarded or r.bonus_used:
+        lines.append(f"• Taklif bilan keldi: {r.ref_joined} · bonus berildi: {r.ref_rewarded}"
+                     f" · bonus ishlatildi: {r.bonus_used}")
+    if r.reedits:
+        lines.append(f"• «Boshqa uslubda» bosildi: {r.reedits}")
+    lines.append(f"• Eslatmani o'chirgan: {r.notify_off} · botni bloklagan: {r.blocked}")
 
     lines += ["", "⚠️ <b>Xato sabablari</b>"]
     if r.reasons:

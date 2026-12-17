@@ -685,6 +685,134 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "😔 Бейнені жүктеу мүмкін болмады. Сәл кейін қайталаңыз.",
         "😔 Couldn't download the video. Please try again a bit later.",
     ),
+    # --- Bringing people back (retention.py) -------------------------------------
+    "rm.first": (
+        "👋 Salom! Botni ochgan edingiz, lekin hali birorta video montaj qilinmadi.\n\n"
+        "Gapirib turgan istalgan videoni yuboring — pauza va «eee»larni kesaman, subtitr qo'shaman "
+        "va Reels formatiga keltiraman. Bir daqiqalik video ham kifoya.",
+        "👋 Привет! Вы открыли бота, но ещё не смонтировали ни одного видео.\n\n"
+        "Пришлите любое видео, где вы говорите, — вырежу паузы и «эээ», добавлю субтитры "
+        "и приведу к формату Reels. Хватит и минутного ролика.",
+        "👋 Сәлем! Ботты ашқансыз, бірақ әлі бір де бір бейне монтаждалмады.\n\n"
+        "Сөйлеп тұрған кез келген бейнені жіберіңіз — үзілістер мен «эээ»-ні қиямын, субтитр қосамын "
+        "және Reels форматына келтіремін. Бір минуттық бейне де жеткілікті.",
+        "👋 Hi! You opened the bot but haven't edited a video yet.\n\n"
+        "Send any video of you talking — I'll cut the pauses and “umm”s, add subtitles "
+        "and fit it to the Reels format. A one-minute clip is enough.",
+    ),
+    "rm.idle": (
+        "🎬 Yangi video tayyormi?\n\nYuboring — pauza va «eee»larni kesib, subtitr qo'shib beraman.",
+        "🎬 Есть новое видео?\n\nПрисылайте — вырежу паузы и «эээ», добавлю субтитры.",
+        "🎬 Жаңа бейне дайын ба?\n\nЖіберіңіз — үзілістер мен «эээ»-ні қиып, субтитр қосып беремін.",
+        "🎬 Got a new video?\n\nSend it — I'll cut the pauses and “umm”s and add subtitles.",
+    ),
+    "rm.tip": ("💡 {tip}", "💡 {tip}", "💡 {tip}", "💡 {tip}"),
+    "tip.link": (
+        "Instagram, TikTok yoki YouTube linkini yuborsangiz, videoni yuklab beraman.",
+        "Пришлите ссылку из Instagram, TikTok или YouTube — скачаю видео.",
+        "Instagram, TikTok не YouTube сілтемесін жіберсеңіз, бейнені жүктеп беремін.",
+        "Send an Instagram, TikTok or YouTube link and I'll download the video.",
+    ),
+    "tip.settings": (
+        "/settings orqali yoqqan uslubingizni bir marta saqlang — keyin har videoda shu ishlatiladi.",
+        "Сохраните любимый стиль в /settings — он будет применяться к каждому видео.",
+        "Ұнаған стильді /settings арқылы бір рет сақтаңыз — содан кейін әр бейнеде қолданылады.",
+        "Save your favourite style once in /settings and every video will use it.",
+    ),
+    "tip.round": (
+        "Dumaloq video (krug) yuborsangiz ham montaj qilaman.",
+        "Круглые видеосообщения (кружки) тоже монтирую.",
+        "Дөңгелек бейнехабарды (кружок) да монтаждаймын.",
+        "Round video messages work too.",
+    ),
+    "tip.reedit": (
+        "Tayyor video ostidagi «🔁 Boshqa uslubda» tugmasi o'sha videoni qayta yubormasdan boshqa uslubda qiladi.",
+        "Кнопка «🔁 В другом стиле» под готовым видео переделает его, не загружая заново.",
+        "Дайын бейне астындағы «🔁 Басқа стильде» батырмасы оны қайта жүктемей басқа стильде жасайды.",
+        "The “🔁 Another style” button under a finished video redoes it without uploading again.",
+    ),
+    "tip.invite": (
+        "Do'stingizni taklif qiling: u birinchi videosini qilsa, sizga +{bonus} bonus video. /invite",
+        "Пригласите друга: когда он смонтирует первое видео, вам +{bonus} бонусных видео. /invite",
+        "Досыңызды шақырыңыз: ол алғашқы бейнесін жасаса, сізге +{bonus} бонус бейне. /invite",
+        "Invite a friend: when they edit their first video, you get +{bonus} bonus videos. /invite",
+    ),
+    "rm.btn_off": (
+        "🔕 Eslatmalarni o'chirish", "🔕 Отключить напоминания", "🔕 Еске салуды өшіру", "🔕 Turn off reminders",
+    ),
+    "rm.off": (
+        "🔕 Eslatmalar o'chirildi. Qayta yoqish: /notify",
+        "🔕 Напоминания отключены. Включить снова: /notify",
+        "🔕 Еске салу өшірілді. Қайта қосу: /notify",
+        "🔕 Reminders are off. Turn them back on: /notify",
+    ),
+    "rm.on": (
+        "🔔 Eslatmalar yoqildi: uzoq vaqt video yubormasangiz, kamdan-kam eslatib turaman. O'chirish: /notify",
+        "🔔 Напоминания включены: если долго не будет видео, изредка напомню. Отключить: /notify",
+        "🔔 Еске салу қосылды: ұзақ уақыт бейне жібермесеңіз, анда-санда еске саламын. Өшіру: /notify",
+        "🔔 Reminders are on: if you don't send a video for a long time, I'll remind you now and then. "
+        "Turn off: /notify",
+    ),
+    "inv.text": (
+        "👥 <b>Do'stlarni taklif qiling</b>\n\n"
+        "Shu havolani do'stingizga yuboring. U botga kirib, birinchi videosini montaj qilsa, sizga "
+        "<b>+{bonus} bonus video</b> beriladi. Bonus soatlik limit tugaganda ishlatiladi.\n\n"
+        "🔗 {link}\n\n"
+        "Taklif qilganlaringiz: {joined} · video qilganlar: {done}\n🎁 Bonus videolaringiz: {left}",
+        "👥 <b>Приглашайте друзей</b>\n\n"
+        "Отправьте эту ссылку другу. Когда он зайдёт в бота и смонтирует первое видео, вы получите "
+        "<b>+{bonus} бонусных видео</b>. Бонус тратится, когда закончился лимит в час.\n\n"
+        "🔗 {link}\n\n"
+        "Вы пригласили: {joined} · смонтировали видео: {done}\n🎁 Ваши бонусные видео: {left}",
+        "👥 <b>Достарыңызды шақырыңыз</b>\n\n"
+        "Осы сілтемені досыңызға жіберіңіз. Ол ботқа кіріп, алғашқы бейнесін монтаждаса, сізге "
+        "<b>+{bonus} бонус бейне</b> беріледі. Бонус сағаттық шек біткенде қолданылады.\n\n"
+        "🔗 {link}\n\n"
+        "Шақырғандарыңыз: {joined} · бейне жасағандар: {done}\n🎁 Бонус бейнелеріңіз: {left}",
+        "👥 <b>Invite friends</b>\n\n"
+        "Send this link to a friend. When they open the bot and edit their first video, you get "
+        "<b>+{bonus} bonus videos</b>. Bonus videos are used when your hourly limit is reached.\n\n"
+        "🔗 {link}\n\n"
+        "You invited: {joined} · edited a video: {done}\n🎁 Your bonus videos: {left}",
+    ),
+    "inv.plain": (
+        "👥 Botni do'stlaringizga ulashing:\n\n🔗 {link}",
+        "👥 Поделитесь ботом с друзьями:\n\n🔗 {link}",
+        "👥 Ботты достарыңызбен бөлісіңіз:\n\n🔗 {link}",
+        "👥 Share the bot with your friends:\n\n🔗 {link}",
+    ),
+    "inv.share": (
+        "Reels va Stories videolarni o'zi montaj qiladigan bot: pauzalarni kesadi, subtitr qo'shadi.",
+        "Бот, который сам монтирует Reels и Stories: режет паузы, добавляет субтитры.",
+        "Reels пен Stories бейнелерін өзі монтаждайтын бот: үзілістерді қияды, субтитр қосады.",
+        "A bot that edits Reels and Stories for you: cuts pauses, adds subtitles.",
+    ),
+    "inv.btn_share": ("📤 Do'stga yuborish", "📤 Отправить другу", "📤 Досқа жіберу", "📤 Send to a friend"),
+    "inv.reward": (
+        "🎉 Siz taklif qilgan do'stingiz birinchi videosini tayyorladi! Sizga <b>+{bonus} bonus video</b> "
+        "qo'shildi (jami {total}). Soatlik limit tugaganda o'zi ishlatiladi.",
+        "🎉 Приглашённый вами друг смонтировал первое видео! Вам добавлено <b>+{bonus} бонусных видео</b> "
+        "(всего {total}). Они тратятся сами, когда закончится лимит в час.",
+        "🎉 Сіз шақырған досыңыз алғашқы бейнесін жасады! Сізге <b>+{bonus} бонус бейне</b> қосылды "
+        "(барлығы {total}). Сағаттық шек біткенде өзі қолданылады.",
+        "🎉 The friend you invited edited their first video! You got <b>+{bonus} bonus videos</b> "
+        "(total {total}). They are used automatically when your hourly limit is reached.",
+    ),
+    "inv.hint": (
+        "👥 Kutmasdan davom etish uchun do'stingizni taklif qiling — har biri uchun +{bonus} video: /invite",
+        "👥 Чтобы не ждать, пригласите друга — за каждого +{bonus} видео: /invite",
+        "👥 Күтпеу үшін досыңызды шақырыңыз — әрқайсысы үшін +{bonus} бейне: /invite",
+        "👥 To skip the wait, invite a friend — +{bonus} videos for each: /invite",
+    ),
+    "bonus.used": (
+        "🎁 Bonus video ishlatildi · qoldi: {left}",
+        "🎁 Использовано бонусное видео · осталось: {left}",
+        "🎁 Бонус бейне қолданылды · қалды: {left}",
+        "🎁 A bonus video was used · left: {left}",
+    ),
+    "btn.reedit": ("🔁 Boshqa uslubda", "🔁 В другом стиле", "🔁 Басқа стильде", "🔁 Another style"),
+    "btn.invite": ("👥 Do'stga ulashish", "👥 Поделиться", "👥 Бөлісу", "👥 Share with a friend"),
+    "cmd.invite": ("Do'stlarni taklif qilish", "Пригласить друзей", "Достарды шақыру", "Invite friends"),
 }
 
 # Prefix of the translation keys for each option field's values.

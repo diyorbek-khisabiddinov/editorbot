@@ -14,6 +14,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -70,6 +71,13 @@ from worker import JobWorker
 from downloader import LinkDownloader, cleanup_stale_link_dirs
 from link_bot import EDIT_CALLBACK, create_link_router, link_report, ytdlp_maintenance
 from update_bot import create_update_router, report_last_run
+from retention import (
+    OFF_CALLBACK,
+    REEDIT_PREFIX,
+    create_retention_router,
+    parse_referral,
+    reminder_loop,
+)
 from updater import Updater
 
 logger = logging.getLogger(__name__)
@@ -237,7 +245,10 @@ def _format_rejection(check: EnqueueCheck, settings: Settings, lang: str) -> str
         return t(lang, "rej.active")
     if check.reason == "hourly_limit":
         minutes = max(1, math.ceil(check.retry_after_sec / 60))
-        return t(lang, "rej.hourly", limit=settings.user_hourly_limit, wait=minutes)
+        text = t(lang, "rej.hourly", limit=settings.user_hourly_limit, wait=minutes)
+        if settings.retention.referral_bonus > 0:
+            text += "\n\n" + t(lang, "inv.hint", bonus=settings.retention.referral_bonus)
+        return text
     if check.reason == "queue_full":
         return t(lang, "rej.queue_full")
     return t(lang, "rej.other")
@@ -345,6 +356,9 @@ class ActivityMiddleware(BaseMiddleware):
             self._seen[user.id] = now
             if len(self._seen) > 5000:
                 self._seen.clear()
+            if not (isinstance(event, CallbackQuery) and event.data == OFF_CALLBACK):
+                # First action since a reminder: counted as a comeback in /stats.
+                await self.db.note_return(user.id, now)
             await self.db.touch_user(
                 user.id,
                 now,
@@ -368,6 +382,13 @@ class ActivityMiddleware(BaseMiddleware):
         await self.db.log_event(user.id, "msg", kind, now)
 
 
+def is_opt_out(event: object) -> bool:
+    """The "turn off reminders" button or /notify."""
+    if isinstance(event, CallbackQuery):
+        return event.data == OFF_CALLBACK
+    return command_name(getattr(event, "text", None)) in ("notify", "reminders")
+
+
 class SubscriptionMiddleware(BaseMiddleware):
     """Outer middleware: stops messages and button presses from users not in REQUIRED_CHANNEL."""
 
@@ -383,6 +404,8 @@ class SubscriptionMiddleware(BaseMiddleware):
         if user is None or user.is_bot or not self.checker.enabled:
             return await handler(event, data)
         is_check = isinstance(event, CallbackQuery) and event.data == CHECK_CALLBACK
+        if is_opt_out(event):
+            return await handler(event, data)  # turning reminders off must work for everyone
         if await self.checker.is_allowed(user.id, fresh=is_check):
             return await handler(event, data)
         with contextlib.suppress(Exception):
@@ -472,10 +495,31 @@ def create_router(
             LANGUAGE_PROMPT, reply_markup=InlineKeyboardMarkup(inline_keyboard=language_keyboard("L:", current))
         )
 
+    async def _spend_bonus(check: EnqueueCheck, user_id: int, lang: str) -> str:
+        """Spend a bonus video when the hourly limit was passed with one. Returns a line to show."""
+        if not check.use_bonus:
+            return ""
+        left = await db.use_bonus_video(user_id)
+        if left is None:
+            return ""
+        await _log(user_id, "bonus_used")
+        return "\n\n" + t(lang, "bonus.used", left=left)
+
+    def _bonus_ok() -> bool:
+        return settings.retention.referral_bonus > 0
+
     @router.message(Command("start", "help"))
     async def cmd_start(message: Message) -> None:
         if message.from_user is None:
             return
+        parts = (message.text or "").split(maxsplit=1)
+        referrer = parse_referral(parts[1] if len(parts) > 1 else None)
+        if referrer is not None:
+            try:
+                if await db.set_referrer(message.from_user.id, referrer):
+                    await _log(message.from_user.id, "ref_join")
+            except Exception:  # noqa: BLE001 - an invite link must never break /start
+                logger.debug("Could not store referrer.", exc_info=True)
         # First visit: choose the interface language before anything else.
         if await db.get_ui_lang(message.from_user.id) is None:
             await _ask_language(message)
@@ -633,6 +677,7 @@ def create_router(
             user_hourly_limit=settings.user_hourly_limit,
             unlimited=settings.is_unlimited(user_id, user.username)
             or user_id in settings.admin_ids,
+            bonus_ok=_bonus_ok(),
         )
         if not check.allowed:
             await _log(user_id, "reject", check.reason)
@@ -661,8 +706,10 @@ def create_router(
             )
             status = await reply(t(lang, "queuing"))
             job_id, position = await _enqueue(item, status.message_id)
+            bonus_line = await _spend_bonus(check, user_id, lang)
             await status.edit_text(
-                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)),
+                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang))
+                + bonus_line,
                 parse_mode="HTML",
             )
             return
@@ -691,6 +738,31 @@ def create_router(
         await _log(user.id, "video_in", "link")
         await _offer_edit(
             user=user, chat_id=msg.chat.id, media=video, media_kind="video", caption=None, reply=msg.reply
+        )
+
+    @router.callback_query(F.data.startswith(REEDIT_PREFIX))
+    async def handle_reedit(callback: CallbackQuery) -> None:
+        """"🔁 Another style" under a finished video: the settings panel again for the same upload."""
+        user = callback.from_user
+        lang = await _lang(user)
+        raw = (callback.data or "")[len(REEDIT_PREFIX):]
+        job = await db.get_job_for_user(int(raw), user.id) if raw.isdigit() else None
+        msg = callback.message
+        if job is None or not isinstance(msg, Message):
+            await callback.answer(t(lang, "err.expired"), show_alert=True)
+            return
+        await callback.answer()
+        await _log(user.id, "reedit")
+        await _log(user.id, "video_in", "reedit")
+        media = SimpleNamespace(
+            file_id=str(job["file_id"]),
+            file_unique_id=job["file_unique_id"],
+            file_size=int(job["file_size_bytes"] or 0),
+            duration=float(job["duration_sec"] or 0),
+        )
+        await _offer_edit(
+            user=user, chat_id=msg.chat.id, media=media, media_kind=job["media_kind"] or "video",
+            caption=None, reply=msg.reply,
         )
 
     async def _get_item(callback: CallbackQuery, token: str) -> PendingSelection | None:
@@ -794,6 +866,7 @@ def create_router(
             user_hourly_limit=settings.user_hourly_limit,
             unlimited=settings.is_unlimited(item.user_id, callback.from_user.username)
             or item.user_id in settings.admin_ids,
+            bonus_ok=_bonus_ok(),
         )
         if not check.allowed:
             await _log(item.user_id, "reject", check.reason)
@@ -802,10 +875,12 @@ def create_router(
 
         pending.pop(token, None)
         job_id, position = await _enqueue(item, callback.message.message_id)
+        bonus_line = await _spend_bonus(check, item.user_id, lang)
         await callback.answer(t(lang, "queued.toast"))
         with contextlib.suppress(Exception):
             await callback.message.edit_text(  # type: ignore[union-attr]
-                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)),
+                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang))
+                + bonus_line,
                 parse_mode="HTML",
             )
 
@@ -817,7 +892,7 @@ async def set_bot_commands(bot: Bot) -> None:
     for code in LANGS:
         commands = [
             BotCommand(command=name, description=t(code, f"cmd.{name}"))
-            for name in ("start", "settings", "language", "cancel")
+            for name in ("start", "settings", "invite", "language", "cancel")
         ]
         with contextlib.suppress(Exception):
             await bot.set_my_commands(commands, language_code=code)
@@ -1009,6 +1084,9 @@ async def main() -> int:
             request_exit=request_exit, started_at=started_at,
         )
     )
+    dp.include_router(
+        create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids)
+    )
     dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai))
     if settings.links.enabled:
         # After the main router: commands and videos go there first; a link is never an edit job.
@@ -1021,6 +1099,11 @@ async def main() -> int:
     daily_task = (
         asyncio.create_task(daily_summary(db, notify_admins, settings.stats_daily_hour), name="daily-stats")
         if 0 <= settings.stats_daily_hour <= 23
+        else None
+    )
+    remind_task = (
+        asyncio.create_task(reminder_loop(db, bot, settings.retention), name="reminders")
+        if settings.retention.reminders
         else None
     )
     links_task = (
@@ -1045,6 +1128,8 @@ async def main() -> int:
             daily_task.cancel()
         if links_task is not None:
             links_task.cancel()
+        if remind_task is not None:
+            remind_task.cancel()
         report_task.cancel()
         worker.stop()
         try:

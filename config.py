@@ -14,6 +14,7 @@ from pathlib import Path
 from ai_router import DEFAULT_CHAINS, JOBS, KNOWN_PROVIDERS, AiSettings, normalize_lang
 from subscription import SubscriptionSettings, normalize_channel
 from downloader import LinkSettings, parse_link_settings  # noqa: I001  (kept apart for merges)
+from retention import RetentionSettings, parse_retention_settings
 
 try:
     from dotenv import load_dotenv
@@ -136,6 +137,8 @@ class Settings:
     subscription: SubscriptionSettings = field(default_factory=SubscriptionSettings)
     # Videos downloaded from links (Instagram, TikTok...): own small queue, see downloader.py.
     links: LinkSettings = field(default_factory=LinkSettings)
+    # Bringing people back: reminders, invites with bonus videos, buttons under a finished video.
+    retention: RetentionSettings = field(default_factory=RetentionSettings)
 
     def is_unlimited(self, user_id: int, username: str | None) -> bool:
         """True for users exempt from per-user limits (matched by username or numeric ID)."""
@@ -274,6 +277,7 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
             cache_sec=_parse_float("REQUIRED_CHANNEL_CACHE_SEC", 600.0),
         ),
         links=parse_link_settings(os.environ),
+        retention=parse_retention_settings(os.environ),
     )
 
 
