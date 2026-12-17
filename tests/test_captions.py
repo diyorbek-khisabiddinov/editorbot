@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -82,6 +83,7 @@ def make_wav(seconds: float = 4.0) -> tuple[Path, Path]:
     return wav, job_dir
 
 
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is not installed")
 class ListenTests(unittest.TestCase):
     def _sentences(self):
         from editor import Word, split_sentences
