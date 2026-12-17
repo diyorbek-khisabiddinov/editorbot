@@ -47,6 +47,7 @@ from i18n import (
 from admins import AdminRegistry
 from menu import ADMIN_COMMANDS, CommandMenu, menu_commands
 from ai_router import AiRouter
+from net_tls import setup_tls
 from stats import (
     collect,
     format_report,
@@ -1017,6 +1018,8 @@ async def main() -> int:
     started_at = time.time()
     settings = load_settings()
     setup_logging(settings)
+    # Before any connection: trust the PC's own certificates too (university/office networks).
+    tls = setup_tls(data_dir=settings.db_path.parent)
     ffmpeg_problems = check_ffmpeg(settings)
     cleanup_stale_tmp(settings.tmp_dir)
 
@@ -1056,6 +1059,10 @@ async def main() -> int:
                 await bot.send_message(admin_id, text[:4000], parse_mode=parse_mode)
 
     ai.set_notifier(notify_admins)
+    if tls.problems:
+        await notify_admins("⚠️ Sertifikat sozlamasi: " + "; ".join(tls.problems))
+    for note in settings.ai.key_notes:
+        await notify_admins("ℹ️ " + note)
     if ffmpeg_problems:
         await notify_admins(
             "⚠️ Some FFmpeg filters do not work on this PC; videos are still edited without them:\n"

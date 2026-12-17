@@ -4,7 +4,8 @@ Kept apart from the editing queue on purpose: downloads have their own small que
 (`LINK_CONCURRENCY`, default 1), run yt-dlp and FFmpeg at low CPU priority with one thread,
 and never touch the SQLite job queue, so an editing job is never blocked or slowed by them.
 
-yt-dlp runs as a separate process (`python -m yt_dlp`), so a hang can be killed, and an
+yt-dlp runs as a separate process (`python net_tls.py yt_dlp`: `python -m yt_dlp` that trusts the
+PC's own certificates, see net_tls.py), so a hang can be killed, and an
 updated yt-dlp (`/ytdlp update` or `YTDLP_AUTO_UPDATE=1`) is used by the next link without
 restarting the bot.
 """
@@ -29,6 +30,8 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from net_tls import module_command
 
 logger = logging.getLogger(__name__)
 
@@ -164,14 +167,15 @@ class LinkSettings:
     cookies_file: Path | None = None
     cookies_from_browser: str = ""  # e.g. "firefox"; only tried after a plain attempt fails
     proxy: str = ""
-    ytdlp_cmd: tuple[str, ...] = ()  # empty = this Python's `-m yt_dlp`
+    ytdlp_cmd: tuple[str, ...] = ()  # empty = this Python's yt_dlp module (through net_tls)
     auto_update: bool = False
     max_age_days: int = 45  # warn admins when the installed yt-dlp is older than this
     cache_hours: float = 72.0  # resend a link already sent, by Telegram file id, for this long
 
     @property
     def command(self) -> tuple[str, ...]:
-        return self.ytdlp_cmd or (sys.executable, "-m", "yt_dlp")
+        # net_tls runs the module with the bot's certificate trust (university/office networks).
+        return self.ytdlp_cmd or module_command("yt_dlp")
 
     @property
     def uses_module(self) -> bool:

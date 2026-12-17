@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 import re
@@ -164,7 +165,31 @@ def _csv(raw: str | None) -> list[str]:
     return [item.strip() for item in (raw or "").split(",") if item.strip()]
 
 
-def parse_ai_settings(env: Mapping[str, str]) -> AiSettings:
+# Characters a copy-paste can bring along that are never part of a key: quotes, backticks,
+# zero-width spaces, the UTF-8 BOM Notepad writes.
+_KEY_JUNK = "\"'`\u200b\u200c\u200d\u2060\ufeff\u00a0"
+_KEY_SPLIT = re.compile(r"[,;\s]+")
+
+
+def _api_keys(raw: str | None) -> list[str]:
+    """Keys from one variable: separated by commas, ';' or spaces (no key contains those),
+    with stray quotes and invisible characters removed. Order kept, repeats dropped."""
+    keys: list[str] = []
+    for item in _KEY_SPLIT.split(raw or ""):
+        key = item.strip(_KEY_JUNK + " \t\r\n")
+        for ch in _KEY_JUNK:
+            key = key.replace(ch, "")
+        if key and key not in keys:
+            keys.append(key)
+    return keys
+
+
+def is_key_var(name: str) -> bool:
+    """Environment variables that hold API keys."""
+    return name == "API_KEYS" or name.endswith("_API_KEYS") or name.endswith("_API_KEY")
+
+
+def parse_ai_settings(env: Mapping[str, str], sources: Mapping[str, str] | None = None) -> AiSettings:
     """Read providers, keys and chains from the environment.
 
     * `<PROVIDER>_API_KEYS` (or `_API_KEY`), comma-separated, for groq, gemini, mistral,
@@ -179,13 +204,25 @@ def parse_ai_settings(env: Mapping[str, str]) -> AiSettings:
         if m and value.strip():
             urls[m.group(1).lower()] = value.strip().rstrip("/")
     all_urls = {**KNOWN_PROVIDERS, **urls}
+    sources = sources or {}
     keys: dict[str, list[str]] = {}
+    key_sources: dict[str, str] = {}
+
+    def where(var: str) -> str:
+        return f"{var} ({sources[var]})" if var in sources else var
+
     for name in all_urls:
         up = name.upper()
-        keys[name] = _csv(env.get(f"{up}_API_KEYS")) or _csv(env.get(f"{up}_API_KEY"))
+        # Both spellings count: a new key put on GROQ_API_KEY next to an old GROQ_API_KEYS
+        # line is still used (a rejected key only makes the next one be tried).
+        found = [(var, _api_keys(env.get(var))) for var in (f"{up}_API_KEYS", f"{up}_API_KEY")]
+        keys[name] = list(dict.fromkeys(k for _var, ks in found for k in ks))
+        used = [where(var) for var, ks in found if ks]
+        if used:
+            key_sources[name] = ", ".join(used)
     chains = {job: (env.get(f"AI_{job.upper()}") or "").strip() for job in JOBS}
 
-    legacy_keys = _csv(env.get("API_KEYS"))
+    legacy_keys = _api_keys(env.get("API_KEYS"))
     if legacy_keys:
         legacy_url = (env.get("LLM_API_BASE_URL") or KNOWN_PROVIDERS["groq"]).strip().rstrip("/")
         name = next((n for n, u in all_urls.items() if u.rstrip("/") == legacy_url), None)
@@ -193,6 +230,7 @@ def parse_ai_settings(env: Mapping[str, str]) -> AiSettings:
             name = "legacy"
             urls[name] = legacy_url
         keys[name] = list(dict.fromkeys(keys.get(name, []) + legacy_keys))
+        key_sources[name] = ", ".join(x for x in (key_sources.get(name, ""), where("API_KEYS")) if x)
         legacy_llm = (env.get("LLM_MODEL") or "").strip()
         legacy_stt = (env.get("API_TRANSCRIBE_MODEL") or "").strip()
         for job, model in (("edit", legacy_llm), ("light", legacy_llm), ("transcribe", legacy_stt)):
@@ -203,6 +241,7 @@ def parse_ai_settings(env: Mapping[str, str]) -> AiSettings:
     return AiSettings(
         provider_urls=urls,
         provider_keys={k: v for k, v in keys.items() if v},
+        key_sources={k: v for k, v in key_sources.items() if keys.get(k)},
         chains={k: v for k, v in chains.items() if v},
         timeout_sec=float((env.get("LLM_TIMEOUT_SEC") or "25").strip()),
         wait_for_best_sec=max(0.0, float((env.get("AI_WAIT_FOR_BEST_SEC") or "65").strip())),
@@ -217,10 +256,45 @@ def parse_ai_settings(env: Mapping[str, str]) -> AiSettings:
     )
 
 
+def _keys_from_env_file(env_file: str | Path) -> tuple[dict[str, str], list[str]]:
+    """API keys: .env wins over a variable of the same name already set on the PC.
+
+    A GROQ_API_KEYS set once in Windows (setx, System Properties) would otherwise hide the key
+    written in .env forever, and the bot would keep sending the old key. Returns where each key
+    variable came from, and a note for the admins for every variable .env replaced.
+    """
+    sources: dict[str, str] = {}
+    notes: list[str] = []
+    try:
+        from dotenv import dotenv_values
+    except ImportError:  # pragma: no cover - optional during minimal test runs
+        return sources, notes
+    path = Path(env_file)
+    file_values = dotenv_values(path) if path.is_file() else {}
+    for name, value in file_values.items():
+        if not name or not is_key_var(name) or not (value or "").strip():
+            continue
+        sources[name] = ".env"
+        current = os.environ.get(name)
+        if current is not None and _api_keys(current) != _api_keys(value):
+            os.environ[name] = value or ""
+            notes.append(
+                f"{name}: kompyuterda (Windows muhit o'zgaruvchisi) boshqa qiymat bor edi, "
+                ".env dagisi ishlatildi. Eskisini o'chirish mumkin."
+            )
+    for name in os.environ:
+        if is_key_var(name) and name not in sources and os.environ[name].strip():
+            sources[name] = "kompyuter muhit o'zgaruvchisi, .env da yo'q"
+    return sources, notes
+
+
 def load_settings(env_file: str | Path | None = ".env", require_token: bool = True) -> Settings:
     """Load settings from `.env` and environment variables."""
+    key_sources: dict[str, str] = {}
+    key_notes: list[str] = []
     if env_file is not None:
         load_dotenv(dotenv_path=env_file, override=False)
+        key_sources, key_notes = _keys_from_env_file(env_file)
 
     bot_token = os.getenv("BOT_TOKEN", "").strip()
     if require_token and not bot_token:
@@ -258,7 +332,7 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         transcribe_backend=os.getenv("TRANSCRIBE_BACKEND", "auto").strip().lower(),
         bot_api_url=local_api,
         bot_api_files_dir=Path(files_dir).expanduser().resolve() if files_dir else None,
-        ai=parse_ai_settings(os.environ),
+        ai=dataclasses.replace(parse_ai_settings(os.environ, key_sources), key_notes=key_notes),
         ai_listen_max_min=float(os.getenv("AI_LISTEN_MAX_MIN", "20").strip() or 20),
         ai_listen_window_sec=max(30.0, float(os.getenv("AI_LISTEN_WINDOW_SEC", "150").strip() or 150)),
         stt_vocabulary=tuple(dict.fromkeys(_parse_csv("STT_VOCABULARY")))[:60],

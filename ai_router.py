@@ -45,6 +45,7 @@ from key_manager import (
     RetryableKeyError,
     _parse_json_loose,
 )
+from net_tls import cert_error_advice, is_cert_error
 
 
 class NoQuotaError(ModelUnavailableError):
@@ -303,15 +304,30 @@ class HttpxTransport:
     ) -> HttpResponse:
         import httpx
 
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                extra: dict[str, Any] = {"content": content} if content is not None else {}
-                resp = await client.request(
-                    method, url, headers=dict(headers), json=json_body, data=data, files=files, **extra
-                )
-        except httpx.HTTPError as exc:
-            raise RetryableKeyError(f"network: {type(exc).__name__}: {exc}") from exc
-        return HttpResponse(resp.status_code, resp.text)
+        extra: dict[str, Any] = {"content": content} if content is not None else {}
+        for attempt in (1, 2):
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    resp = await client.request(
+                        method, url, headers=dict(headers), json=json_body, data=data, files=files, **extra
+                    )
+            except httpx.HTTPError as exc:
+                if is_cert_error(exc):
+                    # Some networks re-sign only part of the connections: one more try often
+                    # gets through. Verification itself is never turned off.
+                    if attempt == 1:
+                        logger.warning("Certificate check failed for %s; trying once more.", _host(url))
+                        continue
+                    raise RetryableKeyError(f"network: certificate: {exc}") from exc
+                raise RetryableKeyError(f"network: {type(exc).__name__}: {exc}") from exc
+            return HttpResponse(resp.status_code, resp.text)
+        raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _host(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    return urlsplit(url).hostname or url
 
 
 _MODEL_GONE = re.compile(
@@ -464,8 +480,12 @@ class Provider:
         km = self.per_model.get(model)
         if km is None:
             km = self.per_model[model] = KeyManager(
-                [st.key for st in self.keys._states], cooldown_sec=self.keys._cooldown_sec
+                [st.key for st in self.keys._states], cooldown_sec=self.keys._cooldown_sec,
+                time_fn=self.keys._time_fn,
             )
+            # A key already known to be refused stays parked for the new model too.
+            for new, old in zip(km._states, self.keys._states):
+                new.cooldown_until = old.cooldown_until
         return km
 
 
@@ -501,6 +521,10 @@ class AiSettings:
     cache_days: float = 30.0
     check_models: bool = True
     alert_cooldown_sec: int = 3600
+    # Where each provider's keys were read from ("GROQ_API_KEYS (.env)"), for admin messages.
+    key_sources: dict[str, str] = field(default_factory=dict)
+    # Notes about the key settings for the admins (e.g. .env replaced an old Windows variable).
+    key_notes: list[str] = field(default_factory=list)
 
 
 class AiRouter:
@@ -606,7 +630,36 @@ class AiRouter:
                         ids.add(name.removeprefix("models/"))
             return ids
 
-        return await provider.keys.run(call, task_name=f"list_models:{provider.name}")
+        # Every key is asked once, so a dead key next to a working one is found at start
+        # (otherwise rotation hides it and every request pays a failed try first).
+        states = list(provider.keys._states)
+        rejected: list[str] = []
+        found: set[str] | None = None
+        for state in states:
+            try:
+                ids = await call(state.key)
+            except RetryableKeyError as exc:
+                if exc.status_code in (401, 403):
+                    rejected.append(f"{state.masked[:-1]}, {len(state.key)} belgi)")
+                    provider.keys.mark_cooldown(state, str(exc), rejected=True)
+                    for km in provider.per_model.values():
+                        for st in km._states:
+                            if st.index == state.index:
+                                km.mark_cooldown(st, str(exc), rejected=True)
+                continue
+            except PermanentApiError:
+                raise
+            except Exception:  # noqa: BLE001 - network trouble: the router says so below
+                continue
+            if found is None:
+                found = ids
+        if rejected and found is not None:
+            await self.alert(f"keys-some:{provider.name}", self._rejected_text(provider.name, rejected))
+        if found is None:
+            if rejected and len(rejected) == len(states):
+                await self.alert(f"keys:{provider.name}", self._rejected_text(provider.name))
+            return await provider.keys.run(call, task_name=f"list_models:{provider.name}")
+        return found
 
     async def verify_models(self) -> str:
         """Ask each provider which models exist; switch off chain entries it does not serve."""
@@ -678,11 +731,27 @@ class AiRouter:
         return True
 
     async def _keys_failed(self, ref: ModelRef, exc: Exception) -> None:
+        if is_cert_error(str(exc)):
+            await self.alert("tls", cert_error_advice())
         if re.search(r"HTTP (401|403)", str(exc)):
-            await self.alert(
-                f"keys:{ref.provider}",
-                f"⚠️ {ref.provider} rejected every API key (HTTP 401/403). Check {ref.provider.upper()}_API_KEYS in .env.",
-            )
+            await self.alert(f"keys:{ref.provider}", self._rejected_text(ref.provider))
+
+    def _rejected_text(self, provider_name: str, rejected: list[str] | None = None) -> str:
+        """Which keys were refused and where they were read from (last 4 characters only)."""
+        provider = self.providers.get(provider_name)
+        source = self.cfg.key_sources.get(provider_name) or f"{provider_name.upper()}_API_KEYS"
+        if rejected is None:
+            head = f"⚠️ {provider_name} rejected every API key (HTTP 401/403)."
+            keys = provider.keys.describe_keys() if provider else ""
+        else:
+            head = f"⚠️ {provider_name}: some API keys were rejected (HTTP 401/403); the others work."
+            keys = ", ".join(rejected)
+        return (
+            f"{head}\n🔑 Rad etilgan: {keys}\n📄 Qayerdan o'qildi: {source}\n"
+            "Oxirgi 4 belgi yangi kalitingiznikiga mos kelmasa, bot eski kalitni o'qiyapti. "
+            "Mos kelsa, kalit xizmat saytida o'chirilgan yoki noto'g'ri nusxalangan: yangisini "
+            "olib qo'ying va /restart qiling."
+        )
 
     async def _model_gone(self, ref: ModelRef, job: str, exc: Exception) -> None:
         if isinstance(exc, NoQuotaError):

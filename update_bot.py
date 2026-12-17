@@ -18,6 +18,7 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+import net_tls
 from updater import (
     CRASH_FILE,
     EXIT_RESTART,
@@ -158,6 +159,8 @@ def create_update_router(
             f"\n🐍 Python {platform.python_version()} · ishlayapti {up // 3600} soat {up % 3600 // 60} daqiqa"
             f"\n🔁 start.bat/start.sh orqali: {'ha' if supervised() else "yo'q (/update qayta yoqa olmaydi)"}"
         )
+        if net_tls.LAST_STATUS is not None:
+            text += f"\n🔒 Sertifikatlar: {_e(net_tls.LAST_STATUS.describe())}"
         await message.answer(text, parse_mode="HTML")
 
     @router.message(Command("update"))
