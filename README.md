@@ -119,6 +119,7 @@ editorbot/
 ├── ai_router.py      # Providers, per-job model chains, fallback, model check, alerts, cache, usage
 ├── ai_tasks.py       # AI jobs: cloud transcription, one-call edit/listen (cuts + word fixes + hook)
 ├── key_manager.py    # Per-provider API key rotation and shared error types
+├── net_tls.py        # HTTPS trust: the PC's own certificates (truststore) + CA_BUNDLE
 ├── subscription.py   # Required channel subscription check (REQUIRED_CHANNEL)
 ├── updater.py        # /update steps: git fetch/pull, pip, tests, rollback
 ├── update_bot.py     # /update, /restart, /version admin commands and the after-restart report
@@ -189,8 +190,8 @@ Bot `start.bat` yoki `./start.sh` orqali yoqilgan bo'lsa, admin uni telefondan y
   eski versiyani yoqadi va adminga xatoni yuboradi.
 - Kompyuterda kuzatiladigan fayllar o'zgartirilgan bo'lsa (`git status`), bot yangilamaydi va qaysi
   fayllar ekanini yozadi. `.env`, `data/`, `logs/` git'da yo'q, ular hech qachon o'zgarmaydi.
-- `/restart` — video tugashini kutib, botni qayta yoqadi. `/version` — hozirgi commit, Python va
-  bot `start.bat`/`start.sh` orqali yoqilganmi.
+- `/restart` — video tugashini kutib, botni qayta yoqadi. `/version` — hozirgi commit, Python,
+  bot `start.bat`/`start.sh` orqali yoqilganmi va qaysi sertifikatlar ishlatilyapti.
 - Bot qulab tushsa, `run.py` uni 5 soniyadan keyin qayta yoqadi (tez-tez qulasa, 5 daqiqagacha kutadi)
   va keyingi ishga tushishda adminga oxirgi xato qatorlarini yuboradi. Ctrl+C ikkalasini ham to'xtatadi.
 
@@ -201,6 +202,20 @@ Run unit tests:
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## Universitet yoki ofis tarmog'i (SSL sertifikat xatosi)
+
+Xato `CERTIFICATE_VERIFY_FAILED: self-signed certificate in certificate chain` bo'lsa, tarmoq
+trafikni o'z sertifikati bilan qayta imzolayapti va bot AI xizmatlariga ulana olmaydi.
+
+- Bot kompyuterning o'z sertifikatlariga ham ishonadi (`SYSTEM_CERTS=1`, `truststore` paketi orqali).
+  Tarmoq sertifikati Windows'ga o'rnatilgan bo'lsa (ko'p universitet/ofis kompyuterlarida shunday),
+  boshqa hech narsa kerak emas.
+- Yetmasa: tarmoq adminlaridan root sertifikatni (.cer/.crt/.pem) olib, `.env` ga
+  `CA_BUNDLE=C:\certs\university.cer` yozing va `/restart` qiling. Bir nechta fayl `;` bilan.
+  Shu ro'yxat `/update` paytida pip va git'ga ham beriladi.
+- Bunday xato chiqsa, adminlarga nima qilish kerakligi yoziladi. `/version` qaysi sertifikatlar
+  ishlatilayotganini ko'rsatadi. Sertifikat tekshiruvi hech qachon o'chirilmaydi.
 
 ## Odamlarni qaytarish (eslatma, taklif, bonus)
 

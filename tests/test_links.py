@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import net_tls
 from downloader import (
     FINAL_REASONS,
     PLATFORMS,
@@ -177,7 +178,7 @@ class CommandTests(unittest.TestCase):
         self.assertIn("--impersonate chrome", joined)
         self.assertIn("--ffmpeg-location /opt/ff/ffmpeg", joined)
         self.assertIn("--proxy socks5://127.0.0.1:1080", joined)
-        self.assertEqual(cmd[:3], [sys.executable, "-m", "yt_dlp"])
+        self.assertEqual(cmd[:3], [sys.executable, str(Path(net_tls.__file__).resolve()), "yt_dlp"])
 
     def test_settings_from_env(self) -> None:
         env = {

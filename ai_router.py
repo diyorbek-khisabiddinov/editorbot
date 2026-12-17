@@ -45,6 +45,7 @@ from key_manager import (
     RetryableKeyError,
     _parse_json_loose,
 )
+from net_tls import cert_error_advice, is_cert_error
 
 
 class NoQuotaError(ModelUnavailableError):
@@ -303,15 +304,30 @@ class HttpxTransport:
     ) -> HttpResponse:
         import httpx
 
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                extra: dict[str, Any] = {"content": content} if content is not None else {}
-                resp = await client.request(
-                    method, url, headers=dict(headers), json=json_body, data=data, files=files, **extra
-                )
-        except httpx.HTTPError as exc:
-            raise RetryableKeyError(f"network: {type(exc).__name__}: {exc}") from exc
-        return HttpResponse(resp.status_code, resp.text)
+        extra: dict[str, Any] = {"content": content} if content is not None else {}
+        for attempt in (1, 2):
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    resp = await client.request(
+                        method, url, headers=dict(headers), json=json_body, data=data, files=files, **extra
+                    )
+            except httpx.HTTPError as exc:
+                if is_cert_error(exc):
+                    # Some networks re-sign only part of the connections: one more try often
+                    # gets through. Verification itself is never turned off.
+                    if attempt == 1:
+                        logger.warning("Certificate check failed for %s; trying once more.", _host(url))
+                        continue
+                    raise RetryableKeyError(f"network: certificate: {exc}") from exc
+                raise RetryableKeyError(f"network: {type(exc).__name__}: {exc}") from exc
+            return HttpResponse(resp.status_code, resp.text)
+        raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _host(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    return urlsplit(url).hostname or url
 
 
 _MODEL_GONE = re.compile(
@@ -678,6 +694,8 @@ class AiRouter:
         return True
 
     async def _keys_failed(self, ref: ModelRef, exc: Exception) -> None:
+        if is_cert_error(str(exc)):
+            await self.alert("tls", cert_error_advice())
         if re.search(r"HTTP (401|403)", str(exc)):
             await self.alert(
                 f"keys:{ref.provider}",
