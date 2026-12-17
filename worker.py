@@ -75,17 +75,54 @@ class JobWorker:
         self.editor = editor
         self.settings = settings
         self._stop_event = asyncio.Event()
+        self._resume = asyncio.Event()  # cleared = paused: no new job is started
+        self._resume.set()
+        self._idle = asyncio.Event()  # set while no job is being claimed or edited
+        self._idle.set()
+        self.current_job_id: int | None = None
 
     def stop(self) -> None:
         """Signal the worker loop to stop after the current poll/job."""
         self._stop_event.set()
+        self._resume.set()
+
+    def pause(self) -> None:
+        """Start no new job (the running one finishes). Queued jobs wait in SQLite."""
+        self._resume.clear()
+
+    def resume(self) -> None:
+        self._resume.set()
+
+    @property
+    def paused(self) -> bool:
+        return not self._resume.is_set()
+
+    @property
+    def busy(self) -> bool:
+        return not self._idle.is_set()
+
+    async def wait_idle(self) -> None:
+        """Return once no job is running (call pause() first, or a new one may start)."""
+        await self._idle.wait()
 
     async def run(self) -> None:
         """Main sequential worker loop."""
         logger.info("Sequential JobWorker started (poll_interval=%.1fs).", self.settings.worker_poll_interval_sec)
         while not self._stop_event.is_set():
             try:
-                job = await self.db.claim_next_job()
+                if not self._resume.is_set():
+                    # Paused for an update or restart: wait without claiming anything.
+                    await self._resume.wait()
+                    continue
+                self._idle.clear()
+                try:
+                    job = await self.db.claim_next_job()
+                    if job is not None:
+                        self.current_job_id = job.id
+                        await self._execute_job(job)
+                finally:
+                    self.current_job_id = None
+                    self._idle.set()
                 if job is None:
                     try:
                         await asyncio.wait_for(
@@ -95,7 +132,6 @@ class JobWorker:
                     except TimeoutError:
                         continue
                     continue
-                await self._execute_job(job)
             except asyncio.CancelledError:
                 logger.info("JobWorker cancelled.")
                 raise

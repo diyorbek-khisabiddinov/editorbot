@@ -13,6 +13,7 @@ import secrets
 import subprocess
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -68,6 +69,8 @@ from styles import (
 from worker import JobWorker
 from downloader import LinkDownloader, cleanup_stale_link_dirs
 from link_bot import EDIT_CALLBACK, create_link_router, link_report, ytdlp_maintenance
+from update_bot import create_update_router, report_last_run
+from updater import Updater
 
 logger = logging.getLogger(__name__)
 
@@ -903,8 +906,12 @@ async def daily_summary(db: JobDatabase, notify, hour: int) -> None:  # type: ig
         await asyncio.sleep(60)
 
 
-async def main() -> None:
-    """Initialize services, clean stale temp dirs, and run bot + worker."""
+async def main() -> int:
+    """Initialize services, clean stale temp dirs, and run bot + worker.
+
+    Returns the process exit code: 0, or EXIT_UPDATE / EXIT_RESTART for run.py to start it again.
+    """
+    started_at = time.time()
     settings = load_settings()
     setup_logging(settings)
     ffmpeg_problems = check_ffmpeg(settings)
@@ -987,6 +994,21 @@ async def main() -> None:
         dp.callback_query.outer_middleware(gate)
         dp.include_router(create_subscription_router(db))
 
+    exit_code = [0]
+
+    def request_exit(code: int) -> None:
+        """Stop polling soon (so Telegram gets the last update confirmed) and exit with `code`."""
+        exit_code[0] = code
+        loop = asyncio.get_running_loop()
+        loop.call_later(1.5, lambda: asyncio.ensure_future(dp.stop_polling()))
+
+    updater = Updater(Path(__file__).resolve().parent)
+    dp.include_router(
+        create_update_router(
+            admin_ids=settings.admin_ids, updater=updater, worker=worker,
+            request_exit=request_exit, started_at=started_at,
+        )
+    )
     dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai))
     if settings.links.enabled:
         # After the main router: commands and videos go there first; a link is never an edit job.
@@ -995,6 +1017,7 @@ async def main() -> None:
     await set_bot_commands(bot)
 
     worker_task = asyncio.create_task(worker.run(), name="job-worker")
+    report_task = asyncio.create_task(report_last_run(notify_admins, updater), name="update-report")
     daily_task = (
         asyncio.create_task(daily_summary(db, notify_admins, settings.stats_daily_hour), name="daily-stats")
         if 0 <= settings.stats_daily_hour <= 23
@@ -1022,6 +1045,7 @@ async def main() -> None:
             daily_task.cancel()
         if links_task is not None:
             links_task.cancel()
+        report_task.cancel()
         worker.stop()
         try:
             await asyncio.wait_for(worker_task, timeout=15.0)
@@ -1032,7 +1056,8 @@ async def main() -> None:
         await db.close()
         await bot.session.close()
         logger.info("Shutdown complete.")
+    return exit_code[0]
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    raise SystemExit(asyncio.run(main()))
