@@ -55,13 +55,12 @@ LOUDNORM_STDERR = """
 class SoundTests(unittest.TestCase):
     def test_fft_denoise_fallback_follows_noise_floor(self) -> None:
         self.assertIsNone(denoise_filter(-75.0, None))  # clean mic: leave the voice alone
-        self.assertEqual(denoise_filter(None, None), "afftdn=nf=-28:tn=1")  # unknown: old behaviour
-        quiet_room = denoise_filter(-55.0, None)
-        noisy_room = denoise_filter(-30.0, None)
-        self.assertIn("nf=-55", quiet_room or "")
-        self.assertIn("nr=10", quiet_room or "")
-        self.assertIn("nf=-30", noisy_room or "")
-        self.assertIn("nr=20", noisy_room or "")
+        self.assertEqual(denoise_filter(None, None), "afftdn=nf=-36:nr=16")  # unknown floor
+        quiet_room = denoise_filter(-58.0, None)
+        noisy_room = denoise_filter(-40.0, None)
+        self.assertEqual(quiet_room, "afftdn=nf=-46:nr=12")  # its scale sits ~12 dB over our floor
+        self.assertEqual(noisy_room, "afftdn=nf=-28:nr=20")
+        self.assertNotIn("tn=", noisy_room or "")  # noise tracking leaves the noise in on FFmpeg 5+
         self.assertIn("nf=-20", denoise_filter(-5.0, None) or "")  # clamped to afftdn's range
 
     def test_voice_model_denoise(self) -> None:
@@ -141,6 +140,68 @@ class SoundTests(unittest.TestCase):
             self.assertLess(abs(lufs - editor.LOUDNESS_I), 2.0)
             self.assertLess(peak, -1.0)
 
+    def test_expander_quiets_pauses_only_with_measured_loudness(self) -> None:
+        stats = parse_loudnorm_stats(LOUDNORM_STDERR)
+        chain = audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats)
+        if editor.filter_usable("agate"):
+            self.assertIn("agate=", chain)
+            # the gate sits 16 dB under the measured voice and runs before the final gain
+            self.assertLess(chain.index("agate="), chain.index("volume=") if "volume=" in chain else len(chain))
+        self.assertNotIn("agate=", audio_post_chain(EditOptions(), noise_floor_db=-50.0, measure=True))
+        self.assertNotIn("agate=", audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats, level="basic"))
+        try:
+            editor.set_unusable_filters({"agate"})
+            self.assertNotIn("agate=", audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats))
+        finally:
+            editor.set_unusable_filters(set())
+
+    @unittest.skipUnless(HAS_FFMPEG, "ffmpeg not installed")
+    def test_noisy_voice_comes_out_clean_and_unclipped(self) -> None:
+        """Real FFmpeg, full two-pass chain + AAC: a quiet voice over hiss and hum must come out with
+        much less noise between words, no clipped samples and true peaks under -1 dBFS."""
+        import numpy as np
+
+        editor.probe_audio_filters("ffmpeg")
+        voice = ("0.08*(sin(2*PI*180*t)+0.5*sin(2*PI*360*t+1)+0.3*sin(2*PI*1200*t)+0.2*sin(2*PI*2900*t))"
+                 "*(0.6+0.4*sin(2*PI*4*t))*between(mod(t\\,2.5)\\,0\\,1.6)")
+        with tempfile.TemporaryDirectory() as tmp:
+            src, out, pcm = Path(tmp) / "in.wav", Path(tmp) / "out.m4a", Path(tmp) / "out.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"aevalsrc='{voice}':s=48000:d=10",
+                            "-f", "lavfi", "-i", "anoisesrc=c=pink:a=0.01:d=10:r=48000:seed=7",
+                            "-f", "lavfi", "-i", "sine=f=50:r=48000:d=10",
+                            "-filter_complex", "[2]volume=0.004[h];[0][1][h]amix=inputs=3:normalize=0",
+                            "-ac", "1", str(src)], check=True)
+            m = audio_post_chain(EditOptions(), noise_floor_db=-50.0, measure=True)
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-af", m, "-f", "null", "-"],
+                               capture_output=True, text=True, check=True)
+            stats = parse_loudnorm_stats(r.stderr)
+            assert stats is not None
+            chain = audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", chain,
+                            "-c:a", "aac", "-b:a", "160k", str(out)], check=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(out), "-af", "pan=mono|c0=c0",
+                            "-c:a", "pcm_f32le", str(pcm)], check=True)
+
+            def snr(path: Path) -> tuple[float, float]:
+                raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-af", "pan=mono|c0=c0",
+                                      "-f", "f32le", "-ar", "48000", "-"], capture_output=True, check=True).stdout
+                x = np.frombuffer(raw, np.float32)
+                t = np.arange(len(x)) / 48000.0
+                phase = np.mod(t, 2.5)
+                talk, gap = (phase > 0.3) & (phase < 1.3), (phase > 1.9) & (phase < 2.4)
+                db = lambda v: 10 * np.log10(np.mean(v ** 2) + 1e-12)
+                return db(x[talk]) - db(x[gap]), float(np.max(np.abs(x)))
+
+            snr_in, _ = snr(src)
+            snr_out, peak = snr(pcm)
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(out), "-af", "ebur128=peak=true",
+                                "-f", "null", "-"], capture_output=True, text=True, check=True)
+            summary = r.stderr[r.stderr.rfind("Summary"):]
+            true_peak = float(summary.split("Peak:")[1].split("dBFS")[0])
+        self.assertGreater(snr_out, snr_in + 8)  # pauses at least 8 dB quieter relative to the voice
+        self.assertLess(peak, 0.99)  # no clipped samples
+        self.assertLess(true_peak, -1.0)
+
     def test_loudnorm_parse_rejects_silence_and_junk(self) -> None:
         self.assertIsNone(parse_loudnorm_stats("no json here"))
         self.assertIsNone(parse_loudnorm_stats(LOUDNORM_STDERR.replace('"-23.41"', '"-inf"')))
@@ -171,8 +232,8 @@ def _has_flite() -> bool:
 @unittest.skipUnless(_has_flite(), "ffmpeg without the flite voice source")
 class VoiceDenoiseRenderTests(unittest.TestCase):
     def test_room_noise_is_removed_between_words(self) -> None:
-        """Synthetic speech over pink noise: the voice model must cut far more noise in the
-        pauses than the old FFT denoiser while the speech level stays the same."""
+        """Synthetic speech over pink noise: the denoiser must take most of the noise out of the
+        pauses while the speech level stays the same."""
         import numpy as np
         import wave
 
@@ -196,7 +257,7 @@ class VoiceDenoiseRenderTests(unittest.TestCase):
             ref = frames_db(clean)
             speech = ref > -45
             out = {}
-            for name, dn in (("old", denoise_filter(-40.0, None)), ("new", denoise_filter(-40.0))):
+            for name, dn in (("old", "anull"), ("new", denoise_filter(-40.0))):
                 dst = Path(tmp) / f"{name}.wav"
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(noisy), "-af",
                                 f"highpass=f=70,{dn},aresample=48000", "-ac", "1", str(dst)], check=True)
@@ -204,7 +265,7 @@ class VoiceDenoiseRenderTests(unittest.TestCase):
                 m = speech[: len(e)]
                 out[name] = (float(np.median(e[~m])), float(np.median(e[m])))
         (old_gap, old_voice), (new_gap, new_voice) = out["old"], out["new"]
-        self.assertLess(new_gap, old_gap - 6)  # at least 6 dB less noise between words
+        self.assertLess(new_gap, old_gap - 15)  # at least 15 dB less noise between words
         self.assertGreater(new_voice, old_voice - 1.5)  # speech level kept
 
 
