@@ -18,6 +18,7 @@ from config import LOCAL_API_WORKDIR, Settings
 from db import Job, JobDatabase
 from editor import VideoEditor
 from i18n import fmt_dur, has, norm_lang, summary, t
+from retention import after_video_keyboard, reward_inviter
 from styles import EditOptions, get_preset
 
 logger = logging.getLogger(__name__)
@@ -246,6 +247,9 @@ class JobWorker:
                 height=result.height,
                 duration=int(round(result.edited_duration_sec)),
                 supports_streaming=True,
+                reply_markup=after_video_keyboard(lang, job.id)
+                if self.settings.retention.after_video_buttons
+                else None,
             )
             if result.srt_path and result.srt_path.exists():
                 await self.bot.send_document(
@@ -264,6 +268,11 @@ class JobWorker:
 
             await self.db.mark_done(job.id)
             await self._safe_edit_status(job, t(lang, "done.status", job_id=job.id, summary=summary))
+            try:
+                # A friend invited this user: their first finished video earns the friend a bonus.
+                await reward_inviter(self.db, self.bot, self.settings.retention, job.user_id)
+            except Exception:  # noqa: BLE001 - a bonus must never fail a finished video
+                logger.warning("Could not reward the inviter of user %d.", job.user_id, exc_info=True)
             logger.info(
                 "Completed job_id=%d (%.1fs -> %.1fs, cuts=%d, subtitles=%d).",
                 job.id, result.original_duration_sec, result.edited_duration_sec,

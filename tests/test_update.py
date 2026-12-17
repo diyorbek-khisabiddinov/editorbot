@@ -17,7 +17,8 @@ from unittest import mock
 import run as supervisor
 import updater
 from update_bot import create_update_router, format_check, report_last_run
-from updater import Commit, CmdResult, UpdateCheck, Updater, UpdateError, make_runner, test_summary
+from updater import Commit, CmdResult, UpdateCheck, Updater, UpdateError, make_runner
+from updater import test_summary as summarize_tests  # not a test: keep pytest from collecting it
 
 OLD = "a" * 40
 NEW = "b" * 40
@@ -216,7 +217,7 @@ class ApplyTests(unittest.TestCase):
 
     def test_test_summary_and_env(self) -> None:
         out = "....F\n======\nFAIL: test_a (x.T)\nTraceback...\nERROR: test_b (y.T)\n\nRan 9 tests in 1s\n\nFAILED (failures=1, errors=1)"
-        summary = test_summary(out)
+        summary = summarize_tests(out)
         self.assertIn("FAIL: test_a", summary)
         self.assertIn("ERROR: test_b", summary)
         self.assertIn("FAILED", summary)

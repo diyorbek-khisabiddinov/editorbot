@@ -53,6 +53,7 @@ class EnqueueCheck:
     hourly_for_user: int = 0
     total_queued: int = 0
     retry_after_sec: float = 0.0  # for hourly_limit: when the oldest counted job leaves the window
+    use_bonus: bool = False  # past the hourly limit, but a referral bonus video pays for this one
 
 
 class JobDatabase:
@@ -174,12 +175,21 @@ class JobDatabase:
             ("first_name", "TEXT"),
             ("last_name", "TEXT"),
             ("profile_checked", "REAL"),
+            # Bringing people back (retention.py): reminders, opt-out, referrals, bonus videos.
+            ("notify_off", "INTEGER NOT NULL DEFAULT 0"),
+            ("blocked_at", "REAL"),
+            ("reminded_at", "REAL"),
+            ("reminder_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("referred_by", "INTEGER"),
+            ("referral_rewarded", "INTEGER NOT NULL DEFAULT 0"),
+            ("bonus_videos", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in user_cols:
                 await conn.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl};")
         await conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_users_username ON users (username COLLATE NOCASE);"
         )
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_users_referred ON users (referred_by);")
         await conn.execute(
             """
             CREATE TABLE IF NOT EXISTS events (
@@ -234,7 +244,8 @@ class JobDatabase:
             await conn.execute(
                 """
                 INSERT INTO users (user_id, first_seen, last_seen) VALUES (?, ?, ?)
-                ON CONFLICT(user_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen);
+                ON CONFLICT(user_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen),
+                    blocked_at = NULL;
                 """,
                 (user_id, ts, ts),
             )
@@ -249,7 +260,8 @@ class JobDatabase:
                     username = excluded.username,
                     first_name = excluded.first_name,
                     last_name = excluded.last_name,
-                    profile_checked = excluded.profile_checked;
+                    profile_checked = excluded.profile_checked,
+                    blocked_at = NULL;
                 """,
                 (user_id, ts, ts, _clean_name(username), _clean_name(first_name),
                  _clean_name(last_name), ts),
@@ -394,10 +406,13 @@ class JobDatabase:
         user_max_active_jobs: int,
         user_hourly_limit: int,
         unlimited: bool = False,
+        bonus_ok: bool = False,
     ) -> EnqueueCheck:
         """Validate user rate limits and global queue capacity.
 
         `unlimited` users skip the per-user limits; the global queue capacity still applies.
+        With `bonus_ok`, a user past the hourly limit who has referral bonus videos is let through
+        with `use_bonus=True`; the caller spends one with `use_bonus_video` when it queues the job.
         """
         conn = self._require_conn()
         now = time.time()
@@ -426,7 +441,11 @@ class JobDatabase:
             recent = [float(r["created_at"]) async for r in cur]
         hourly_for_user = len(recent)
 
-        if not unlimited and hourly_for_user >= user_hourly_limit:
+        use_bonus = False
+        if not unlimited and hourly_for_user >= user_hourly_limit and bonus_ok:
+            use_bonus = await self.get_bonus_videos(user_id) > 0
+
+        if not unlimited and hourly_for_user >= user_hourly_limit and not use_bonus:
             # The next slot frees up when enough of the oldest jobs leave the one-hour window.
             oldest_blocking = recent[hourly_for_user - user_hourly_limit] if user_hourly_limit > 0 else now
             return EnqueueCheck(
@@ -457,6 +476,7 @@ class JobDatabase:
             active_for_user=active_for_user,
             hourly_for_user=hourly_for_user,
             total_queued=total_queued,
+            use_bonus=use_bonus,
         )
 
     async def enqueue_job(
@@ -672,3 +692,201 @@ class JobDatabase:
             (user_id, lang, time.time()),
         )
         await conn.commit()
+
+    # --- Bringing people back (retention.py) ------------------------------------------------
+
+    async def get_job_for_user(self, job_id: int, user_id: int):  # type: ignore[no-untyped-def]
+        """A finished job of this user (for "edit it again in another style"), else None."""
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT * FROM jobs WHERE id = ? AND user_id = ? AND status = 'done';", (job_id, user_id)
+        ) as cur:
+            return await cur.fetchone()
+
+    async def get_bonus_videos(self, user_id: int) -> int:
+        conn = self._require_conn()
+        async with conn.execute("SELECT bonus_videos FROM users WHERE user_id = ?;", (user_id,)) as cur:
+            row = await cur.fetchone()
+        return int(row["bonus_videos"] or 0) if row else 0
+
+    async def use_bonus_video(self, user_id: int) -> int | None:
+        """Spend one bonus video. Returns how many are left, or None if there was none."""
+        conn = self._require_conn()
+        cur = await conn.execute(
+            "UPDATE users SET bonus_videos = bonus_videos - 1 WHERE user_id = ? AND bonus_videos > 0;",
+            (user_id,),
+        )
+        await conn.commit()
+        if not cur.rowcount:
+            return None
+        return await self.get_bonus_videos(user_id)
+
+    async def set_referrer(self, user_id: int, referrer_id: int, *, now: float | None = None,
+                           new_within_sec: float = 3600.0) -> bool:
+        """Remember who invited a new user. Only for someone who just arrived and has no videos."""
+        if user_id == referrer_id:
+            return False
+        conn = self._require_conn()
+        ts = time.time() if now is None else now
+        cur = await conn.execute(
+            """
+            UPDATE users SET referred_by = ?
+            WHERE user_id = ? AND referred_by IS NULL AND first_seen >= ?
+              AND EXISTS (SELECT 1 FROM users r WHERE r.user_id = ?)
+              AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = users.user_id);
+            """,
+            (referrer_id, user_id, ts - new_within_sec, referrer_id),
+        )
+        await conn.commit()
+        return bool(cur.rowcount)
+
+    async def reward_referral(self, user_id: int, bonus: int, *, cap: int = 30) -> tuple[int, int, int] | None:
+        """After an invited user's first finished video: give their inviter `bonus` videos once,
+        never taking the inviter above `cap` bonus videos.
+
+        Returns (inviter_id, inviter's bonus videos now, videos given) or None when nobody
+        invited this user or they were already counted.
+        """
+        if bonus <= 0:
+            return None
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT referred_by FROM users WHERE user_id = ? AND referred_by IS NOT NULL "
+            "AND referral_rewarded = 0;",
+            (user_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        inviter = int(row["referred_by"])
+        cur = await conn.execute(
+            "UPDATE users SET referral_rewarded = 1 WHERE user_id = ? AND referral_rewarded = 0;",
+            (user_id,),
+        )
+        if not cur.rowcount:
+            await conn.commit()
+            return None
+        before = await self.get_bonus_videos(inviter)
+        given = max(0, min(bonus, cap - before))
+        if given:
+            await conn.execute(
+                "UPDATE users SET bonus_videos = bonus_videos + ? WHERE user_id = ?;", (given, inviter)
+            )
+        await conn.commit()
+        return inviter, before + given, given
+
+    async def referral_counts(self, user_id: int) -> tuple[int, int]:
+        """(friends who came by this user's link, of them who finished a video)."""
+        rows = await self.fetch_all(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(referral_rewarded), 0) AS d FROM users "
+            "WHERE referred_by = ?;",
+            (user_id,),
+        )
+        return int(rows[0]["n"] or 0), int(rows[0]["d"] or 0)
+
+    async def get_notify_off(self, user_id: int) -> bool:
+        rows = await self.fetch_all("SELECT notify_off FROM users WHERE user_id = ?;", (user_id,))
+        return bool(rows and rows[0]["notify_off"])
+
+    async def set_notify_off(self, user_id: int, off: bool) -> None:
+        conn = self._require_conn()
+        await conn.execute(
+            "UPDATE users SET notify_off = ? WHERE user_id = ?;", (1 if off else 0, user_id)
+        )
+        await conn.commit()
+
+    async def mark_blocked(self, user_id: int, now: float | None = None) -> None:
+        """The user blocked the bot: send them nothing until they write again."""
+        conn = self._require_conn()
+        await conn.execute(
+            "UPDATE users SET blocked_at = ? WHERE user_id = ?;",
+            (time.time() if now is None else now, user_id),
+        )
+        await conn.commit()
+
+    async def mark_reminded(self, user_id: int, now: float | None = None) -> None:
+        conn = self._require_conn()
+        await conn.execute(
+            "UPDATE users SET reminded_at = ?, reminder_count = reminder_count + 1 WHERE user_id = ?;",
+            (time.time() if now is None else now, user_id),
+        )
+        await conn.commit()
+
+    async def note_return(self, user_id: int, now: float | None = None,
+                          window_sec: float = 7 * 86400.0) -> bool:
+        """Call before `touch_user`. True when this is the user's first action since a reminder.
+
+        Their unanswered-reminder count starts again from zero, and a return within `window_sec`
+        of the reminder is logged as a 'comeback' for /stats.
+        """
+        conn = self._require_conn()
+        ts = time.time() if now is None else now
+        async with conn.execute(
+            "SELECT reminded_at, last_seen FROM users WHERE user_id = ?;", (user_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None or row["reminded_at"] is None:
+            return False
+        reminded, last = float(row["reminded_at"]), float(row["last_seen"])
+        if last > reminded:
+            return False  # already came back earlier
+        await conn.execute("UPDATE users SET reminder_count = 0 WHERE user_id = ?;", (user_id,))
+        await conn.commit()
+        if ts - reminded <= window_sec:
+            await self.log_event(user_id, "comeback", None, ts)
+            return True
+        return False
+
+    async def reminder_candidates(
+        self,
+        *,
+        now: float,
+        first_after_sec: float,
+        first_fresh_sec: float,
+        idle_sec: float,
+        idle_max_sec: float,
+        gap_sec: float,
+        max_unanswered: int,
+        limit: int,
+    ) -> list[tuple[int, str]]:
+        """Users to remind now: (user_id, 'first' | 'idle'), most recently active first.
+
+        'first': came recently, wrote nothing for `first_after_sec`, never got a finished video,
+        never reminded. 'idle': has finished videos, quiet for `idle_sec` (but not longer than
+        `idle_max_sec`). Never: users who turned reminders off, blocked the bot, have a video in
+        the queue, were reminded less than `gap_sec` ago, or left `max_unanswered` reminders
+        unanswered in a row.
+        """
+        rows = await self.fetch_all(
+            """
+            SELECT user_id, done FROM (
+                SELECT u.user_id, u.last_seen, u.first_seen, u.reminder_count,
+                       (SELECT COUNT(*) FROM jobs j WHERE j.user_id = u.user_id
+                                                    AND j.status = 'done') AS done
+                FROM users u
+                WHERE u.notify_off = 0 AND u.blocked_at IS NULL
+                  AND (u.reminded_at IS NULL OR u.reminded_at <= ?)
+                  AND u.reminder_count < ?
+                  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = u.user_id
+                                                         AND j.status IN ('pending', 'processing'))
+            )
+            WHERE (done = 0 AND reminder_count = 0 AND last_seen <= ? AND first_seen >= ?)
+               OR (done > 0 AND last_seen <= ? AND last_seen >= ?)
+            ORDER BY last_seen DESC LIMIT ?;
+            """,
+            (
+                now - gap_sec, max_unanswered,
+                now - first_after_sec, now - first_fresh_sec,
+                now - idle_sec, now - idle_max_sec,
+                limit,
+            ),
+        )
+        return [(int(r["user_id"]), "idle" if int(r["done"]) else "first") for r in rows]
+
+    async def broadcast_targets(self) -> list[int]:
+        """Everyone who started the bot, minus those who turned reminders off or blocked it."""
+        rows = await self.fetch_all(
+            "SELECT user_id FROM users WHERE notify_off = 0 AND blocked_at IS NULL "
+            "ORDER BY last_seen DESC;"
+        )
+        return [int(r["user_id"]) for r in rows]
