@@ -1,0 +1,28 @@
+name: tests
+
+# The same test run /update does before it switches versions, on Windows and Linux,
+# so a test that only breaks on the bot's Windows PC shows up here first.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  unittest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: FFmpeg (the bot needs it; some tests use it)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then choco install ffmpeg -y --no-progress; else sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; fi
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests

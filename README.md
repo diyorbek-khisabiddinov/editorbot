@@ -58,7 +58,7 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 
 ### Admin statistics
 
-Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom`) can type:
+Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom,khissab`) can type:
 
 - `/stats` — users (total, new and active in 24 h / 7 / 30 days, stopped by the channel
   check), videos (done, failed, cancelled, video vs round note, average length and editing

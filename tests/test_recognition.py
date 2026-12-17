@@ -89,6 +89,7 @@ class LineGuardTests(unittest.TestCase):
         self.assertEqual(listen_windows([], 150), [])
 
 
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is not installed")
 class GapFillTests(unittest.TestCase):
     def _sentences(self):
         from editor import Word, gap_sentences, split_sentences
@@ -137,6 +138,7 @@ class GapFillTests(unittest.TestCase):
         self.assertNotIn(GAP_TEXT, prompts[0].split("Sentences:")[1])
 
 
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is not installed")
 class WindowedListenTests(unittest.TestCase):
     def test_long_video_is_checked_in_parts_then_cut_from_text(self) -> None:
         from editor import Word, split_sentences

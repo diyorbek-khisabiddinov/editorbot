@@ -173,7 +173,7 @@ class CommandTests(unittest.TestCase):
         self.assertIn("--ignore-config", joined)
         self.assertIn("duration <=? 300", joined)
         self.assertIn("--max-filesize 200M", joined)
-        self.assertIn("--cookies /c.txt", joined)
+        self.assertIn(f"--cookies {Path('/c.txt')}", joined)  # a backslash path on Windows
         self.assertIn("--impersonate chrome", joined)
         self.assertIn("--ffmpeg-location /opt/ff/ffmpeg", joined)
         self.assertIn("--proxy socks5://127.0.0.1:1080", joined)
