@@ -96,6 +96,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}  # the folder here is the server's source, not this repo
         run: |
           notes="Telegram's local Bot API server for Windows (tdlib/telegram-bot-api commit ${COMMIT}). Download with: python get_bot_api.py"
           if gh release view bot-api-windows >/dev/null 2>&1; then
