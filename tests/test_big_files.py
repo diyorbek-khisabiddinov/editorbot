@@ -147,9 +147,9 @@ class ServerPlanTests(unittest.TestCase):
 
     def test_old_downloads_are_cleaned_but_server_data_stays(self) -> None:
         work = self.root / "srv"
-        old = work / "123:tok" / "videos" / "file_1.mp4"
-        new = work / "123:tok" / "videos" / "file_2.mp4"
-        db = work / "123:tok" / "td.binlog"
+        old = work / "bot123" / "videos" / "file_1.mp4"
+        new = work / "bot123" / "videos" / "file_2.mp4"
+        db = work / "bot123" / "td.binlog"
         log = work / "server.log"
         for f in (old, new, db, log):
             f.parent.mkdir(parents=True, exist_ok=True)
