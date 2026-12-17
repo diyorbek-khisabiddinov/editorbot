@@ -17,8 +17,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
-from aiogram.client.session.aiohttp import AiohttpSession
-from aiogram.client.telegram import SimpleFilesPathWrapper, TelegramAPIServer
 from aiogram.filters import Command
 from aiogram.types import (
     BotCommand,
@@ -29,7 +27,7 @@ from aiogram.types import (
     User,
 )
 
-from config import LOCAL_API_WORKDIR, Settings, load_settings, setup_logging
+from config import Settings, load_settings, setup_logging
 from db import EnqueueCheck, JobDatabase
 from editor import VideoEditor, cleanup_stale_tmp, probe_audio_filters
 from i18n import (
@@ -48,6 +46,7 @@ from admins import AdminRegistry
 from menu import ADMIN_COMMANDS, CommandMenu, menu_commands
 from ai_router import AiRouter
 from net_tls import setup_tls
+from bot_api_client import connect as connect_telegram
 from stats import (
     collect,
     format_report,
@@ -1010,6 +1009,16 @@ async def daily_summary(db: JobDatabase, notify, hour: int) -> None:  # type: ig
         await asyncio.sleep(60)
 
 
+def describe_file_limit(settings: Settings) -> str:
+    """One line for /version: how big a video the bot can take now, and through which server."""
+    if settings.local_bot_api:
+        return f"{settings.max_file_mb} MB gacha (mahalliy Bot API server)"
+    return (
+        f"{settings.max_file_mb} MB gacha (Telegram bulut serveri). 2 GB gacha uchun mahalliy "
+        "serverni sozlang: README, \"Large videos\""
+    )
+
+
 async def main() -> int:
     """Initialize services, clean stale temp dirs, and run bot + worker.
 
@@ -1020,6 +1029,9 @@ async def main() -> int:
     setup_logging(settings)
     # Before any connection: trust the PC's own certificates too (university/office networks).
     tls = setup_tls(data_dir=settings.db_path.parent)
+    # Local Bot API server (videos up to 2 GB) when it is set up and answers, else the cloud API.
+    telegram = await connect_telegram(settings)
+    settings = telegram.settings
     ffmpeg_problems = check_ffmpeg(settings)
     cleanup_stale_tmp(settings.tmp_dir)
 
@@ -1037,16 +1049,7 @@ async def main() -> int:
     ai = AiRouter(settings.ai)
     editor = VideoEditor(settings=settings, ai=ai)
 
-    session = None
-    if settings.bot_api_url:
-        wrapper = (
-            SimpleFilesPathWrapper(server_path=LOCAL_API_WORKDIR, local_path=settings.bot_api_files_dir)
-            if settings.bot_api_files_dir
-            else None
-        )
-        api = TelegramAPIServer.from_base(settings.bot_api_url, is_local=True, wrap_local_file=wrapper)
-        session = AiohttpSession(api=api)
-    bot = Bot(token=settings.bot_token, session=session)
+    bot = Bot(token=settings.bot_token, session=telegram.session)
     worker = JobWorker(bot=bot, db=db, editor=editor, settings=settings)
     for job_id, user_id, chat_id, status_message_id in crashed:
         await tell_crashed(bot, db, job_id, user_id, chat_id, status_message_id)
@@ -1063,6 +1066,8 @@ async def main() -> int:
         await notify_admins("⚠️ Sertifikat sozlamasi: " + "; ".join(tls.problems))
     for note in settings.ai.key_notes:
         await notify_admins("ℹ️ " + note)
+    for note in telegram.notes:
+        await notify_admins("⚠️ " + note)
     if ffmpeg_problems:
         await notify_admins(
             "⚠️ Some FFmpeg filters do not work on this PC; videos are still edited without them:\n"
@@ -1126,6 +1131,7 @@ async def main() -> int:
         create_update_router(
             admin_ids=settings.admin_ids, updater=updater, worker=worker,
             request_exit=request_exit, started_at=started_at,
+            file_limit=lambda: describe_file_limit(settings),
         )
     )
     dp.include_router(

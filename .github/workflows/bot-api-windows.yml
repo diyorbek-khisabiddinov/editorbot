@@ -1,0 +1,107 @@
+name: bot-api-windows
+
+# Builds Telegram's official local Bot API server (github.com/tdlib/telegram-bot-api) for Windows,
+# so the bot's PC can take videos up to 2 GB without Docker or Visual Studio.
+# - On a pull request that changes this file: build and test only (download it from the run's
+#   artifacts to try it).
+# - On main, by hand (Actions -> bot-api-windows -> Run workflow) and once a month: the zip is put
+#   on the release "bot-api-windows", where `python get_bot_api.py` downloads it from.
+on:
+  pull_request:
+    paths: [".github/workflows/bot-api-windows.yml"]
+  push:
+    branches: [main]
+    paths: [".github/workflows/bot-api-windows.yml"]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 1 * *"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Get the server's source
+        uses: actions/checkout@v4
+        with:
+          repository: tdlib/telegram-bot-api
+          submodules: recursive
+          path: tba
+
+      - name: Libraries (OpenSSL, zlib, gperf) with vcpkg
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install gperf:x64-windows openssl:x64-windows zlib:x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force tba\build | Out-Null
+          Set-Location tba\build
+          cmake -A x64 "-DCMAKE_INSTALL_PREFIX:PATH=$PWD\..\out" "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake" ..
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build . --target install --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Pack the program with the DLLs it needs
+        shell: pwsh
+        run: |
+          $dst = "pack\bot-api"
+          New-Item -ItemType Directory -Force $dst | Out-Null
+          $exe = Get-ChildItem -Recurse tba\out -Filter telegram-bot-api.exe | Select-Object -First 1
+          Copy-Item $exe.FullName $dst
+          Copy-Item "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin\*.dll" $dst
+          # Microsoft's C++ runtime, so it also runs on a PC without the VC++ Redistributable.
+          foreach ($dll in "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll") {
+            if (Test-Path "C:\Windows\System32\$dll") { Copy-Item "C:\Windows\System32\$dll" $dst }
+          }
+          $commit = git -C tba rev-parse --short HEAD
+          "telegram-bot-api from https://github.com/tdlib/telegram-bot-api, commit $commit, built $(Get-Date -Format yyyy-MM-dd) by GitHub Actions." | Out-File -Encoding utf8 "$dst\VERSION.txt"
+          Get-ChildItem $dst
+          Compress-Archive -Path "$dst\*" -DestinationPath telegram-bot-api-windows-x64.zip -Force
+          $hash = (Get-FileHash telegram-bot-api-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  telegram-bot-api-windows-x64.zip" | Out-File -Encoding ascii -NoNewline telegram-bot-api-windows-x64.zip.sha256
+          "COMMIT=$commit" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: It starts and answers on 127.0.0.1
+        shell: pwsh
+        run: |
+          $exe = "pack\bot-api\telegram-bot-api.exe"
+          & $exe --version
+          New-Item -ItemType Directory -Force smoke | Out-Null
+          $p = Start-Process -FilePath $exe -PassThru -ArgumentList "--local", "--api-id=1", "--api-hash=00000000000000000000000000000000", "--http-port=8081", "--http-ip-address=127.0.0.1", "--dir=$PWD\smoke", "--temp-dir=$PWD\smoke\temp"
+          $ok = $false
+          for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 1
+            try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8081/ -TimeoutSec 3 | Out-Null; $ok = $true }
+            catch { if ($_.Exception.Response) { $ok = $true } }
+          }
+          Stop-Process -Id $p.Id -Force
+          if (-not $ok) { Write-Error "The server did not answer on port 8081"; exit 1 }
+          Write-Host "Server answered on 127.0.0.1:8081"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: telegram-bot-api-windows-x64
+          path: |
+            telegram-bot-api-windows-x64.zip
+            telegram-bot-api-windows-x64.zip.sha256
+
+      - name: Put it on the release (main only)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Telegram's local Bot API server for Windows (tdlib/telegram-bot-api commit ${COMMIT}). Download with: python get_bot_api.py"
+          if gh release view bot-api-windows >/dev/null 2>&1; then
+            gh release upload bot-api-windows telegram-bot-api-windows-x64.zip telegram-bot-api-windows-x64.zip.sha256 --clobber
+            gh release edit bot-api-windows --notes "$notes"
+          else
+            gh release create bot-api-windows telegram-bot-api-windows-x64.zip telegram-bot-api-windows-x64.zip.sha256 \
+              --title "Local Bot API server for Windows" --notes "$notes" --latest=false
+          fi

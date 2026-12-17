@@ -293,17 +293,47 @@ Set `LINK_DOWNLOADS=0` to turn the feature off.
 ## Large Videos (no 20 MB limit)
 
 The bot itself limits only the video length (`MAX_DURATION_SEC`, 2:00 by default). Telegram's
-cloud Bot API, however, lets bots download at most 20 MB and upload 50 MB. To lift that to 2 GB,
-run the official Bot API server locally (`docker-compose.yml`):
+cloud Bot API, however, lets bots download at most 20 MB and upload 50 MB, whatever `.env`
+says (an old `MAX_FILE_MB=150` is lowered to 20 and admins are told). Bigger videos get a clear
+message: send it with "Compress" on, or send its link. To take files up to 2 GB, run Telegram's
+official local Bot API server next to the bot. `/version` shows which limit is in use.
 
-1. Get `api_id` and `api_hash` at <https://my.telegram.org> → *API development tools*.
+### Windows (no Docker needed)
+
+1. Get `api_id` and `api_hash` at <https://my.telegram.org> → *API development tools*
+   (any app name, e.g. "editorbot"). Keep them secret, like the bot token.
+2. Put them in `.env`:
+   ```
+   TELEGRAM_API_ID=1234567
+   TELEGRAM_API_HASH=0123456789abcdef0123456789abcdef
+   ```
+   Leave `BOT_API_URL` empty and delete old `MAX_FILE_MB=` / `MAX_OUTPUT_MB=` lines.
+3. Stop the bot (Ctrl+C) and download the server once: `python get_bot_api.py`
+   (it puts `telegram-bot-api.exe` and its DLLs into the `bot-api` folder; built from Telegram's
+   source by this repo's GitHub Actions, workflow `bot-api-windows`, and checked by SHA-256).
+4. Start the bot with `start.bat` as usual.
+
+`run.py` then starts the server first (on 127.0.0.1:8081 only, files in `data/bot-api-server`,
+started again if it stops) and points the bot at it. On its first start through the local
+server the bot logs itself out of Telegram's cloud server once, as Telegram requires. If the
+local server does not answer within `BOT_API_WAIT_SEC` (45 s), the bot keeps working through
+the cloud server (20 MB limit) and admins get a message; restart once the server runs.
+`BOT_API_LOCAL_SERVER=0` switches this off. Going back to the cloud server: remove the two
+lines, restart; Telegram may refuse the cloud server for about 10 minutes after the move.
+
+### Linux / macOS (Docker)
+
+1. Get `api_id` and `api_hash` as above.
 2. In `.env` set `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `BOT_API_URL=http://localhost:8081`
    and `BOT_API_FILES_DIR=./data/bot-api`. Remove any old `MAX_FILE_MB=20` / `MAX_OUTPUT_MB=48` lines.
-3. Once, log the bot out of the cloud server: `curl https://api.telegram.org/bot<BOT_TOKEN>/logOut`.
-4. `docker compose up -d`, then start the bot. File limits become 2000 MB automatically.
+3. `docker compose up -d`, then start the bot. File limits become 2000 MB automatically.
+   (A `telegram-bot-api` program on PATH or in `bot-api/` is started by `run.py` like on Windows.)
 
 If the bot logs `Permission denied` when reading a download, make `data/bot-api` readable
 for the user running the bot (e.g. `sudo chmod -R a+rX data/bot-api`).
+
+Big files on a slow network: downloads and uploads get ~8 s per MB (at least 2 minutes), and a
+result upload that times out is tried once more.
 
 ## 24/7 Production Deployment
 

@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.types import FSInputFile
 
 from config import LOCAL_API_WORKDIR, Settings
@@ -30,8 +30,18 @@ _STAGES: dict[str, tuple[str, float, float]] = {
     "audio": ("st.audio", 5, 8),
     "transcribe": ("st.transcribe", 8, 45),
     "analyze": ("st.analyze", 45, 55),
-    "render": ("st.render", 55, 100),
+    "render": ("st.render", 55, 97),
+    "send": ("st.send", 97, 100),
 }
+
+
+class FileTooBig(Exception):
+    """Telegram would not hand the bot this file: over the Bot API server's download limit."""
+
+    def __init__(self, size_bytes: int, max_mb: int, detail: str) -> None:
+        super().__init__(f"file is too big ({size_bytes / 1048576:.1f} MB, limit {max_mb} MB): {detail}")
+        self.size_bytes = size_bytes
+        self.max_mb = max_mb
 
 
 def _bar(pct: float, width: int = 12) -> str:
@@ -195,7 +205,15 @@ class JobWorker:
                 logger.debug("Could not alert admin %d about job #%d.", admin_id, job.id, exc_info=True)
 
     async def _download(self, job: Job, destination: Path) -> None:
-        tg_file = await self.bot.get_file(job.file_id)
+        # A local server downloads the whole file from Telegram before getFile answers, and a
+        # big file on a slow network needs longer than the default 60 s for either step.
+        wait = self.settings.transfer_timeout(job.file_size_bytes)
+        try:
+            tg_file = await self.bot.get_file(job.file_id, request_timeout=int(wait))
+        except TelegramBadRequest as exc:
+            if "file is too big" in str(exc).lower():
+                raise FileTooBig(int(job.file_size_bytes or 0), self.settings.max_file_mb, str(exc)) from exc
+            raise
         if not tg_file.file_path:
             raise RuntimeError("Telegram did not return a downloadable file path.")
         local = Path(tg_file.file_path)
@@ -208,7 +226,33 @@ class JobWorker:
             # Local Bot API server (--local) returns a path on this machine.
             await asyncio.to_thread(shutil.copyfile, local, destination)
             return
-        await self.bot.download_file(tg_file.file_path, destination=destination)
+        await self.bot.download_file(tg_file.file_path, destination=destination, timeout=int(wait))
+
+    async def _send_video(self, job: Job, video_kwargs: dict, extras: dict, path: Path) -> None:
+        """Upload the result. A slow network gets a size-based timeout and one more try."""
+        size = path.stat().st_size if path.exists() else 0
+        wait = int(self.settings.transfer_timeout(size))
+        for attempt in (1, 2):
+            video_kwargs["video"] = FSInputFile(path)  # a fresh file object for every try
+            try:
+                try:
+                    await self.bot.send_video(**video_kwargs, **extras, request_timeout=wait)
+                except TelegramBadRequest:
+                    if not extras:
+                        raise
+                    # An odd preview picture must never cost the user the video itself.
+                    logger.warning("job_id=%d video preview refused; sending without it.", job.id, exc_info=True)
+                    extras = {}
+                    video_kwargs["video"] = FSInputFile(path)
+                    await self.bot.send_video(**video_kwargs, request_timeout=wait)
+                return
+            except TelegramNetworkError:
+                if attempt == 2:
+                    raise
+                logger.warning("job_id=%d upload of %.1f MB timed out or broke off; trying once more.",
+                               job.id, size / 1048576, exc_info=True)
+                await asyncio.sleep(3)
+                wait = min(3600, wait * 2)
 
     async def _execute_job(self, job: Job) -> None:
         job_dir: Path = self.settings.tmp_dir / f"job_{job.id}"
@@ -279,15 +323,8 @@ class JobWorker:
                 else None,
             )
             extras = _preview_kwargs(self.bot.send_video, result.thumb_path, result.cover_path)
-            try:
-                await self.bot.send_video(**video_kwargs, **extras)
-            except TelegramBadRequest:
-                if not extras:
-                    raise
-                # An odd preview picture must never cost the user the video itself.
-                logger.warning("job_id=%d video preview refused; sending without it.", job.id, exc_info=True)
-                video_kwargs["video"] = FSInputFile(result.output_path)
-                await self.bot.send_video(**video_kwargs)
+            await progress("send", 0.0)
+            await self._send_video(job, video_kwargs, extras, Path(result.output_path))
             if result.cover_path and result.cover_path.exists():
                 try:
                     await self.bot.send_photo(
@@ -335,6 +372,14 @@ class JobWorker:
             await self.db.mark_failed(job.id, f"Job timed out after {limit}s.", current_stage[0])
             await self._safe_edit_status(job, t(lang, "timeout", job_id=job.id, limit=limit))
             await self._notify_admins(job, f"timed out after {limit}s", current_stage[0])
+        except FileTooBig as exc:
+            # Telegram's limit, not a fault of the bot: the user gets a way around it.
+            logger.warning("Job #%d: %s", job.id, exc)
+            await self.db.mark_failed(job.id, short_error(exc, 1000), "download")
+            await self._safe_edit_status(
+                job, f"❌ <b>#{job.id}</b>: " + t(lang, "e.too_big", max_mb=exc.max_mb,
+                                                   size=exc.size_bytes / 1048576)
+            )
         except Exception as exc:
             logger.exception("Job #%d failed at stage %s: %s", job.id, current_stage[0], exc)
             await self.db.mark_failed(job.id, short_error(exc, 1000), current_stage[0])

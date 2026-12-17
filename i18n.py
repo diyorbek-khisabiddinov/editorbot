@@ -469,14 +469,17 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "❌ I can't accept the video right now. Please try again later.",
     ),
     "too_big": (
-        "❌ Telegram botlarga {max_mb} MB dan katta faylni yuklab olishga ruxsat bermaydi "
-        "(bu fayl {size:.0f} MB).\n💡 Videoni «Siqish» yoqilgan holda yuboring.",
-        "❌ Telegram не даёт ботам скачивать файлы больше {max_mb} МБ "
-        "(этот файл — {size:.0f} МБ).\n💡 Отправьте видео со включённым «Сжатием».",
-        "❌ Telegram боттарға {max_mb} МБ-тан үлкен файлды жүктеуге рұқсат бермейді "
-        "(бұл файл — {size:.0f} МБ).\n💡 Бейнені «Сығу» қосулы күйде жіберіңіз.",
-        "❌ Telegram doesn't let bots download files over {max_mb} MB "
-        "(this one is {size:.0f} MB).\n💡 Send the video with “Compress” turned on.",
+        "❌ Bu fayl {size:.0f} MB. Hozir bot Telegram orqali {max_mb} MB gacha faylni qabul qila oladi.\n"
+        "💡 Videoni «Siqish» (Сжатие) yoqilgan holda yuboring yoki uning Instagram, TikTok yoki "
+        "YouTube linkini tashlang.",
+        "❌ Этот файл весит {size:.0f} МБ. Сейчас бот может принять через Telegram файл до {max_mb} МБ.\n"
+        "💡 Отправьте видео со включённым «Сжатием» или пришлите ссылку на него в Instagram, TikTok "
+        "или YouTube.",
+        "❌ Бұл файл {size:.0f} МБ. Қазір бот Telegram арқылы {max_mb} МБ-қа дейінгі файлды қабылдай алады.\n"
+        "💡 Бейнені «Сығу» қосулы күйде жіберіңіз немесе оның Instagram, TikTok не YouTube "
+        "сілтемесін жіберіңіз.",
+        "❌ This file is {size:.0f} MB. Right now the bot can take files up to {max_mb} MB through Telegram.\n"
+        "💡 Send the video with “Compress” turned on, or send its Instagram, TikTok or YouTube link.",
     ),
     "too_long": (
         "❌ Video juda uzun ({dur}). Maksimal davomiylik: {max_dur}.",
@@ -508,6 +511,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "✂️ Planning the edit",
     ),
     "st.render": ("🎬 Video yig'ilmoqda", "🎬 Собираю видео", "🎬 Бейне жиналуда", "🎬 Rendering the video"),
+    "st.send": ("📤 Video yuborilmoqda", "📤 Отправляю видео", "📤 Бейне жіберілуде", "📤 Sending the video"),
     "st.other": ("⚙️ Ishlanmoqda", "⚙️ Обработка", "⚙️ Өңделуде", "⚙️ Processing"),
     "done.title": ("✅ <b>Tayyor!</b>", "✅ <b>Готово!</b>", "✅ <b>Дайын!</b>", "✅ <b>Done!</b>"),
     "done.cuts": ("✂️ Kesishlar: {n}", "✂️ Склеек: {n}", "✂️ Қиюлар: {n}", "✂️ Cuts: {n}"),
@@ -561,10 +565,14 @@ _T: dict[str, tuple[str, str, str, str]] = {
     ),
     "e.no_video": ("Faylda video topilmadi.", "В файле нет видео.", "Файлда бейне табылмады.", "No video found in the file."),
     "e.too_big": (
-        "Fayl Telegram limitidan katta ({max_mb} MB).",
-        "Файл больше лимита Telegram ({max_mb} МБ).",
-        "Файл Telegram шегінен үлкен ({max_mb} МБ).",
-        "The file exceeds Telegram's limit ({max_mb} MB).",
+        "Telegram bu faylni botga bermadi: {max_mb} MB dan katta. Videoni «Siqish» yoqilgan holda "
+        "yuboring yoki linkini tashlang.",
+        "Telegram не отдал боту этот файл: он больше {max_mb} МБ. Отправьте видео со «Сжатием» "
+        "или пришлите ссылку.",
+        "Telegram бұл файлды ботқа бермеді: {max_mb} МБ-тан үлкен. Бейнені «Сығу» қосулы күйде "
+        "жіберіңіз немесе сілтемесін жіберіңіз.",
+        "Telegram didn't give the bot this file: it's over {max_mb} MB. Send the video with “Compress” "
+        "on, or send its link.",
     ),
     "e.generic": (
         "Montajda xatolik yuz berdi. Boshqa video bilan urinib ko'ring.",
