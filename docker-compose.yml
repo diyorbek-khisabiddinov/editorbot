@@ -5,9 +5,9 @@
 # 2. Put TELEGRAM_API_ID and TELEGRAM_API_HASH into .env, plus:
 #      BOT_API_URL=http://localhost:8081
 #      BOT_API_FILES_DIR=./data/bot-api
-# 3. Once, move the bot off Telegram's cloud server:
-#      curl https://api.telegram.org/bot<BOT_TOKEN>/logOut
-# 4. docker compose up -d   then start the bot as usual.
+# 3. docker compose up -d   then start the bot as usual. On its first start through this server
+#    the bot logs itself out of Telegram's cloud server once (bot_api_client.py).
+# Windows without Docker: see README, "Large Videos" (python get_bot_api.py + start.bat).
 services:
   telegram-bot-api:
     image: aiogram/telegram-bot-api:latest

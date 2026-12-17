@@ -10,6 +10,10 @@ Start it with start.bat (Windows) or ./start.sh (Linux/macOS), or `python run.py
 - If the version that /update just installed crashes before it confirmed a good start, the
   checkout goes back to the previous commit and that version is started instead.
 
+- When TELEGRAM_API_ID / TELEGRAM_API_HASH are set and the telegram-bot-api program is in the
+  bot-api folder, Telegram's local Bot API server is started first, so the bot can take videos
+  up to 2 GB (bot_api_server.py). On Windows the program is downloaded by itself if missing.
+
 Only the standard library is used, so a broken update can never break the supervisor.
 Press Ctrl+C to stop both.
 """
@@ -110,9 +114,10 @@ class Supervisor:
         return True
 
 
-def run_bot_once(tail: collections.deque, stop: threading.Event) -> int:
+def run_bot_once(tail: collections.deque, stop: threading.Event, extra_env: dict | None = None) -> int:
     """Start bot.py with this Python, show its output and keep the last error lines."""
     env = dict(os.environ)
+    env.update(extra_env or {})
     env[SUPERVISOR_ENV] = "1"
     proc = subprocess.Popen([sys.executable, "bot.py"], cwd=ROOT, env=env, stderr=subprocess.PIPE)
 
@@ -152,15 +157,37 @@ def run_bot_once(tail: collections.deque, stop: threading.Event) -> int:
     return code
 
 
+def start_local_bot_api(extra_env: dict) -> object | None:
+    """Telegram's local Bot API server for big videos, when it is set up (see bot_api_server.py)."""
+    try:
+        import bot_api_server
+    except Exception as exc:  # noqa: BLE001 - a broken module must never stop the bot
+        log(f"Local Bot API server: skipped ({exc}).")
+        return None
+    return bot_api_server.start_if_configured(ROOT, extra_env, log=log,
+                                              download=bot_api_server.download_program)
+
+
 def main() -> int:
     os.chdir(ROOT)
     sup = Supervisor()
     stop = threading.Event()
+    extra_env: dict = {}
+    server = start_local_bot_api(extra_env)
+    try:
+        return _loop(sup, stop, extra_env)
+    finally:
+        if server is not None:
+            server.stop()
+            log("Local Bot API server stopped.")
+
+
+def _loop(sup: Supervisor, stop: threading.Event, extra_env: dict) -> int:
     log(f"Starting bot.py with {sys.executable}. Press Ctrl+C to stop.")
     while not stop.is_set():
         tail: collections.deque = collections.deque(maxlen=40)
         started = time.monotonic()
-        code = run_bot_once(tail, stop)
+        code = run_bot_once(tail, stop, extra_env)
         ran = time.monotonic() - started
         if stop.is_set():
             break

@@ -8,6 +8,7 @@ import dataclasses
 import html
 import logging
 import math
+import os
 import re
 import secrets
 import subprocess
@@ -17,8 +18,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
-from aiogram.client.session.aiohttp import AiohttpSession
-from aiogram.client.telegram import SimpleFilesPathWrapper, TelegramAPIServer
 from aiogram.filters import Command
 from aiogram.types import (
     BotCommand,
@@ -29,7 +28,7 @@ from aiogram.types import (
     User,
 )
 
-from config import LOCAL_API_WORKDIR, Settings, load_settings, setup_logging
+from config import Settings, load_settings, setup_logging
 from db import EnqueueCheck, JobDatabase
 from editor import VideoEditor, cleanup_stale_tmp, probe_audio_filters
 from i18n import (
@@ -48,6 +47,8 @@ from admins import AdminRegistry
 from menu import ADMIN_COMMANDS, CommandMenu, menu_commands
 from ai_router import AiRouter
 from net_tls import setup_tls
+import bot_api_server
+from bot_api_client import connect as connect_telegram
 from stats import (
     collect,
     format_report,
@@ -80,7 +81,7 @@ from retention import (
     parse_referral,
     reminder_loop,
 )
-from updater import Updater
+from updater import EXIT_RESTART, Updater, is_supervised
 
 logger = logging.getLogger(__name__)
 
@@ -1010,7 +1011,79 @@ async def daily_summary(db: JobDatabase, notify, hour: int) -> None:  # type: ig
         await asyncio.sleep(60)
 
 
+def describe_file_limit(settings: Settings) -> str:
+    """One line for /version: how big a video the bot can take now, and through which server."""
+    if settings.local_bot_api:
+        return f"{settings.max_file_mb} MB gacha (mahalliy Bot API server)"
+    return (
+        f"{settings.max_file_mb} MB gacha (Telegram bulut serveri). 2 GB gacha uchun mahalliy "
+        "serverni sozlang: README, \"Large videos\""
+    )
+
+
+ROOT = Path(__file__).resolve().parent
+PROGRAM_RETRY_SEC = 600.0  # how often to look again for the Windows server program
+PROGRAM_RETRY_TRIES = 144  # one day
+
+
+async def start_local_server(early_logs: list[str]) -> object | None:
+    """Start the local Bot API server here when run.py did not (an older run.py is running).
+
+    Sets BOT_API_URL in this process's environment before the settings are read.
+    """
+    if os.environ.get(bot_api_server.STARTED_ENV) == "1":
+        return None
+    try:
+        return await asyncio.to_thread(
+            bot_api_server.start_if_configured, ROOT, os.environ, early_logs.append,
+            download=bot_api_server.download_program,
+        )
+    except Exception as exc:  # noqa: BLE001 - the bot must start anyway
+        early_logs.append(f"Local Bot API server: skipped ({exc}).")
+        return None
+
+
+async def program_download_loop(notify, worker, request_exit, *, every: float = PROGRAM_RETRY_SEC,
+                                tries: int = PROGRAM_RETRY_TRIES, root: Path = ROOT,
+                                supervised=is_supervised) -> bool:  # noqa: ANN001
+    """Keep trying to download the Windows server program (GitHub may still be building it).
+
+    Once it is there: restart through run.py after the current video (or ask for a restart).
+    """
+    for _ in range(tries):
+        await asyncio.sleep(every)
+        if not await asyncio.to_thread(bot_api_server.waiting_for_download, root):
+            return False
+        ok, message = await asyncio.to_thread(bot_api_server.download_program, root, logger.info)
+        if not ok:
+            logger.info("Local Bot API server program: %s", message)
+            continue
+        logger.info("Local Bot API server program downloaded: %s", message)
+        if supervised():
+            await notify("✅ Katta videolar (2 GB gacha) uchun server dasturi yuklab olindi. "
+                         "Joriy video tugagach bot o'zi qayta yonadi.")
+            while worker.busy:
+                await asyncio.sleep(5)
+            request_exit(EXIT_RESTART)
+        else:
+            await notify("✅ Katta videolar (2 GB gacha) uchun server dasturi yuklab olindi. "
+                         "Botni qayta ishga tushiring (start.bat).")
+        return True
+    return False
+
+
 async def main() -> int:
+    """Run the bot; stop the local Bot API server it started (if any) on the way out."""
+    early_logs: list[str] = []
+    server = await start_local_server(early_logs)
+    try:
+        return await _run(early_logs)
+    finally:
+        if server is not None:
+            await asyncio.to_thread(server.stop)
+
+
+async def _run(early_logs: list[str]) -> int:
     """Initialize services, clean stale temp dirs, and run bot + worker.
 
     Returns the process exit code: 0, or EXIT_UPDATE / EXIT_RESTART for run.py to start it again.
@@ -1018,8 +1091,13 @@ async def main() -> int:
     started_at = time.time()
     settings = load_settings()
     setup_logging(settings)
+    for line in early_logs:
+        logger.info(line)
     # Before any connection: trust the PC's own certificates too (university/office networks).
     tls = setup_tls(data_dir=settings.db_path.parent)
+    # Local Bot API server (videos up to 2 GB) when it is set up and answers, else the cloud API.
+    telegram = await connect_telegram(settings)
+    settings = telegram.settings
     ffmpeg_problems = check_ffmpeg(settings)
     cleanup_stale_tmp(settings.tmp_dir)
 
@@ -1037,16 +1115,7 @@ async def main() -> int:
     ai = AiRouter(settings.ai)
     editor = VideoEditor(settings=settings, ai=ai)
 
-    session = None
-    if settings.bot_api_url:
-        wrapper = (
-            SimpleFilesPathWrapper(server_path=LOCAL_API_WORKDIR, local_path=settings.bot_api_files_dir)
-            if settings.bot_api_files_dir
-            else None
-        )
-        api = TelegramAPIServer.from_base(settings.bot_api_url, is_local=True, wrap_local_file=wrapper)
-        session = AiohttpSession(api=api)
-    bot = Bot(token=settings.bot_token, session=session)
+    bot = Bot(token=settings.bot_token, session=telegram.session)
     worker = JobWorker(bot=bot, db=db, editor=editor, settings=settings)
     for job_id, user_id, chat_id, status_message_id in crashed:
         await tell_crashed(bot, db, job_id, user_id, chat_id, status_message_id)
@@ -1063,6 +1132,15 @@ async def main() -> int:
         await notify_admins("⚠️ Sertifikat sozlamasi: " + "; ".join(tls.problems))
     for note in settings.ai.key_notes:
         await notify_admins("ℹ️ " + note)
+    for note in telegram.notes:
+        await notify_admins("⚠️ " + note)
+    program_missing = await asyncio.to_thread(bot_api_server.waiting_for_download, ROOT)
+    if program_missing:
+        await notify_admins(
+            "⏳ Katta videolar (2 GB gacha) uchun server dasturini hali yuklab bo'lmadi (GitHub uni "
+            "yig'ayotgan bo'lishi mumkin). Bot har 10 daqiqada qayta urinadi va tayyor bo'lgach o'zi "
+            f"qayta yonadi. Hozircha videolar {settings.max_file_mb} MB gacha."
+        )
     if ffmpeg_problems:
         await notify_admins(
             "⚠️ Some FFmpeg filters do not work on this PC; videos are still edited without them:\n"
@@ -1126,6 +1204,7 @@ async def main() -> int:
         create_update_router(
             admin_ids=settings.admin_ids, updater=updater, worker=worker,
             request_exit=request_exit, started_at=started_at,
+            file_limit=lambda: describe_file_limit(settings),
         )
     )
     dp.include_router(
@@ -1155,6 +1234,11 @@ async def main() -> int:
         if settings.links.enabled
         else None
     )
+    program_task = (
+        asyncio.create_task(program_download_loop(notify_admins, worker, request_exit), name="bot-api-program")
+        if program_missing
+        else None
+    )
     if not settings.bot_api_url:
         logger.warning(
             "Cloud Bot API: Telegram limits bot downloads to %d MB. Set BOT_API_URL to a local "
@@ -1172,6 +1256,8 @@ async def main() -> int:
             daily_task.cancel()
         if links_task is not None:
             links_task.cancel()
+        if program_task is not None:
+            program_task.cancel()
         if remind_task is not None:
             remind_task.cancel()
         report_task.cancel()

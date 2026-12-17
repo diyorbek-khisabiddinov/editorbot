@@ -9,3 +9,6 @@ tmp/
 *.db
 *.log
 .DS_Store
+bot-api/
+bot-api.new/
+bot-api.old/

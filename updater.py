@@ -192,7 +192,8 @@ def clean_test_env(repo_dir: Path, base: dict[str, str] | None = None) -> dict[s
                 line = line[7:].lstrip()
             if line and not line.startswith("#") and "=" in line:
                 names.add(line.split("=", 1)[0].strip())
-    for key in names | {SUPERVISOR_ENV}:
+    # Set by run.py / bot.py when they start the local Bot API server (bot_api_server.py).
+    for key in names | {SUPERVISOR_ENV, "BOT_API_URL", "EDITORBOT_BOT_API_STARTED"}:
         env.pop(key, None)
     return env
 

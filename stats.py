@@ -31,13 +31,15 @@ _STAGE_REASON = {
     "transcribe": "transcribe",
     "analyze": "ai",
     "render": "render",
+    "send": "send",
 }
 REASON_TITLES = {
     "timeout": "Vaqt tugadi (juda uzoq ishladi)",
     "crash": "Bot qotib qoldi (xotira yetmadi)",
     "too_long": "Video juda uzun",
     "no_video": "Faylda video yo'q",
-    "too_big": "Telegram faylni bermadi (juda katta)",
+    "too_big": "Telegram limiti: fayl juda katta (bot xatosi emas)",
+    "send": "Natijani yuborish (tarmoq)",
     "render": "Montaj (FFmpeg render)",
     "audio": "Ovozni ajratish",
     "bad_file": "Buzuq yoki notanish fayl",
@@ -48,6 +50,7 @@ REASON_TITLES = {
 }
 STAGE_TITLES = {
     "download": "yuklash", "audio": "ovoz", "transcribe": "nutq", "analyze": "tahlil", "render": "render",
+    "send": "yuborish",
 }
 KIND_TITLES = {"video": "video", "video_note": "krug", "document": "fayl", None: "noma'lum"}
 REJECT_TITLES = {

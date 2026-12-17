@@ -70,6 +70,8 @@ CLOUD_API_DOWNLOAD_MB = 20
 CLOUD_API_OUTPUT_MB = 48
 LOCAL_API_MAX_MB = 2000
 LOCAL_API_OUTPUT_MB = 1900
+# MAX_FILE_MB / MAX_OUTPUT_MB at or below this were set for the cloud server (old .env had 150).
+OLD_CLOUD_FILE_MB = 150
 # Working directory of the official telegram-bot-api server (paths returned by getFile start here).
 LOCAL_API_WORKDIR = Path("/var/lib/telegram-bot-api")
 
@@ -118,6 +120,10 @@ class Settings:
     bot_api_url: str = ""
     # Host folder where the local Bot API server's working dir (/var/lib/telegram-bot-api) is mounted.
     bot_api_files_dir: Path | None = None
+    # Seconds the bot waits at start for the local Bot API server before it uses the cloud API.
+    bot_api_wait_sec: float = 45.0
+    # Set when .env asked for more than the cloud Bot API can do and the limit was lowered.
+    file_limit_note: str = ""
 
     # Providers, keys and per-job model chains (see ai_router.py and .env.example)
     ai: AiSettings = field(default_factory=AiSettings)
@@ -159,6 +165,30 @@ class Settings:
     @property
     def max_file_bytes(self) -> int:
         return self.max_file_mb * 1024 * 1024
+
+    @property
+    def local_bot_api(self) -> bool:
+        return bool(self.bot_api_url)
+
+    def transfer_timeout(self, size_bytes: float) -> float:
+        """Seconds one Telegram file transfer (download, getFile on a local server, upload) may take.
+
+        A slow network moves ~1 MB in a few seconds, so a fixed 60 s cut big files off halfway
+        ("Request timeout error"). Allow ~8 s per MB on top of 2 minutes, up to an hour.
+        """
+        mb = max(0.0, float(size_bytes or 0)) / 1048576
+        return float(min(3600, 120 + int(mb * 8)))
+
+    def as_cloud(self, note: str = "") -> "Settings":
+        """The same settings on Telegram's cloud Bot API (its 20 MB / 50 MB limits)."""
+        return dataclasses.replace(
+            self,
+            bot_api_url="",
+            bot_api_files_dir=None,
+            max_file_mb=min(self.max_file_mb, CLOUD_API_DOWNLOAD_MB),
+            max_output_mb=min(self.max_output_mb, CLOUD_API_OUTPUT_MB),
+            file_limit_note=note or self.file_limit_note,
+        )
 
 
 def _csv(raw: str | None) -> list[str]:
@@ -303,6 +333,33 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
     whisper_lang = os.getenv("WHISPER_LANGUAGE", "").strip() or None
     local_api = os.getenv("BOT_API_URL", "").strip().rstrip("/")
     files_dir = os.getenv("BOT_API_FILES_DIR", "").strip()
+    max_file_mb = _parse_int("MAX_FILE_MB", LOCAL_API_MAX_MB if local_api else CLOUD_API_DOWNLOAD_MB)
+    max_output_mb = _parse_int("MAX_OUTPUT_MB", LOCAL_API_OUTPUT_MB if local_api else CLOUD_API_OUTPUT_MB)
+    limit_note = ""
+    if local_api and (max_file_mb <= OLD_CLOUD_FILE_MB or max_output_mb <= OLD_CLOUD_FILE_MB):
+        # Lines such as MAX_FILE_MB=150 or 20 were written for the cloud server; with the local
+        # server they would only hold big videos back, so the local limits are used instead.
+        old_values = []
+        if max_file_mb <= OLD_CLOUD_FILE_MB:
+            old_values.append(f"MAX_FILE_MB={max_file_mb}")
+            max_file_mb = LOCAL_API_MAX_MB
+        if max_output_mb <= OLD_CLOUD_FILE_MB:
+            old_values.append(f"MAX_OUTPUT_MB={max_output_mb}")
+            max_output_mb = LOCAL_API_OUTPUT_MB
+        logging.getLogger(__name__).info(
+            "Local Bot API server: ignoring %s from .env (left from the cloud setup); using %d / %d MB.",
+            " and ".join(old_values), max_file_mb, max_output_mb,
+        )
+    if not local_api and (max_file_mb > CLOUD_API_DOWNLOAD_MB or max_output_mb > CLOUD_API_OUTPUT_MB):
+        # Telegram's cloud server refuses bigger files whatever .env says ("file is too big"),
+        # so an old MAX_FILE_MB=150 only let big videos into the queue to fail there.
+        limit_note = (
+            f"MAX_FILE_MB={max_file_mb} / MAX_OUTPUT_MB={max_output_mb} in .env are over what the cloud "
+            f"Bot API allows ({CLOUD_API_DOWNLOAD_MB} / {CLOUD_API_OUTPUT_MB} MB); using those. "
+            "Set up the local Bot API server (README, \"Large videos\") for files up to 2 GB."
+        )
+        max_file_mb = min(max_file_mb, CLOUD_API_DOWNLOAD_MB)
+        max_output_mb = min(max_output_mb, CLOUD_API_OUTPUT_MB)
 
     return Settings(
         bot_token=bot_token,
@@ -311,8 +368,8 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         log_dir=Path(os.getenv("LOG_DIR", "logs")),
         log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper(),
         max_duration_sec=_parse_int("MAX_DURATION_SEC", 120),
-        max_file_mb=_parse_int("MAX_FILE_MB", LOCAL_API_MAX_MB if local_api else CLOUD_API_DOWNLOAD_MB),
-        max_output_mb=_parse_int("MAX_OUTPUT_MB", LOCAL_API_OUTPUT_MB if local_api else CLOUD_API_OUTPUT_MB),
+        max_file_mb=max_file_mb,
+        max_output_mb=max_output_mb,
         max_queue_size=_parse_int("MAX_QUEUE_SIZE", 25),
         user_max_active_jobs=_parse_int("USER_MAX_ACTIVE_JOBS", 1),
         user_hourly_limit=_parse_int("USER_HOURLY_LIMIT", 1),
@@ -332,6 +389,8 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         transcribe_backend=os.getenv("TRANSCRIBE_BACKEND", "auto").strip().lower(),
         bot_api_url=local_api,
         bot_api_files_dir=Path(files_dir).expanduser().resolve() if files_dir else None,
+        bot_api_wait_sec=_parse_float("BOT_API_WAIT_SEC", 45.0),
+        file_limit_note=limit_note,
         ai=dataclasses.replace(parse_ai_settings(os.environ, key_sources), key_notes=key_notes),
         ai_listen_max_min=float(os.getenv("AI_LISTEN_MAX_MIN", "20").strip() or 20),
         ai_listen_window_sec=max(30.0, float(os.getenv("AI_LISTEN_WINDOW_SEC", "150").strip() or 150)),

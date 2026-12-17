@@ -182,10 +182,10 @@ class WorkerErrorReportTests(unittest.TestCase):
         statuses: list[str] = []
 
         class FakeBot:
-            async def get_file(self, file_id):  # type: ignore[no-untyped-def]
+            async def get_file(self, file_id, **_kw):  # type: ignore[no-untyped-def]
                 return SimpleNamespace(file_path="videos/x.mp4")
 
-            async def download_file(self, path, destination):  # type: ignore[no-untyped-def]
+            async def download_file(self, path, destination, **_kw):  # type: ignore[no-untyped-def]
                 Path(destination).write_bytes(b"0")
 
             async def edit_message_text(self, *, text, **kw):  # type: ignore[no-untyped-def]

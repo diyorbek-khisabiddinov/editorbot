@@ -120,6 +120,7 @@ def create_update_router(
     started_at: float,
     supervised: Callable[[], bool] = is_supervised,
     state_file: Path = STATE_FILE,
+    file_limit: Callable[[], str] | None = None,
 ) -> Router:
     router = Router()
 
@@ -161,6 +162,8 @@ def create_update_router(
         )
         if net_tls.LAST_STATUS is not None:
             text += f"\n🔒 Sertifikatlar: {_e(net_tls.LAST_STATUS.describe())}"
+        if file_limit is not None:
+            text += f"\n📦 Video hajmi: {_e(file_limit())}"
         await message.answer(text, parse_mode="HTML")
 
     @router.message(Command("update"))
