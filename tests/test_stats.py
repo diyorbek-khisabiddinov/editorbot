@@ -257,7 +257,7 @@ class AdminTests(DbTestCase):
     def test_config_default_and_override(self) -> None:
         env = {"BOT_TOKEN": "x"}
         with mock.patch.dict(os.environ, env, clear=True):
-            self.assertEqual(load_settings().admin_usernames, frozenset({"khissabcom"}))
+            self.assertEqual(load_settings().admin_usernames, frozenset({"khissabcom", "khissab"}))
             self.assertEqual(load_settings().stats_daily_hour, -1)
         with mock.patch.dict(os.environ, {**env, "ADMIN_USERNAMES": "@A, b", "STATS_DAILY_HOUR": "21"}, clear=True):
             s = load_settings()

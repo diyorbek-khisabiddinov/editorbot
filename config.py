@@ -128,7 +128,7 @@ class Settings:
     # Admins: numeric ids, plus usernames tied to the first account that uses them (admins.py).
     # The set is filled at runtime with the ids of admins found by username.
     admin_ids: set[int] = field(default_factory=set)
-    admin_usernames: frozenset[str] = frozenset({"khissabcom"})
+    admin_usernames: frozenset[str] = frozenset({"khissabcom", "khissab"})
     # Hour (0-23, this PC's clock) for a short daily /stats summary to admins; -1 = off.
     stats_daily_hour: int = -1
     # Users without per-user limits: Telegram usernames (without @, any case) or numeric user IDs.
@@ -265,7 +265,7 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         admin_ids=_parse_int_set("ADMIN_IDS"),
         admin_usernames=frozenset(
             u.lstrip("@").lower()
-            for u in (_parse_csv("ADMIN_USERNAMES") if "ADMIN_USERNAMES" in os.environ else ["khissabcom"])
+            for u in (_parse_csv("ADMIN_USERNAMES") if "ADMIN_USERNAMES" in os.environ else ["khissabcom", "khissab"])
         ),
         stats_daily_hour=_parse_int("STATS_DAILY_HOUR", -1),
         unlimited_users=frozenset(
