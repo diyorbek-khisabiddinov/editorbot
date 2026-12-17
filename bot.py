@@ -82,6 +82,7 @@ from retention import (
     reminder_loop,
 )
 from updater import EXIT_RESTART, Updater, is_supervised
+from setkey_bot import create_setkey_router
 
 logger = logging.getLogger(__name__)
 
@@ -1205,6 +1206,11 @@ async def _run(early_logs: list[str]) -> int:
             admin_ids=settings.admin_ids, updater=updater, worker=worker,
             request_exit=request_exit, started_at=started_at,
             file_limit=lambda: describe_file_limit(settings),
+        )
+    )
+    dp.include_router(
+        create_setkey_router(
+            admin_ids=settings.admin_ids, worker=worker, request_exit=request_exit, lock=updater.lock,
         )
     )
     dp.include_router(
