@@ -155,20 +155,23 @@ def _num(env: Mapping[str, str], name: str, default: float) -> float:
 class LinkSettings:
     enabled: bool = True
     max_duration_sec: int = 600  # longest video accepted from a link (10 min)
-    max_download_mb: int = 400  # biggest file yt-dlp may fetch before we compress it
+    max_download_mb: int = 0  # biggest file yt-dlp may fetch; 0 = auto (400 MB, or the upload limit if bigger)
     concurrency: int = 1  # downloads at the same time
     max_pending: int = 10  # downloads waiting + running, all users
     user_max_active: int = 1
     user_hourly_limit: int = 15
     timeout_sec: int = 240  # one yt-dlp attempt
-    ffmpeg_threads: int = 1  # for compressing; low on purpose, editing has priority
+    ffmpeg_threads: int = 2  # for converting; the process runs at low priority, editing comes first
     # Cookies: per site (INSTAGRAM_COOKIES_FILE, TIKTOK_COOKIES_FILE...) or for all (YTDLP_COOKIES_FILE)
     cookies_files: dict[str, Path] = field(default_factory=dict)
     cookies_file: Path | None = None
+    # Folder where `/cookies` (admins, in Telegram) saves <platform>.txt; used with no .env line.
+    cookies_dir: Path | None = None  # files /cookies saved (parse_link_settings: data/cookies)
     cookies_from_browser: str = ""  # e.g. "firefox"; only tried after a plain attempt fails
     proxy: str = ""
     ytdlp_cmd: tuple[str, ...] = ()  # empty = this Python's yt_dlp module (through net_tls)
-    auto_update: bool = False
+    auto_update: bool = True  # yt-dlp updated daily between downloads; rolled back if it breaks
+    js_runtime: str = ""  # YTDLP_JS_RUNTIME, e.g. "node" or "deno:C:/deno.exe"; empty = find one
     max_age_days: int = 45  # warn admins when the installed yt-dlp is older than this
     cache_hours: float = 72.0  # resend a link already sent, by Telegram file id, for this long
 
@@ -182,8 +185,28 @@ class LinkSettings:
         return not self.ytdlp_cmd
 
     def cookies_for(self, platform: str) -> Path | None:
-        path = self.cookies_files.get(platform) or self.cookies_file
-        return path if path is not None and path.is_file() else None
+        """.env file for this site, else the one `/cookies` saved, else YTDLP_COOKIES_FILE."""
+        candidates = [self.cookies_files.get(platform)]
+        if self.cookies_dir is not None:
+            candidates.append(self.cookies_dir / f"{platform}.txt")
+        candidates.append(self.cookies_file)
+        for path in candidates:
+            if path is not None and path.is_file() and path.stat().st_size > 0:
+                return path
+        return None
+
+    def download_limit_mb(self, upload_bytes: int) -> int:
+        if self.max_download_mb > 0:
+            return self.max_download_mb
+        return max(400, min(2000, upload_bytes // 1048576))
+
+
+def _cookies_dir(raw: str | None) -> Path | None:
+    """Not set: data/cookies. Set but empty: no folder (cookies only from .env paths)."""
+    if raw is None:
+        return Path("data/cookies")
+    raw = raw.strip()
+    return Path(raw).expanduser() if raw else None
 
 
 def parse_link_settings(env: Mapping[str, str]) -> LinkSettings:
@@ -197,19 +220,21 @@ def parse_link_settings(env: Mapping[str, str]) -> LinkSettings:
     return LinkSettings(
         enabled=_flag(env.get("LINK_DOWNLOADS"), True),
         max_duration_sec=int(_num(env, "LINK_MAX_DURATION_SEC", 600)),
-        max_download_mb=int(_num(env, "LINK_MAX_DOWNLOAD_MB", 400)),
+        max_download_mb=max(0, int(_num(env, "LINK_MAX_DOWNLOAD_MB", 0))),
         concurrency=max(1, int(_num(env, "LINK_CONCURRENCY", 1))),
         max_pending=max(1, int(_num(env, "LINK_MAX_PENDING", 10))),
         user_max_active=max(1, int(_num(env, "LINK_USER_MAX_ACTIVE", 1))),
         user_hourly_limit=max(0, int(_num(env, "LINK_USER_HOURLY_LIMIT", 15))),
         timeout_sec=max(30, int(_num(env, "LINK_TIMEOUT_SEC", 240))),
-        ffmpeg_threads=max(1, int(_num(env, "LINK_FFMPEG_THREADS", 1))),
+        ffmpeg_threads=max(1, int(_num(env, "LINK_FFMPEG_THREADS", 2))),
         cookies_files=files,
         cookies_file=Path(general).expanduser() if general else None,
+        cookies_dir=_cookies_dir(env.get("YTDLP_COOKIES_DIR")),
         cookies_from_browser=(env.get("YTDLP_COOKIES_FROM_BROWSER") or "").strip(),
         proxy=(env.get("YTDLP_PROXY") or "").strip(),
         ytdlp_cmd=(binary,) if binary else (),
-        auto_update=_flag(env.get("YTDLP_AUTO_UPDATE"), False),
+        auto_update=_flag(env.get("YTDLP_AUTO_UPDATE"), True),
+        js_runtime=(env.get("YTDLP_JS_RUNTIME") or "").strip(),
         max_age_days=max(1, int(_num(env, "YTDLP_MAX_AGE_DAYS", 45))),
         cache_hours=max(0.0, _num(env, "LINK_CACHE_HOURS", 72)),
     )
@@ -266,9 +291,62 @@ def error_tail(stderr: str, limit: int = 400) -> str:
 
 # --- yt-dlp command ---------------------------------------------------------------------------
 
-# Telegram plays H.264 + AAC in MP4 inline. Prefer it, up to 1080p; anything else is re-encoded.
-FORMAT = "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"
+# Telegram plays H.264 + AAC in MP4 inline. Sites like Instagram offer 1080p only in VP9/AV1 and
+# H.264 a step lower; taking the H.264 one (720p or more) avoids a slow re-encode on this PC.
+# Each choice is also kept under the upload limit, so a fitting file is picked instead of a big
+# one that has to be compressed. Anything else is converted afterwards.
 SORT = "res:1080,vcodec:h264,acodec:aac,ext:mp4:m4a"
+
+
+def build_format(max_bytes: int) -> str:
+    """yt-dlp -f: H.264 that fits, then anything that fits, then anything (converted later).
+
+    Sizes are checked by both sides, so vertical Reels (1080x1920) count as 1080p too:
+    "good" is at least 720 on the short side, "not too big" at most 1920 on the long side."""
+    mb = max(1, int(max_bytes / 1048576))
+    video_mb = max(1, int(mb * 0.9))  # leave room for the audio track
+    fit_v = f"[filesize<?{video_mb}MiB][filesize_approx<?{video_mb}MiB]"
+    fit = f"[filesize<?{mb}MiB][filesize_approx<?{mb}MiB]"
+    h264 = "[vcodec^=avc1]"
+    good = "[width>=720][height>=720]"
+    hd = "[width<=?1920][height<=?1920]"
+    return "/".join([
+        f"bv*{h264}{good}{hd}{fit_v}+ba[acodec^=mp4a]",
+        f"b{h264}{good}{hd}{fit}",
+        f"bv*{h264}{good}{hd}{fit_v}+ba",
+        f"bv*{hd}{fit_v}+ba[acodec^=mp4a]",
+        f"bv*{hd}{fit_v}+ba",
+        f"b{hd}{fit}",
+        f"bv*{h264}{fit_v}+ba",
+        f"b{fit}",
+        f"bv*{hd}+ba/b{hd}/bv*+ba/b",
+    ])
+
+
+FORMAT = build_format(48 * 1024 * 1024)
+PROGRESS_MARK = "DLPROG"
+
+
+def find_js_runtime(settings: "LinkSettings") -> str | None:
+    """`--js-runtimes` value: YouTube needs a JavaScript runtime (deno is in requirements.txt)."""
+    if settings.js_runtime:
+        return settings.js_runtime
+    scripts = Path(sys.executable).parent
+    for name in ("deno", "node", "bun"):
+        exe = name + (".exe" if os.name == "nt" else "")
+        for folder in (scripts, scripts / "Scripts", scripts / "bin"):
+            if (folder / exe).is_file():
+                return f"{name}:{folder / exe}"
+        found = shutil.which(name)
+        if found:
+            return f"{name}:{found}"
+    with contextlib.suppress(Exception):
+        import deno  # type: ignore[import-not-found]  # the PyPI package that ships the binary
+
+        path = deno.find_deno_bin()
+        if path and Path(path).is_file():
+            return f"deno:{path}"
+    return None
 _INFO = "%(.{filepath,extractor_key,id,duration,width,height,title})j"
 
 
@@ -300,7 +378,8 @@ def plan_attempts(platform: str, settings: LinkSettings, impersonate: bool) -> l
 
 
 def build_command(
-    url: str, out_dir: Path, settings: LinkSettings, attempt: Attempt, ffmpeg_bin: str = "ffmpeg"
+    url: str, out_dir: Path, settings: LinkSettings, attempt: Attempt, ffmpeg_bin: str = "ffmpeg",
+    *, max_bytes: int = 48 * 1024 * 1024, js_runtime: str | None = None, progress: bool = False,
 ) -> list[str]:
     cmd = [
         *settings.command,
@@ -308,16 +387,17 @@ def build_command(
         "--no-playlist",
         "--playlist-items", "1",  # a carousel post: the first video only
         "--use-extractors", "default,-generic",
-        "--no-progress",
+        *(["--progress", "--newline", "--progress-template",
+            f"download:{PROGRESS_MARK} %(progress._percent_str)s"] if progress else ["--no-progress"]),
         "--no-colors",
         "--restrict-filenames",
         "--no-mtime",
         "--no-part",
         "-o", str(out_dir / "video.%(ext)s"),
-        "-f", FORMAT,
+        "-f", build_format(max_bytes),
         "-S", SORT,
         "--merge-output-format", "mp4",
-        "--max-filesize", f"{settings.max_download_mb}M",
+        "--max-filesize", f"{settings.download_limit_mb(max_bytes)}M",
         "--match-filter", f"!is_live & duration <=? {settings.max_duration_sec}",
         "--socket-timeout", "20",
         "--retries", "3",
@@ -336,6 +416,8 @@ def build_command(
         cmd += ["--impersonate", "chrome"]
     if settings.proxy:
         cmd += ["--proxy", settings.proxy]
+    if js_runtime:
+        cmd += ["--js-runtimes", js_runtime]
     return [*cmd, "--", url]
 
 
@@ -368,6 +450,7 @@ class EncodePlan:
     video_kbps: int = 0
     audio_kbps: int = 128
     max_short_side: int = 1080
+    reason: str = "size"  # size: over the upload limit; codec: fits, but Telegram can't play it
 
 
 def plan_encode(p: Probe, max_bytes: int) -> EncodePlan:
@@ -384,7 +467,8 @@ def plan_encode(p: Probe, max_bytes: int) -> EncodePlan:
     if video < 150:
         return EncodePlan("too_big")
     short = 1080 if video >= 2500 else 720 if video >= 900 else 480
-    return EncodePlan("encode", video_kbps=video, audio_kbps=audio, max_short_side=short)
+    reason = "codec" if p.size <= max_bytes else "size"
+    return EncodePlan("encode", video_kbps=video, audio_kbps=audio, max_short_side=short, reason=reason)
 
 
 def encode_command(src: Path, dst: Path, plan: EncodePlan, ffmpeg_bin: str, threads: int) -> list[str]:
@@ -395,8 +479,11 @@ def encode_command(src: Path, dst: Path, plan: EncodePlan, ffmpeg_bin: str, thre
         "-map", "0:v:0", "-map", "0:a:0?",
         "-vf", f"{scale},format=yuv420p",
         "-c:v", "libx264", "-preset", "veryfast",
-        "-b:v", f"{plan.video_kbps}k", "-maxrate", f"{int(plan.video_kbps * 1.3)}k",
-        "-bufsize", f"{plan.video_kbps * 2}k",
+        # Only converting: constant quality, capped so it still fits. Too big: a set bitrate.
+        *(["-crf", "23", "-maxrate", f"{plan.video_kbps}k", "-bufsize", f"{plan.video_kbps * 2}k"]
+          if plan.reason == "codec" else
+          ["-b:v", f"{plan.video_kbps}k", "-maxrate", f"{int(plan.video_kbps * 1.3)}k",
+           "-bufsize", f"{plan.video_kbps * 2}k"]),
         "-c:a", "aac", "-b:a", f"{plan.audio_kbps}k", "-ac", "2",
         "-movflags", "+faststart", "-threads", str(threads), str(dst),
     ]
@@ -423,14 +510,41 @@ def _low_priority_kwargs() -> dict:
     return {"preexec_fn": _nice}
 
 
-async def run_process(cmd: list[str], timeout: float) -> tuple[int, str, str]:
-    """Run at low CPU priority; kill on timeout. Returns (code, stdout, stderr); code -9 = timeout."""
+async def run_process(
+    cmd: list[str], timeout: float, on_line: Callable[[str], Awaitable[None]] | None = None
+) -> tuple[int, str, str]:
+    """Run at low CPU priority; kill on timeout. Returns (code, stdout, stderr); code -9 = timeout.
+
+    With `on_line`, every output line (stdout and stderr) is also passed on as it comes."""
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         stdin=asyncio.subprocess.DEVNULL, **_low_priority_kwargs(),
     )
+
+    async def pump(stream: asyncio.StreamReader, sink: list[bytes]) -> None:
+        while True:
+            line = await stream.readline()
+            if not line:
+                return
+            text = line.decode("utf-8", "replace")
+            if PROGRESS_MARK in text:
+                if on_line is not None:
+                    with contextlib.suppress(Exception):
+                        await on_line(text)
+                continue  # progress lines are not kept: thousands of them on a long video
+            sink.append(line)
+
+    async def communicate() -> tuple[bytes, bytes]:
+        if on_line is None:
+            return await proc.communicate()
+        out_lines: list[bytes] = []
+        err_lines: list[bytes] = []
+        await asyncio.gather(pump(proc.stdout, out_lines), pump(proc.stderr, err_lines))  # type: ignore[arg-type]
+        await proc.wait()
+        return b"".join(out_lines), b"".join(err_lines)
+
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        out, err = await asyncio.wait_for(communicate(), timeout=timeout)
     except (TimeoutError, asyncio.TimeoutError, asyncio.CancelledError) as exc:
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
@@ -464,6 +578,7 @@ class CachedVideo:
     duration: float
     size: int
     ts: float
+    unique_id: str = ""  # file_unique_id: finds a copy kept on disk for editing
 
 
 @dataclass(frozen=True)
@@ -505,6 +620,8 @@ class LinkDownloader:
         self.ffmpeg_bin = ffmpeg_bin
         self.ffprobe_bin = ffprobe_bin
         self.run = runner or run_process
+        self._streams = runner is None  # the real runner can pass progress lines on
+        self.js_runtime = find_js_runtime(settings)
         self.notify = notify
         self.clock = clock
         self.version: str | None = None
@@ -556,24 +673,35 @@ class LinkDownloader:
         return None
 
     async def update(self) -> tuple[bool, str]:
-        """pip-upgrade yt-dlp in this Python (or `YTDLP_BIN -U`), between downloads."""
+        """pip-upgrade yt-dlp in this Python (or `YTDLP_BIN -U`), between downloads.
+
+        If the new version does not even start, the previous one is put back."""
         if self._updating:
             return False, "already updating"
         self._updating = True
         try:
+            quiet = ["--disable-pip-version-check", "--no-input"]
             if self.settings.uses_module:
-                cmd = [sys.executable, "-m", "pip", "install", "-U", "--disable-pip-version-check",
-                       "--no-input", YTDLP_PACKAGE]
+                cmd = [sys.executable, "-m", "pip", "install", "-U", *quiet, YTDLP_PACKAGE]
             else:
                 cmd = [self.settings.ytdlp_cmd[0], "-U"]
+            rolled_back = ""
             async with self._all_slots():
                 before = self.version
                 code, out, err = await self.run(cmd, 600)
                 await self.check_version()
+                if self.version is None and before and self.settings.uses_module:
+                    # The new yt-dlp is broken on this PC: back to the one that worked.
+                    package = f"{YTDLP_PACKAGE.split('>')[0].split('=')[0]}=={before}"
+                    await self.run([sys.executable, "-m", "pip", "install", *quiet, package], 600)
+                    await self.check_version()
+                    rolled_back = f" (yangi versiya ishga tushmadi, {before} qaytarildi)"
+                    code = 1
                 self.impersonate = impersonation_available(self.settings)
+                self.js_runtime = find_js_runtime(self.settings)
             ok = code == 0 and self.version is not None
             text = (f"{before or '—'} → {self.version or '—'}" if ok
-                    else error_tail(err or out, 600) or f"exit {code}")
+                    else (error_tail(err or out, 600) or f"exit {code}") + rolled_back)
             self.last_update = (self.clock(), ok, text)
             (logger.info if ok else logger.warning)("yt-dlp update: %s", text)
             return ok, text
@@ -636,10 +764,11 @@ class LinkDownloader:
         self._cache.move_to_end(url)
         return item
 
-    def remember(self, url: str, file_id: str, duration: float = 0.0, size: int = 0) -> None:
+    def remember(self, url: str, file_id: str, duration: float = 0.0, size: int = 0,
+                 unique_id: str = "") -> None:
         if self.settings.cache_hours <= 0 or not file_id:
             return
-        self._cache[url] = CachedVideo(file_id, duration, size, self.clock())
+        self._cache[url] = CachedVideo(file_id, duration, size, self.clock(), unique_id or "")
         self._cache.move_to_end(url)
         while len(self._cache) > 1000:
             self._cache.popitem(last=False)
@@ -649,11 +778,17 @@ class LinkDownloader:
 
     # --- download --------------------------------------------------------------------------------
     async def fetch(
-        self, url: str, platform: str, on_stage: Callable[[str], Awaitable[None]] | None = None
+        self,
+        url: str,
+        platform: str,
+        on_stage: Callable[[str], Awaitable[None]] | None = None,
+        on_progress: Callable[[float], Awaitable[None]] | None = None,
     ) -> Downloaded:
         """Download in this job's queue slot and make the file fit Telegram. Raises LinkError.
 
-        The caller owns `result.workdir` and must delete it (`cleanup`).
+        Stages: download, then convert (Telegram can't play the format) or compress (over the
+        upload limit). `on_progress` gets the download's percent. The caller owns
+        `result.workdir` and must delete it (`cleanup`).
         """
         async with self._slots:
             if on_stage is not None:
@@ -661,25 +796,34 @@ class LinkDownloader:
             workdir = self.tmp_dir / f"link_{uuid.uuid4().hex[:12]}"
             workdir.mkdir(parents=True, exist_ok=True)
             try:
-                result = await self._download(url, platform, workdir)
+                result = await self._download(url, platform, workdir, on_progress)
                 return await self._fit(result, on_stage)
             except BaseException:
                 cleanup(workdir)
                 raise
 
-    async def _download(self, url: str, platform: str, workdir: Path) -> Downloaded:
+    async def _download(
+        self, url: str, platform: str, workdir: Path,
+        on_progress: Callable[[float], Awaitable[None]] | None = None,
+    ) -> Downloaded:
         attempts = plan_attempts(platform, self.settings, self.impersonate)
         last = LinkError("other")
         for i, attempt in enumerate(attempts):
             for leftover in workdir.iterdir():
                 with contextlib.suppress(OSError):
                     leftover.unlink()
-            cmd = build_command(url, workdir, self.settings, attempt, self.ffmpeg_bin)
+            stream = self._streams and on_progress is not None
+            cmd = build_command(url, workdir, self.settings, attempt, self.ffmpeg_bin,
+                                max_bytes=self.max_upload_bytes, js_runtime=self.js_runtime,
+                                progress=stream)
             started = self.clock()
-            code, out, err = await self.run(cmd, self.settings.timeout_sec)
+            if stream:
+                code, out, err = await run_process(cmd, self._timeout(), _progress_reader(on_progress))
+            else:
+                code, out, err = await self.run(cmd, self._timeout())
             took = self.clock() - started
             if code == -9:
-                last = LinkError("timeout", f"yt-dlp took over {self.settings.timeout_sec} s")
+                last = LinkError("timeout", f"yt-dlp took over {self._timeout():.0f} s")
             else:
                 path = self._find_output(workdir, parse_info(out))
                 if code == 0 and path is not None:
@@ -705,6 +849,13 @@ class LinkDownloader:
             if last.reason == "rate_limited" and i + 1 < len(attempts):
                 await asyncio.sleep(3)
         raise last
+
+    def _timeout(self) -> float:
+        """One attempt's limit: LINK_TIMEOUT_SEC, longer when big files (local server) are allowed."""
+        mb = self.max_upload_bytes // 1048576
+        if mb <= 100:
+            return float(self.settings.timeout_sec)
+        return float(max(self.settings.timeout_sec, min(3600, int(mb * 1.5))))
 
     @staticmethod
     def _find_output(workdir: Path, info: dict) -> Path | None:
@@ -752,7 +903,7 @@ class LinkDownloader:
         if plan.action == "too_big":
             raise LinkError("too_big", f"{p.size} bytes, {p.duration:.0f} s")
         out = d.workdir / "telegram.mp4"
-        timeout = max(120.0, d.duration * 4)
+        timeout = max(180.0, d.duration * 6)
         if plan.action == "remux":
             code, _, err = await self.run(remux_command(d.path, out, self.ffmpeg_bin), timeout)
             if code == 0 and out.is_file():
@@ -761,10 +912,11 @@ class LinkDownloader:
             if plan.action != "encode":
                 raise LinkError("too_big", error_tail(err))
         if on_stage is not None:
-            await on_stage("compress")
+            await on_stage("convert" if plan.reason == "codec" else "compress")
         for factor in (1.0, 0.75):
             step = EncodePlan("encode", int(plan.video_kbps * factor), plan.audio_kbps,
-                              plan.max_short_side if factor == 1.0 else min(plan.max_short_side, 720))
+                              plan.max_short_side if factor == 1.0 else min(plan.max_short_side, 720),
+                              reason=plan.reason if factor == 1.0 else "size")
             code, _, err = await self.run(
                 encode_command(d.path, out, step, self.ffmpeg_bin, self.settings.ffmpeg_threads), timeout)
             if code == -9:
@@ -799,8 +951,9 @@ class LinkDownloader:
         title = PLATFORM_TITLES.get(platform, platform)
         if reason == "login":
             text = (f"⚠️ {title} oxirgi 1 soatda {len(recent)} ta linkni bermadi (login yoki limit).\n"
-                    f"Yechim: .env da {platform.upper()}_COOKIES_FILE ga cookie fayl yo'lini yozing "
-                    f"(README: «Link orqali yuklash»), keyin /ytdlp update.")
+                    + ("Cookie fayl bor, lekin eskirgan bo'lishi mumkin: yangisini /cookies bilan yuboring."
+                       if self.settings.cookies_for(platform) else
+                       "Yechim: zaxira akkaunt cookie faylini botga yuboring (/cookies yozib ko'ring)."))
         else:
             text = (f"⚠️ {title}dan yuklash oxirgi 1 soatda {len(recent)} marta xato berdi ({reason}).\n"
                     f"Oxirgi xato: {detail[-300:] or '—'}\nKo'pincha yt-dlp yangilansa tuzaladi: /ytdlp update")
@@ -811,6 +964,20 @@ class LinkDownloader:
             with contextlib.suppress(Exception):
                 await self.notify(text)
 
+    async def startup_update(self, delay_sec: float = 60.0) -> None:
+        """With auto-update on, bring an old yt-dlp up to date soon after start (not at once:
+        the bot answers first). Sites change every few days, so 3+ days old is worth a check."""
+        if not (self.settings.enabled and self.settings.auto_update and self.settings.uses_module):
+            return
+        age = version_age_days(self.version)
+        if self.version is not None and age is not None and age < 3:
+            return
+        await asyncio.sleep(delay_sec)
+        ok, info = await self.update()
+        if not ok and self.notify is not None:
+            with contextlib.suppress(Exception):
+                await self.notify(f"⚠️ yt-dlp avto-yangilanmadi: {info[:500]}")
+
     def status_lines(self) -> list[str]:
         s = self.settings
         age = version_age_days(self.version)
@@ -819,8 +986,10 @@ class LinkDownloader:
             f"Link yuklash: {'yoqilgan' if s.enabled else 'o`chirilgan'}",
             f"yt-dlp: {self.version or 'o`rnatilmagan'}" + (f" ({age} kun oldin chiqqan)" if age is not None else ""),
             f"Brauzer niqobi (curl_cffi): {'bor' if self.impersonate else 'yo`q'}",
-            f"Cookie: {', '.join(PLATFORM_TITLES[c] for c in cookies) or ('brauzerdan: ' + s.cookies_from_browser if s.cookies_from_browser else 'yo`q')}",
-            f"YouTube uchun deno: {'bor' if shutil.which('deno') else 'yo`q (YouTube ishlamasligi mumkin)'}",
+            f"Cookie: {', '.join(PLATFORM_TITLES[c] for c in cookies) or ('brauzerdan: ' + s.cookies_from_browser if s.cookies_from_browser else 'yo`q (Instagram uchun: /cookies)')}",
+            f"YouTube uchun JS (deno): {self.js_runtime.split(':', 1)[0] if self.js_runtime else 'yo`q (pip install -r requirements.txt)'}",
+            f"Telegram'ga yuborish chegarasi: {self.max_upload_bytes // 1048576} MB"
+            + (" (2 GB uchun mahalliy server kerak)" if self.max_upload_bytes < 100 * 1048576 else ""),
             f"Navbat: {self._pending} / {s.max_pending}, bir vaqtda {s.concurrency}",
             f"Avto-yangilash: {'yoqilgan' if s.auto_update else 'o`chirilgan'}",
         ]
@@ -855,4 +1024,115 @@ def cleanup_stale_link_dirs(tmp_dir: Path) -> int:
         if entry.is_dir() and entry.name.startswith("link_"):
             shutil.rmtree(entry, ignore_errors=True)
             removed += 1
+    return removed
+
+
+def _progress_reader(on_progress: Callable[[float], Awaitable[None]]) -> Callable[[str], Awaitable[None]]:
+    async def read(line: str) -> None:
+        m = re.search(PROGRESS_MARK + r"\s+([\d.]+)%", line)
+        if m:
+            await on_progress(min(100.0, float(m.group(1))))
+
+    return read
+
+
+# --- cookies sent by an admin in Telegram (/cookies) --------------------------------------------
+
+def parse_cookies(text: str) -> dict[str, list[str]]:
+    """Netscape cookies.txt -> lines per supported site. Lines for other sites are dropped, so a
+    full browser export never leaves more than the bot needs on disk."""
+    found: dict[str, list[str]] = {}
+    for raw in (text or "").splitlines():
+        line = raw.strip("\r")
+        if not line.strip():
+            continue
+        body = line[len("#HttpOnly_"):] if line.startswith("#HttpOnly_") else line
+        if body.startswith("#"):
+            continue
+        fields = body.split("\t")
+        if len(fields) != 7:
+            continue
+        host = fields[0].lstrip(".").lower()
+        for platform, domains in PLATFORMS.items():
+            if any(host == d or host.endswith("." + d) for d in domains):
+                found.setdefault(platform, []).append(line)
+                break
+    return found
+
+
+def save_cookies(cookies_dir: Path, text: str) -> dict[str, int]:
+    """Write <platform>.txt for each site in the file. Returns cookies saved per site."""
+    found = parse_cookies(text)
+    if not found:
+        return {}
+    cookies_dir.mkdir(parents=True, exist_ok=True)
+    for platform, lines in found.items():
+        path = cookies_dir / f"{platform}.txt"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n", encoding="utf-8")
+        with contextlib.suppress(OSError):
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    return {p: len(v) for p, v in found.items()}
+
+
+def delete_cookies(cookies_dir: Path, platform: str) -> bool:
+    path = cookies_dir / f"{platform}.txt"
+    if path.is_file():
+        path.unlink()
+        return True
+    return False
+
+
+# --- a downloaded video kept for "✂️ Montaj qilish" --------------------------------------------
+# The editor gets the file from here instead of Telegram, so a link video over the cloud Bot
+# API's 20 MB download limit can still be edited.
+
+KEEP_DIR = "keep_for_edit"  # not "link_*": cleanup_stale_link_dirs must not remove it
+KEEP_HOURS = 6.0
+
+
+def kept_path(tmp_dir: Path, file_unique_id: str) -> Path:
+    import hashlib
+
+    return tmp_dir / KEEP_DIR / (hashlib.sha256(file_unique_id.encode()).hexdigest()[:32] + ".mp4")
+
+
+def keep_for_edit(tmp_dir: Path, file_unique_id: str | None, src: Path) -> Path | None:
+    """Move `src` into the keep folder under the sent video's file_unique_id. Old ones go."""
+    if not file_unique_id or not src.is_file():
+        return None
+    prune_kept(tmp_dir)
+    path = kept_path(tmp_dir, file_unique_id)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), path)
+    except OSError:
+        logger.warning("Could not keep a link video for editing.", exc_info=True)
+        return None
+    return path
+
+
+def find_kept(tmp_dir: Path, file_unique_id: str | None, max_age_hours: float = KEEP_HOURS) -> Path | None:
+    if not file_unique_id:
+        return None
+    path = kept_path(tmp_dir, file_unique_id)
+    try:
+        if path.is_file() and time.time() - path.stat().st_mtime < max_age_hours * 3600:
+            return path
+    except OSError:
+        return None
+    return None
+
+
+def prune_kept(tmp_dir: Path, max_age_hours: float = KEEP_HOURS) -> int:
+    folder = tmp_dir / KEEP_DIR
+    if not folder.is_dir():
+        return 0
+    removed = 0
+    for entry in folder.iterdir():
+        with contextlib.suppress(OSError):
+            if time.time() - entry.stat().st_mtime > max_age_hours * 3600:
+                entry.unlink()
+                removed += 1
     return removed

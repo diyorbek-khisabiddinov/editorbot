@@ -2957,7 +2957,10 @@ class VideoEditor:
         return output_path, notes
 
     async def _fit_size(self, path: Path, duration: float, vkbps: int, job_id: int) -> None:
-        """Re-encode once at a lower bitrate if the render came out over the upload limit."""
+        """Re-encode at a lower bitrate if the render came out over the upload limit.
+
+        A second, harder pass (720p, 128k audio) follows if the first is still too big, so a
+        long or very detailed video still reaches Telegram instead of failing at upload."""
         limit = self.settings.max_output_mb * 1024 * 1024
         size = path.stat().st_size
         if size <= limit:
@@ -2966,19 +2969,28 @@ class VideoEditor:
         total_kbps = limit * 8 / 1000 / max(duration, 1.0)
         target = max(300, min(vkbps, int(total_kbps * 0.92 - 160)))
         smaller = path.with_name(path.stem + "_small.mp4")
-        logger.warning("job_id=%d output %.1f MB is over the limit; re-encoding at %d kbps.",
-                       job_id, size / 1048576, target)
-        rc, _out, err = await _run_subprocess([
-            self.settings.ffmpeg_bin, "-y", "-hide_banner", "-i", str(path), "-map", "0",
-            "-c:v", "libx264", "-preset", self.settings.ffmpeg_preset, "-b:v", f"{target}k",
-            "-maxrate", f"{target}k", "-bufsize", f"{target * 2}k", "-pix_fmt", "yuv420p",
-            "-c:a", "copy", "-movflags", "+faststart", str(smaller),
-        ])
-        if rc == 0 and smaller.exists() and smaller.stat().st_size < size:
-            smaller.replace(path)
-        else:
-            smaller.unlink(missing_ok=True)
-            logger.error("job_id=%d size fix failed: %s", job_id, err.strip()[-300:])
+        for attempt in (1, 2):
+            logger.warning("job_id=%d output %.1f MB is over the %d MB limit; re-encoding at %d kbps (pass %d).",
+                           job_id, size / 1048576, self.settings.max_output_mb, target, attempt)
+            extra = ([] if attempt == 1 else
+                     ["-vf", "scale='if(gt(iw,ih),-2,min(720,iw))':'if(gt(iw,ih),min(720,ih),-2)'"])
+            audio = ["-c:a", "copy"] if attempt == 1 else ["-c:a", "aac", "-b:a", "128k"]
+            rc, _out, err = await _run_subprocess([
+                self.settings.ffmpeg_bin, "-y", "-hide_banner", "-i", str(path), "-map", "0",
+                *extra, "-c:v", "libx264", "-preset", self.settings.ffmpeg_preset, "-b:v", f"{target}k",
+                "-maxrate", f"{target}k", "-bufsize", f"{target * 2}k", "-pix_fmt", "yuv420p",
+                *audio, "-movflags", "+faststart", str(smaller),
+            ])
+            if rc == 0 and smaller.exists() and smaller.stat().st_size < size:
+                smaller.replace(path)
+                size = path.stat().st_size
+                if size <= limit:
+                    return
+            else:
+                smaller.unlink(missing_ok=True)
+                logger.error("job_id=%d size fix failed: %s", job_id, err.strip()[-300:])
+            total_kbps = limit * 8 / 1000 / max(duration, 1.0)
+            target = max(200, int(min(target, total_kbps * 0.92 - 128) * 0.85))
 
     @staticmethod
     def _framing_matters(probe: VideoProbe, options: EditOptions) -> bool:
