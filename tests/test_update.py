@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -240,8 +242,70 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(env, {"PATH": "/bin"})
 
 
+class GitFailed(AssertionError):
+    pass
+
+
 def _git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+    # utf-8: a git that speaks Russian or Uzbek must not break the decoding on Windows.
+    res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
+                         encoding="utf-8", errors="replace")
+    if res.returncode != 0:
+        lines = [ln for ln in (res.stderr + res.stdout).splitlines() if ln.strip()]
+        raise GitFailed(f"git {' '.join(args[:2])}: {lines[-1] if lines else f'exit {res.returncode}'}")
+    return res.stdout.strip()
+
+
+def git_sandbox_env(home: Path) -> dict[str, str]:
+    """An environment where git ignores this PC's own settings.
+
+    The tests make throwaway repos; a global hook, signing, autocrlf, a missing name and
+    email, or "dubious ownership" (a bot started as Administrator on Windows) must not
+    decide whether they pass.
+    """
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    (home / "gitconfig").write_text("", encoding="utf-8")
+    (home / "nohooks").mkdir(exist_ok=True)
+    settings = {
+        "safe.directory": "*",
+        "core.autocrlf": "false",
+        "core.hooksPath": str(home / "nohooks"),
+        "commit.gpgsign": "false",
+        "init.defaultBranch": "main",
+        "user.name": "t",
+        "user.email": "t@example.com",
+    }
+    env.update({
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": str(home / "gitconfig"),
+        "GIT_CONFIG_COUNT": str(len(settings)),
+        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
+        "GIT_TERMINAL_PROMPT": "0",
+        "LC_ALL": "C", "LANGUAGE": "C",
+    })
+    for i, (key, value) in enumerate(settings.items()):
+        env[f"GIT_CONFIG_KEY_{i}"] = key
+        env[f"GIT_CONFIG_VALUE_{i}"] = value
+    return env
+
+
+def _remove_tree(path: Path) -> None:
+    def retry(func, name, _exc):  # noqa: ANN001  # git makes read-only object files on Windows
+        try:
+            os.chmod(name, stat.S_IWRITE)
+            func(name)
+        except OSError:
+            pass
+
+    for _ in range(3):
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=retry)
+        else:
+            shutil.rmtree(path, onerror=retry)
+        if not path.exists():
+            return
+        time.sleep(0.3)  # an antivirus or a git process may still hold a file
 
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed")
@@ -250,22 +314,24 @@ class RealGitTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(_remove_tree, self.tmp)
+        env = mock.patch.dict(os.environ, git_sandbox_env(self.tmp), clear=True)
+        env.start()
+        self.addCleanup(env.stop)
         self.origin = self.tmp / "origin.git"
         self.dev = self.tmp / "dev"
         self.bot = self.tmp / "bot"
-        _git(self.tmp, "init", "--bare", "-q", str(self.origin))
-        _git(self.origin, "symbolic-ref", "HEAD", "refs/heads/main")
-        _git(self.tmp, "clone", "-q", str(self.origin), str(self.dev))
-        for repo in (self.dev,):
-            _git(repo, "config", "user.email", "t@example.com")
-            _git(repo, "config", "user.name", "t")
-        self.commit("bot.py", "VERSION = 1\n", "First", tests_pass=True)
-        _git(self.dev, "push", "-q", "origin", "HEAD:main")
-        _git(self.tmp, "clone", "-q", str(self.origin), str(self.bot))
-        self.first = _git(self.bot, "rev-parse", "HEAD")
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        try:
+            _git(self.tmp, "init", "--bare", "-q", str(self.origin))
+            _git(self.origin, "symbolic-ref", "HEAD", "refs/heads/main")
+            _git(self.tmp, "clone", "-q", str(self.origin), str(self.dev))
+            self.commit("bot.py", "VERSION = 1\n", "First", tests_pass=True)
+            _git(self.dev, "push", "-q", "origin", "HEAD:main")
+            _git(self.tmp, "clone", "-q", str(self.origin), str(self.bot))
+            self.first = _git(self.bot, "rev-parse", "HEAD")
+        except (GitFailed, OSError) as exc:
+            # Plain git, not the bot's code: a PC where git itself can't make a repo skips these.
+            self.skipTest(f"git does not work in a temp folder here: {exc}")
 
     def commit(self, name: str, text: str, subject: str, tests_pass: bool) -> None:
         (self.dev / name).write_text(text, encoding="utf-8")
@@ -278,8 +344,7 @@ class RealGitTests(unittest.TestCase):
             encoding="utf-8",
         )
         _git(self.dev, "add", "-A")
-        _git(self.dev, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=", "commit", "-q", "--no-verify",
-             "-m", subject)
+        _git(self.dev, "commit", "-q", "--no-verify", "-m", subject)
 
     def push(self, subject: str, tests_pass: bool) -> str:
         self.commit("bot.py", f"VERSION = '{subject}'\n", subject, tests_pass)
@@ -329,7 +394,8 @@ class RealGitTests(unittest.TestCase):
                              "old_title": "x First", "new_title": "y Crashes"}, state_file)
 
         def git_fn(*args: str) -> tuple[int, str]:
-            res = subprocess.run(["git", *args], cwd=self.bot, capture_output=True, text=True)
+            res = subprocess.run(["git", *args], cwd=self.bot, capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace")
             return res.returncode, (res.stdout + res.stderr).strip()
 
         sup = supervisor.Supervisor(state_file=state_file, crash_file=self.bot / "data" / "crash.txt", git_fn=git_fn)
