@@ -6,8 +6,9 @@
 The program is built from Telegram's open source (github.com/tdlib/telegram-bot-api) by this
 repository's GitHub Actions (.github/workflows/bot-api-windows.yml) and put on its release
 "bot-api-windows". This script downloads that zip, checks its SHA-256 and unpacks it into
-bot-api/. run.py (start.bat) then starts the server by itself when TELEGRAM_API_ID and
-TELEGRAM_API_HASH are in .env. On Linux/macOS use docker-compose.yml or build it yourself.
+bot-api/. The bot does the same by itself on Windows when the keys are set and the program is
+missing, so running this by hand is optional. run.py (start.bat) or the bot then starts the
+server when TELEGRAM_API_ID and TELEGRAM_API_HASH are in .env. On Linux/macOS use docker-compose.yml or build it yourself.
 """
 
 from __future__ import annotations
@@ -29,10 +30,10 @@ TAG = "bot-api-windows"
 ASSET = "telegram-bot-api-windows-x64.zip"
 
 
-def repo_slug() -> str:
+def repo_slug(root: Path = ROOT) -> str:
     """owner/name of this checkout's GitHub repository (a fork downloads its own build)."""
     try:
-        url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=ROOT, capture_output=True,
+        url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True,
                              text=True, timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         url = ""
@@ -90,36 +91,39 @@ def unpack(data: bytes, dest: Path) -> list[str]:
     return names
 
 
+def download(root: Path = ROOT, log=print) -> tuple[bool, str]:  # noqa: ANN001
+    """Download, check and unpack the Windows server into root/bot-api. Returns (ok, message)."""
+    base = f"https://github.com/{repo_slug(root)}/releases/download/{TAG}/"
+    log(f"Downloading {base}{ASSET} ...")
+    try:
+        data = fetch(base + ASSET)
+        want = expected_hash(fetch(base + ASSET + ".sha256").decode("ascii", "replace"))
+    except Exception as exc:  # noqa: BLE001
+        return False, (f"download failed: {exc}. Is the release \"{TAG}\" there? GitHub Actions "
+                       "(workflow bot-api-windows) makes it after the change is merged into main.")
+    got = hashlib.sha256(data).hexdigest()
+    if got != want:
+        return False, f"the file is damaged or not the right one (SHA-256 {got}, expected {want}); nothing changed"
+    try:
+        names = unpack(data, root / "bot-api")
+    except PermissionError:
+        return False, "the old server is still running: stop the bot (Ctrl+C in its window) and try again"
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        return False, f"could not unpack: {exc}; nothing changed"
+    return True, f"{len(names)} files in {root / 'bot-api'} (SHA-256 checked)"
+
+
 def main() -> int:
     if sys.platform != "win32" and "--force" not in sys.argv:
         print("This download is the Windows program. On Linux/macOS use docker-compose.yml "
               "(see README, \"Large videos\"), or run with --force to download it anyway.")
         return 1
-    base = f"https://github.com/{repo_slug()}/releases/download/{TAG}/"
-    print(f"Downloading {base}{ASSET} ...")
-    try:
-        data = fetch(base + ASSET)
-        want = expected_hash(fetch(base + ASSET + ".sha256").decode("ascii", "replace"))
-    except Exception as exc:  # noqa: BLE001
-        print(f"Download failed: {exc}\nIs the release \"{TAG}\" there? It is made by GitHub Actions "
-              "(workflow bot-api-windows) after the change is merged into main.")
-        return 1
-    got = hashlib.sha256(data).hexdigest()
-    if got != want:
-        print(f"The file is damaged or not the right one (SHA-256 {got}, expected {want}). Nothing changed.")
-        return 1
-    try:
-        names = unpack(data, ROOT / "bot-api")
-    except PermissionError:
-        print("The old server is still running. Stop the bot (Ctrl+C in its window), then run this again.")
-        return 1
-    except (OSError, ValueError, zipfile.BadZipFile) as exc:
-        print(f"Could not unpack: {exc}. Nothing changed.")
-        return 1
-    print(f"OK: {len(names)} files in {ROOT / 'bot-api'} (SHA-256 checked).")
-    print("Next: put TELEGRAM_API_ID and TELEGRAM_API_HASH (from my.telegram.org) in .env, "
-          "then start the bot with start.bat.")
-    return 0
+    ok, message = download()
+    print(("OK: " if ok else "Not done: ") + message)
+    if ok:
+        print("Next: put TELEGRAM_API_ID and TELEGRAM_API_HASH (from my.telegram.org) in .env, "
+              "then start the bot with start.bat. The bot also downloads this by itself.")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

@@ -307,19 +307,24 @@ official local Bot API server next to the bot. `/version` shows which limit is i
    TELEGRAM_API_ID=1234567
    TELEGRAM_API_HASH=0123456789abcdef0123456789abcdef
    ```
-   Leave `BOT_API_URL` empty and delete old `MAX_FILE_MB=` / `MAX_OUTPUT_MB=` lines.
-3. Stop the bot (Ctrl+C) and download the server once: `python get_bot_api.py`
-   (it puts `telegram-bot-api.exe` and its DLLs into the `bot-api` folder; built from Telegram's
-   source by this repo's GitHub Actions, workflow `bot-api-windows`, and checked by SHA-256).
-4. Start the bot with `start.bat` as usual.
+3. `/update` (or restart the bot). That's all.
 
-`run.py` then starts the server first (on 127.0.0.1:8081 only, files in `data/bot-api-server`,
-started again if it stops) and points the bot at it. On its first start through the local
-server the bot logs itself out of Telegram's cloud server once, as Telegram requires. If the
-local server does not answer within `BOT_API_WAIT_SEC` (45 s), the bot keeps working through
-the cloud server (20 MB limit) and admins get a message; restart once the server runs.
-`BOT_API_LOCAL_SERVER=0` switches this off. Going back to the cloud server: remove the two
-lines, restart; Telegram may refuse the cloud server for about 10 minutes after the move.
+The bot then downloads the server program into the `bot-api` folder by itself
+(`telegram-bot-api.exe` and its DLLs, built from Telegram's source by this repo's GitHub Actions,
+workflow `bot-api-windows`, checked by SHA-256; `python get_bot_api.py` does the same by hand).
+If GitHub has not published it yet, the bot tries again every 10 minutes for a day and restarts
+itself after the current video once it is there. With the local server, old `MAX_FILE_MB=` /
+`MAX_OUTPUT_MB=` values of 150 or less (left from the cloud setup) are ignored.
+
+`run.py` (or the bot itself, when an older `run.py` is still running) starts the server
+(on 127.0.0.1:8081 only, files in `data/bot-api-server`, started again if it stops) and points
+the bot at it. A server that already answers on that port is used instead of starting a second
+one. On its first start through the local server the bot logs itself out of Telegram's cloud
+server once, as Telegram requires. If the local server does not answer within
+`BOT_API_WAIT_SEC` (45 s), the bot keeps working through the cloud server (20 MB limit) and
+admins get a message; restart once the server runs. `BOT_API_LOCAL_SERVER=0` switches this off.
+Going back to the cloud server: remove the two lines, restart; Telegram may refuse the cloud
+server for about 10 minutes after the move.
 
 ### Linux / macOS (Docker)
 

@@ -13,6 +13,10 @@ bot when all of these hold:
 The server listens on 127.0.0.1 only, keeps its files in data/bot-api-server and is started
 again if it stops. When BOT_API_URL is empty the bot is pointed at it automatically.
 
+On Windows a missing program is downloaded by itself (get_bot_api.py: this repository's own
+build, SHA-256 checked). If run.py did not start the server (an older run.py that was running
+when /update installed this), bot.py starts it instead, so nothing has to be restarted by hand.
+
 Only the standard library is used here: run.py imports this module.
 """
 
@@ -20,6 +24,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -34,6 +39,9 @@ SERVER_DIR = Path("data") / "bot-api-server"
 # "another style" on a recent video does not download it again).
 KEEP_FILES_DAYS = 3.0
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+NOT_FOUND = "telegram-bot-api program not found"
+# Set for bot.py by whoever started the server, so it is not started twice.
+STARTED_ENV = "EDITORBOT_BOT_API_STARTED"
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -137,7 +145,7 @@ def plan(root: Path, env: dict[str, str]) -> ServerPlan:
     if binary is None:
         return ServerPlan(
             False,
-            "telegram-bot-api program not found: put it in the bot-api folder (see README, "
+            f"{NOT_FOUND}: put it in the bot-api folder (see README, "
             "\"Large videos\") or set BOT_API_BIN",
         )
     server_env = {"TELEGRAM_API_ID": api_id, "TELEGRAM_API_HASH": api_hash}
@@ -237,17 +245,61 @@ class LocalServer:
             self._console = None
 
 
-def start_if_configured(root: Path, child_env: dict[str, str], log=print) -> LocalServer | None:  # noqa: ANN001
-    """Start the server when it is set up; add BOT_API_URL to `child_env` if .env has none."""
+def can_download(server_plan: ServerPlan, env: dict[str, str]) -> bool:
+    """True when only the program is missing and this PC can use the Windows download."""
+    return (not server_plan.start and server_plan.reason.startswith(NOT_FOUND)
+            and sys.platform == "win32" and not env.get("BOT_API_BIN", "").strip())
+
+
+def download_program(root: Path, log=print) -> tuple[bool, str]:  # noqa: ANN001
+    """get_bot_api.download, never raising (it is a separate file that could be missing)."""
     try:
-        server_plan = plan(root, merged_env(root))
+        sys.path.insert(0, str(root))
+        try:
+            import get_bot_api
+        finally:
+            sys.path.pop(0)
+        return get_bot_api.download(root, log=log)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"download failed: {exc}"
+
+
+def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=1.0):
+            return True
+    except OSError:
+        return False
+
+
+def start_if_configured(root: Path, child_env, log=print, *, download=None):  # noqa: ANN001
+    """Start the server when it is set up; add BOT_API_URL to `child_env` if .env has none.
+
+    `download(root, log) -> (ok, message)` is called once when only the program is missing
+    (Windows). Returns the LocalServer, or None when it was not started here.
+    """
+    try:
+        env = merged_env(root)
+        server_plan = plan(root, env)
+        if download is not None and can_download(server_plan, env):
+            log("Local Bot API server: the program is not here yet, downloading it...")
+            ok, message = download(root, log)
+            log(f"Local Bot API server: {'downloaded, ' if ok else 'not downloaded: '}{message}")
+            server_plan = plan(root, env)
     except Exception as exc:  # noqa: BLE001 - never stop the bot over this
         log(f"Local Bot API server: skipped ({exc}).")
         return None
     if not server_plan.start:
-        own_server = bool(merged_env(root).get("BOT_API_URL", "").strip())  # e.g. Docker
-        if "must be" in server_plan.reason or ("not found" in server_plan.reason and not own_server):
+        own_server = bool(env.get("BOT_API_URL", "").strip())  # e.g. Docker
+        if "must be" in server_plan.reason or (NOT_FOUND in server_plan.reason and not own_server):
             log(f"Local Bot API server: {server_plan.reason}. Videos stay limited to 20 MB.")
+        return None
+    if port_in_use(server_plan.port):
+        # One left running (e.g. after a crash) or started by someone else: use it, don't start a second.
+        log(f"Local Bot API server: something already answers on port {server_plan.port}; using it.")
+        if server_plan.url:
+            child_env["BOT_API_URL"] = server_plan.url
+        child_env[STARTED_ENV] = "1"
         return None
     server = LocalServer(server_plan, log)
     try:
@@ -257,7 +309,17 @@ def start_if_configured(root: Path, child_env: dict[str, str], log=print) -> Loc
         return None
     if server_plan.url:
         child_env["BOT_API_URL"] = server_plan.url
+    child_env[STARTED_ENV] = "1"
     return server
+
+
+def waiting_for_download(root: Path) -> bool:
+    """Keys set, Windows, program still missing: worth trying the download again later."""
+    try:
+        env = merged_env(root)
+        return can_download(plan(root, env), env)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 if __name__ == "__main__":  # `python bot_api_server.py` shows what would happen

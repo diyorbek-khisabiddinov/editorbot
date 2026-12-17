@@ -70,6 +70,8 @@ CLOUD_API_DOWNLOAD_MB = 20
 CLOUD_API_OUTPUT_MB = 48
 LOCAL_API_MAX_MB = 2000
 LOCAL_API_OUTPUT_MB = 1900
+# MAX_FILE_MB / MAX_OUTPUT_MB at or below this were set for the cloud server (old .env had 150).
+OLD_CLOUD_FILE_MB = 150
 # Working directory of the official telegram-bot-api server (paths returned by getFile start here).
 LOCAL_API_WORKDIR = Path("/var/lib/telegram-bot-api")
 
@@ -334,6 +336,20 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
     max_file_mb = _parse_int("MAX_FILE_MB", LOCAL_API_MAX_MB if local_api else CLOUD_API_DOWNLOAD_MB)
     max_output_mb = _parse_int("MAX_OUTPUT_MB", LOCAL_API_OUTPUT_MB if local_api else CLOUD_API_OUTPUT_MB)
     limit_note = ""
+    if local_api and (max_file_mb <= OLD_CLOUD_FILE_MB or max_output_mb <= OLD_CLOUD_FILE_MB):
+        # Lines such as MAX_FILE_MB=150 or 20 were written for the cloud server; with the local
+        # server they would only hold big videos back, so the local limits are used instead.
+        old_values = []
+        if max_file_mb <= OLD_CLOUD_FILE_MB:
+            old_values.append(f"MAX_FILE_MB={max_file_mb}")
+            max_file_mb = LOCAL_API_MAX_MB
+        if max_output_mb <= OLD_CLOUD_FILE_MB:
+            old_values.append(f"MAX_OUTPUT_MB={max_output_mb}")
+            max_output_mb = LOCAL_API_OUTPUT_MB
+        logging.getLogger(__name__).info(
+            "Local Bot API server: ignoring %s from .env (left from the cloud setup); using %d / %d MB.",
+            " and ".join(old_values), max_file_mb, max_output_mb,
+        )
     if not local_api and (max_file_mb > CLOUD_API_DOWNLOAD_MB or max_output_mb > CLOUD_API_OUTPUT_MB):
         # Telegram's cloud server refuses bigger files whatever .env says ("file is too big"),
         # so an old MAX_FILE_MB=150 only let big videos into the queue to fail there.

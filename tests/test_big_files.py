@@ -50,7 +50,12 @@ class CloudLimitTests(unittest.TestCase):
         self.assertEqual(s.max_file_mb, LOCAL_API_MAX_MB)
         self.assertEqual(s.bot_api_url, "http://127.0.0.1:8081")
         self.assertTrue(s.local_bot_api)
-        self.assertEqual(_settings(BOT_API_URL="http://localhost:8081", MAX_FILE_MB="150").max_file_mb, 150)
+
+    def test_local_server_ignores_values_left_from_the_cloud_setup(self) -> None:
+        old = _settings(BOT_API_URL="http://localhost:8081", MAX_FILE_MB="150", MAX_OUTPUT_MB="48")
+        self.assertEqual((old.max_file_mb, old.max_output_mb), (LOCAL_API_MAX_MB, 1900))
+        own = _settings(BOT_API_URL="http://localhost:8081", MAX_FILE_MB="500", MAX_OUTPUT_MB="400")
+        self.assertEqual((own.max_file_mb, own.max_output_mb), (500, 400))
 
     def test_as_cloud_goes_back_to_cloud_limits(self) -> None:
         s = _settings(BOT_API_URL="http://127.0.0.1:8081").as_cloud("why")
@@ -439,6 +444,155 @@ class GetBotApiTests(unittest.TestCase):
         import get_bot_api
 
         self.assertRegex(get_bot_api.repo_slug(), r"^[\w.-]+/[\w.-]+$")
+
+
+class AutoSetupTests(unittest.TestCase):
+    """The program is downloaded and the server started without the user running anything."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        (self.root / ".env").write_text("TELEGRAM_API_ID=12345\nTELEGRAM_API_HASH=abc\n", encoding="utf-8")
+        clean = {k: v for k, v in os.environ.items()
+                 if not k.startswith(("TELEGRAM_API", "BOT_API")) and k != bot_api_server.STARTED_ENV}
+        clean["PATH"] = ""
+        patcher = mock.patch.dict(os.environ, clean, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.logs: list[str] = []
+
+    def _put_binary(self, *_a) -> tuple[bool, str]:  # noqa: ANN002
+        name = "telegram-bot-api.exe" if os.name == "nt" else "telegram-bot-api"
+        path = self.root / "bot-api" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"")
+        return True, "1 file"
+
+    def test_missing_program_is_downloaded_then_started(self) -> None:
+        started = []
+
+        class FakeServer:
+            def __init__(self, plan, log) -> None:  # noqa: ANN001
+                self.plan = plan
+
+            def start(self) -> None:
+                started.append(self.plan.binary)
+
+        child_env: dict[str, str] = {}
+        download = mock.Mock(side_effect=self._put_binary)
+        with mock.patch.object(bot_api_server.sys, "platform", "win32"), \
+                mock.patch.object(bot_api_server, "LocalServer", FakeServer), \
+                mock.patch.object(bot_api_server, "port_in_use", return_value=False):
+            server = bot_api_server.start_if_configured(self.root, child_env, self.logs.append, download=download)
+        download.assert_called_once()
+        self.assertIsNotNone(server)
+        self.assertEqual(len(started), 1)
+        self.assertEqual(child_env["BOT_API_URL"], "http://127.0.0.1:8081")
+        self.assertEqual(child_env[bot_api_server.STARTED_ENV], "1")
+
+    def test_failed_download_leaves_the_cloud_api(self) -> None:
+        child_env: dict[str, str] = {}
+        download = mock.Mock(return_value=(False, "release not there"))
+        with mock.patch.object(bot_api_server.sys, "platform", "win32"):
+            self.assertIsNone(bot_api_server.start_if_configured(self.root, child_env, self.logs.append,
+                                                                 download=download))
+            self.assertTrue(bot_api_server.waiting_for_download(self.root))
+        download.assert_called_once()
+        self.assertEqual(child_env, {})
+        self.assertTrue(any("release not there" in line for line in self.logs))
+
+    def test_no_download_off_windows_or_without_keys(self) -> None:
+        download = mock.Mock(return_value=(False, ""))
+        with mock.patch.object(bot_api_server.sys, "platform", "linux"):
+            bot_api_server.start_if_configured(self.root, {}, self.logs.append, download=download)
+            self.assertFalse(bot_api_server.waiting_for_download(self.root))
+        (self.root / ".env").write_text("BOT_TOKEN=x\n", encoding="utf-8")
+        with mock.patch.object(bot_api_server.sys, "platform", "win32"):
+            bot_api_server.start_if_configured(self.root, {}, self.logs.append, download=download)
+            self.assertFalse(bot_api_server.waiting_for_download(self.root))
+        download.assert_not_called()
+
+    def test_a_server_already_running_is_used_not_started_twice(self) -> None:
+        import socket
+
+        self._put_binary()
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+        port = listener.getsockname()[1]
+        child_env: dict[str, str] = {}
+        with mock.patch.object(bot_api_server, "DEFAULT_PORT", port), \
+                mock.patch.object(bot_api_server, "LocalServer", side_effect=AssertionError("started twice")):
+            self.assertIsNone(bot_api_server.start_if_configured(self.root, child_env, self.logs.append))
+        self.assertEqual(child_env["BOT_API_URL"], f"http://127.0.0.1:{port}")
+        self.assertEqual(child_env[bot_api_server.STARTED_ENV], "1")
+
+    def test_download_program_never_raises(self) -> None:
+        with mock.patch.dict(sys.modules, {"get_bot_api": None}):
+            ok, message = bot_api_server.download_program(self.root, self.logs.append)
+        self.assertFalse(ok)
+        self.assertIn("download failed", message)
+
+    def test_get_bot_api_download_reports_a_missing_release(self) -> None:
+        import get_bot_api
+
+        with mock.patch.object(get_bot_api, "fetch", side_effect=OSError("HTTP Error 404")):
+            ok, message = get_bot_api.download(self.root, log=self.logs.append)
+        self.assertFalse(ok)
+        self.assertIn("404", message)
+        self.assertFalse((self.root / "bot-api").exists())
+
+    def test_test_run_does_not_see_the_server_address(self) -> None:
+        from updater import clean_test_env
+
+        env = clean_test_env(self.root, {"BOT_API_URL": "http://127.0.0.1:8081",
+                                         bot_api_server.STARTED_ENV: "1", "KEEP": "1"})
+        self.assertEqual(env, {"KEEP": "1"})
+
+
+class ProgramRetryTests(unittest.TestCase):
+    def _run(self, downloads, supervised: bool = True, busy=(False,)):  # noqa: ANN001
+        import bot
+
+        notes: list[str] = []
+        exits: list[int] = []
+        states = iter(busy)
+
+        class Worker:
+            @property
+            def busy(self) -> bool:
+                return next(states, False)
+
+        async def notify(text: str) -> None:
+            notes.append(text)
+
+        async def go() -> bool:
+            with mock.patch.object(bot.bot_api_server, "waiting_for_download", return_value=True), \
+                    mock.patch.object(bot.bot_api_server, "download_program", side_effect=downloads), \
+                    mock.patch.object(bot.asyncio, "sleep", new=mock.AsyncMock()):
+                return await bot.program_download_loop(notify, Worker(), exits.append, every=0, tries=5,
+                                                       supervised=lambda: supervised)
+
+        return asyncio.run(go()), notes, exits
+
+    def test_restarts_once_the_program_is_there(self) -> None:
+        done, notes, exits = self._run([(False, "404"), (True, "ok")], busy=(True, False))
+        self.assertTrue(done)
+        self.assertEqual(exits, [43])
+        self.assertEqual(len(notes), 1)
+
+    def test_without_run_py_it_asks_for_a_restart(self) -> None:
+        done, notes, exits = self._run([(True, "ok")], supervised=False)
+        self.assertTrue(done)
+        self.assertEqual(exits, [])
+        self.assertIn("start.bat", notes[0])
+
+    def test_gives_up_after_its_tries(self) -> None:
+        done, notes, exits = self._run([(False, "404")] * 5)
+        self.assertFalse(done)
+        self.assertEqual((notes, exits), ([], []))
 
 
 if __name__ == "__main__":

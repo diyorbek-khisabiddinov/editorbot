@@ -12,7 +12,7 @@ Start it with start.bat (Windows) or ./start.sh (Linux/macOS), or `python run.py
 
 - When TELEGRAM_API_ID / TELEGRAM_API_HASH are set and the telegram-bot-api program is in the
   bot-api folder, Telegram's local Bot API server is started first, so the bot can take videos
-  up to 2 GB (bot_api_server.py).
+  up to 2 GB (bot_api_server.py). On Windows the program is downloaded by itself if missing.
 
 Only the standard library is used, so a broken update can never break the supervisor.
 Press Ctrl+C to stop both.
@@ -164,7 +164,8 @@ def start_local_bot_api(extra_env: dict) -> object | None:
     except Exception as exc:  # noqa: BLE001 - a broken module must never stop the bot
         log(f"Local Bot API server: skipped ({exc}).")
         return None
-    return bot_api_server.start_if_configured(ROOT, extra_env, log=log)
+    return bot_api_server.start_if_configured(ROOT, extra_env, log=log,
+                                              download=bot_api_server.download_program)
 
 
 def main() -> int:
