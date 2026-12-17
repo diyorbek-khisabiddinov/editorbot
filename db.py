@@ -740,10 +740,12 @@ class JobDatabase:
         await conn.commit()
         return bool(cur.rowcount)
 
-    async def reward_referral(self, user_id: int, bonus: int) -> tuple[int, int] | None:
-        """After an invited user's first finished video: give their inviter `bonus` videos once.
+    async def reward_referral(self, user_id: int, bonus: int, *, cap: int = 30) -> tuple[int, int, int] | None:
+        """After an invited user's first finished video: give their inviter `bonus` videos once,
+        never taking the inviter above `cap` bonus videos.
 
-        Returns (inviter_id, inviter's bonus videos now) or None when there is nothing to give.
+        Returns (inviter_id, inviter's bonus videos now, videos given) or None when nobody
+        invited this user or they were already counted.
         """
         if bonus <= 0:
             return None
@@ -764,11 +766,14 @@ class JobDatabase:
         if not cur.rowcount:
             await conn.commit()
             return None
-        await conn.execute(
-            "UPDATE users SET bonus_videos = bonus_videos + ? WHERE user_id = ?;", (bonus, inviter)
-        )
+        before = await self.get_bonus_videos(inviter)
+        given = max(0, min(bonus, cap - before))
+        if given:
+            await conn.execute(
+                "UPDATE users SET bonus_videos = bonus_videos + ? WHERE user_id = ?;", (given, inviter)
+            )
         await conn.commit()
-        return inviter, await self.get_bonus_videos(inviter)
+        return inviter, before + given, given
 
     async def referral_counts(self, user_id: int) -> tuple[int, int]:
         """(friends who came by this user's link, of them who finished a video)."""

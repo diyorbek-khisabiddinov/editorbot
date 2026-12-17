@@ -188,12 +188,15 @@ python3 -m unittest discover -s tests -v
 - **Eslatma**: `/start` bosib video yubormagan odamga bir marta (24 soatdan keyin), videolar
   qilib keyin jim bo'lgan odamga 7 kundan keyin qisqa eslatma va bitta foydali maslahat.
   Bir odamga 14 kunda bir martadan ko'p emas, javobsiz 3 tadan keyin to'xtaydi, 90 kundan
-  ko'p jim bo'lganlarga yozilmaydi, faqat soat 10–20 orasida. Har eslatmada
+  ko'p jim bo'lganlarga yozilmaydi, faqat soat 10–20 orasida (kompyuter soati bo'yicha;
+  boshqa vaqt mintaqasidagi serverda `REMINDER_UTC_OFFSET=5`). Har eslatmada
   "🔕 Eslatmalarni o'chirish" tugmasi bor, `/notify` bilan ham o'chadi va yoqiladi.
   Botni bloklaganlar belgilanadi va ularga boshqa yozilmaydi.
 - **Taklif**: `/invite` shaxsiy link beradi (`t.me/<bot>?start=r<id>`). Do'st shu link
   bilan kelib birinchi videosi tayyor bo'lsa, taklif qilgan odam 3 ta bonus video oladi
-  (soatlik limitga qaramaydi). Soatlik limitga yetgan odamga shu imkoniyat aytiladi.
+  (soatlik limitga qaramaydi). Bir odamda ko'pi bilan 30 ta bonus turadi, o'zini o'zi taklif
+  qilish va eski foydalanuvchini "taklif qilish" hisoblanmaydi. Soatlik limitga yetgan odamga
+  shu imkoniyat aytiladi.
 - **Video ostida tugmalar**: "🔁 Boshqa uslubda" (shu videoni qayta yuklamasdan boshqa
   uslub tanlash) va "👥 Do'stga ulashish".
 - **`/broadcast`** (adminlar uchun): yangilik haqida hammaga xabar.

@@ -384,8 +384,8 @@ class ActivityMiddleware(BaseMiddleware):
 
 def is_opt_out(event: object) -> bool:
     """The "turn off reminders" button or /notify."""
-    if isinstance(event, CallbackQuery):
-        return event.data == OFF_CALLBACK
+    if getattr(event, "data", None) == OFF_CALLBACK:
+        return True
     return command_name(getattr(event, "text", None)) in ("notify", "reminders")
 
 
@@ -748,7 +748,8 @@ def create_router(
         raw = (callback.data or "")[len(REEDIT_PREFIX):]
         job = await db.get_job_for_user(int(raw), user.id) if raw.isdigit() else None
         msg = callback.message
-        if job is None or not isinstance(msg, Message):
+        # An old message Telegram no longer lets the bot touch has no reply(): treat as expired.
+        if job is None or not callable(getattr(msg, "reply", None)) or getattr(msg, "chat", None) is None:
             await callback.answer(t(lang, "err.expired"), show_alert=True)
             return
         await callback.answer()

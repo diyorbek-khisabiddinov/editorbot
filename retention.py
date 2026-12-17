@@ -6,10 +6,11 @@ not want block the bot. So everything here is rare and easy to stop:
 - Reminders (REMINDERS=1): one nudge to someone who opened the bot but never got a video
   edited, and a "got a new video?" note after REMINDER_IDLE_DAYS of silence, at most once every
   REMINDER_GAP_DAYS, never more than REMINDER_MAX in a row without an answer, only between
-  REMINDER_HOURS on this PC's clock. Every reminder has a "turn off" button; /notify switches
+  REMINDER_HOURS (this PC's clock, or UTC+REMINDER_UTC_OFFSET when set). Every reminder has a "turn off" button; /notify switches
   them on and off. A user who blocked the bot is skipped until they write again.
 - Invites (REFERRAL_BONUS=3): /invite gives a personal link. When the friend's first video is
-  finished, the inviter gets bonus videos, spent only when the hourly limit stops them.
+  finished, the inviter gets bonus videos, spent only when the hourly limit stops them. One
+  person holds at most REFERRAL_MAX_BONUS of them, so fake accounts can't farm an endless supply.
 - Admins: /broadcast sends one message to everyone (after a preview and a confirm button),
   skipping people who turned reminders off or blocked the bot.
 """
@@ -43,7 +44,8 @@ INVITE_CALLBACK = "inv"
 REEDIT_PREFIX = "re:"
 REFERRAL_PREFIX = "r"
 _REF_RE = re.compile(r"^r(\d{1,15})$")
-SEND_PAUSE_SEC = 0.05  # Telegram allows about 30 messages a second; stay well below
+SEND_PAUSE_SEC = 0.05  # pause after each reminder or broadcast message
+MIN_SEND_GAP_SEC = 0.045  # all retention messages together: at most ~22 a second (Telegram: ~30)
 
 
 @dataclass(frozen=True)
@@ -54,9 +56,11 @@ class RetentionSettings:
     max_idle_days: float = 90.0  # people quiet longer than this are left alone
     gap_days: float = 14.0  # at least this long between two reminders to one person
     max_unanswered: int = 3  # reminders in a row with no answer, then none more
-    hours: tuple[int, int] = (10, 20)  # send only from..to (hours, this PC's clock)
+    hours: tuple[int, int] = (10, 20)  # send only from..to (hours)
+    utc_offset: float | None = None  # hours' clock: UTC+offset; None = this PC's own clock
     batch: int = 30  # reminders per hourly run at most
     referral_bonus: int = 3  # bonus videos per invited friend; 0 = invites without a bonus
+    max_bonus: int = 30  # one person holds at most this many bonus videos
     after_video_buttons: bool = True  # "🔁 Another style" / "👥 Share" under a finished video
 
 
@@ -83,6 +87,14 @@ def _hours(raw: str | None, default: tuple[int, int]) -> tuple[int, int]:
     return start, end
 
 
+def _offset(raw: str | None) -> float | None:
+    try:
+        value = float((raw or "").strip().replace("UTC", "").replace("+", "") or "x")
+    except ValueError:
+        return None
+    return value if -12 <= value <= 14 else None
+
+
 def parse_retention_settings(env: Mapping[str, str]) -> RetentionSettings:
     return RetentionSettings(
         reminders=_flag(env.get("REMINDERS"), True),
@@ -92,8 +104,10 @@ def parse_retention_settings(env: Mapping[str, str]) -> RetentionSettings:
         gap_days=max(1.0, _num(env, "REMINDER_GAP_DAYS", 14)),
         max_unanswered=max(0, int(_num(env, "REMINDER_MAX", 3))),
         hours=_hours(env.get("REMINDER_HOURS"), (10, 20)),
+        utc_offset=_offset(env.get("REMINDER_UTC_OFFSET")),
         batch=max(1, min(500, int(_num(env, "REMINDER_BATCH", 30)))),
         referral_bonus=max(0, min(100, int(_num(env, "REFERRAL_BONUS", 3)))),
+        max_bonus=max(1, min(1000, int(_num(env, "REFERRAL_MAX_BONUS", 30)))),
         after_video_buttons=_flag(env.get("AFTER_VIDEO_BUTTONS"), True),
     )
 
@@ -144,8 +158,12 @@ def parse_referral(payload: str | None) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def in_hours(hours: tuple[int, int], now: float | None = None) -> bool:
-    hour = time.localtime(time.time() if now is None else now).tm_hour
+def in_hours(hours: tuple[int, int], now: float | None = None, utc_offset: float | None = None) -> bool:
+    ts = time.time() if now is None else now
+    if utc_offset is None:
+        hour = time.localtime(ts).tm_hour
+    else:
+        hour = time.gmtime(ts + utc_offset * 3600).tm_hour
     return hours[0] <= hour < hours[1]
 
 
@@ -156,12 +174,30 @@ async def user_lang(db: JobDatabase, user_id: int, telegram_code: str | None = N
 # --- Sending -------------------------------------------------------------------------------
 
 Send = Callable[[int], Awaitable[object]]
+_send_locks: dict[int, asyncio.Lock] = {}
+_last_send = [0.0]
+
+
+async def _throttle(sleep) -> None:  # type: ignore[no-untyped-def]
+    """Reminders, broadcasts and invite rewards share one pace, so together they stay under
+    Telegram's limit even when a broadcast and the hourly reminder run overlap."""
+    loop_id = id(asyncio.get_running_loop())
+    lock = _send_locks.get(loop_id)
+    if lock is None:
+        _send_locks.clear()  # one event loop in the bot; tests start a new one each time
+        lock = _send_locks[loop_id] = asyncio.Lock()
+    async with lock:
+        wait = _last_send[0] + MIN_SEND_GAP_SEC - time.monotonic()
+        if wait > 0:
+            await sleep(wait)
+        _last_send[0] = time.monotonic()
 
 
 async def deliver(db: JobDatabase, user_id: int, send: Send, *, sleep=asyncio.sleep) -> str:  # type: ignore[no-untyped-def]
     """Send one message. Returns 'ok', 'blocked' (user blocked the bot or deleted the account),
     'retry' (Telegram asked to slow down; already waited) or 'error'."""
     try:
+        await _throttle(sleep)
         await send(user_id)
         return "ok"
     except TelegramForbiddenError:
@@ -185,7 +221,9 @@ async def send_reminders(db: JobDatabase, bot, rs: RetentionSettings, *, now: fl
     """One reminder run. Returns counts: sent, blocked, error."""
     now = time.time() if now is None else now
     counts = {"sent": 0, "blocked": 0, "error": 0}
-    if not rs.reminders or rs.max_unanswered <= 0 or (check_hours and not in_hours(rs.hours, now)):
+    if not rs.reminders or rs.max_unanswered <= 0 or (
+        check_hours and not in_hours(rs.hours, now, rs.utc_offset)
+    ):
         return counts
     candidates = await db.reminder_candidates(
         now=now,
@@ -238,13 +276,15 @@ async def reward_inviter(db: JobDatabase, bot, rs: RetentionSettings, user_id: i
     """After a user's finished video: if a friend invited them, give the friend their bonus once."""
     if rs.referral_bonus <= 0:
         return None
-    reward = await db.reward_referral(user_id, rs.referral_bonus)
+    reward = await db.reward_referral(user_id, rs.referral_bonus, cap=rs.max_bonus)
     if reward is None:
         return None
-    inviter, total = reward
-    await db.log_event(inviter, "ref_bonus", str(rs.referral_bonus))
+    inviter, total, given = reward
+    if given <= 0:
+        return None  # already holds the most bonus videos allowed
+    await db.log_event(inviter, "ref_bonus", str(given))
     lang = await user_lang(db, inviter)
-    text = t(lang, "inv.reward", bonus=rs.referral_bonus, total=total)
+    text = t(lang, "inv.reward", bonus=given, total=total)
 
     async def send(uid: int) -> None:
         await bot.send_message(uid, text, parse_mode="HTML")
@@ -294,6 +334,7 @@ def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids
     me: dict[str, str] = {}
     broadcasts: dict[str, PendingBroadcast] = {}
     tasks: set[asyncio.Task] = set()
+    running: dict[str, bool] = {"broadcast": False}
 
     async def bot_username(bot) -> str:  # type: ignore[no-untyped-def]
         if "username" not in me:
@@ -409,6 +450,10 @@ def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids
         if item is None:
             await callback.answer("Eskirgan. /broadcast ni qayta yuboring.", show_alert=True)
             return
+        if action == "go" and running["broadcast"]:
+            broadcasts[token] = item  # keep it: they can press again once the first one ends
+            await callback.answer("Oldingi xabar hali yuborilyapti. U tugagach bosing.", show_alert=True)
+            return
         if action != "go":
             await callback.answer("Bekor qilindi")
             if msg:
@@ -421,6 +466,8 @@ def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids
                 await msg.edit_text("📣 Yuborilyapti… Tugagach natijani yozaman.")
         bot = callback.bot
         admin_chat = msg.chat.id if msg else callback.from_user.id
+
+        running["broadcast"] = True
 
         async def go() -> None:
             try:
@@ -435,6 +482,8 @@ def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids
                 logger.warning("Broadcast failed.", exc_info=True)
                 with contextlib.suppress(Exception):
                     await bot.send_message(admin_chat, "⚠️ Xabar yuborish to'xtadi, bot.log'ni ko'ring.")
+            finally:
+                running["broadcast"] = False
 
         task = asyncio.create_task(go(), name="broadcast")
         tasks.add(task)

@@ -118,6 +118,20 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(rs.batch, 30)
         for bad in ("21-9", "25-26", "x", "10"):
             self.assertEqual(parse_retention_settings({"REMINDER_HOURS": bad}).hours, (10, 20))
+        self.assertIsNone(rs.utc_offset)
+        self.assertEqual(parse_retention_settings({"REMINDER_UTC_OFFSET": "5"}).utc_offset, 5.0)
+        self.assertEqual(parse_retention_settings({"REMINDER_UTC_OFFSET": "UTC+5:00"}).utc_offset, None)
+        self.assertEqual(parse_retention_settings({"REMINDER_UTC_OFFSET": "+5.5"}).utc_offset, 5.5)
+        self.assertIsNone(parse_retention_settings({"REMINDER_UTC_OFFSET": "99"}).utc_offset)
+        self.assertEqual(parse_retention_settings({"REFERRAL_MAX_BONUS": "5"}).max_bonus, 5)
+
+    def test_hours_window_with_utc_offset(self) -> None:
+        noon_utc = 1797681600.0  # 2026-12-19 12:00 UTC
+        self.assertEqual(time.gmtime(noon_utc).tm_hour, 12)
+        self.assertTrue(retention.in_hours((10, 20), noon_utc, 0))
+        self.assertTrue(retention.in_hours((10, 20), noon_utc, 5))  # 17:00 in Tashkent
+        self.assertFalse(retention.in_hours((10, 20), noon_utc, 9))  # 21:00
+        self.assertFalse(retention.in_hours((10, 20), noon_utc, -3))  # 09:00
 
     def test_config_loads_it(self) -> None:
         import os
@@ -325,6 +339,24 @@ class ReferralTests(RetentionTestCase):
 
         run(go())
 
+    def test_bonus_has_a_ceiling(self) -> None:
+        async def go() -> None:
+            db = await self.open()
+            await self.user(db, 100, time.time() - 50 * DAY)
+            rs = RetentionSettings(referral_bonus=3, max_bonus=7)
+            bot = FakeBot()
+            for uid in (1, 2, 3, 4):
+                await self.user(db, uid, time.time())
+                self.assertTrue(await db.set_referrer(uid, 100))
+                await reward_inviter(db, bot, rs, uid)
+            self.assertEqual(await db.get_bonus_videos(100), 7)  # 3 + 3 + 1, then nothing
+            self.assertEqual(len(bot.sent), 3)
+            self.assertIn("+1", bot.sent[2][1])
+            self.assertEqual(await db.referral_counts(100), (4, 4))
+            await db.close()
+
+        run(go())
+
     def test_bonus_passes_the_hourly_limit(self) -> None:
         async def go() -> None:
             db = await self.open()
@@ -457,6 +489,43 @@ class RouterTests(RetentionTestCase):
             self.assertIn("<b>2</b>", admin.answers[0][0])
             buttons = admin.answers[0][1]["reply_markup"].inline_keyboard[0]
             self.assertTrue(buttons[0].callback_data.startswith("bc:go:"))
+
+            # Confirm sends in the background; a second broadcast waits until the first ends.
+            admin2 = FakeMessage(9, "/broadcast Ikkinchi")
+            await handler(router, "message", "cmd_broadcast")(admin2)
+            token2 = admin2.answers[0][1]["reply_markup"].inline_keyboard[0][0].callback_data
+            answers: list = []
+            gate = asyncio.Event()
+
+            class SlowBot(FakeBot):
+                async def send_message(self, chat_id, text, **kw):  # type: ignore[no-untyped-def]
+                    if chat_id != 9:
+                        await gate.wait()
+                    return await super().send_message(chat_id, text, **kw)
+
+            slow = SlowBot()
+
+            async def answer(text=None, **kw):  # type: ignore[no-untyped-def]
+                answers.append(text)
+
+            def press(data):  # type: ignore[no-untyped-def]
+                return SimpleNamespace(data=data, from_user=SimpleNamespace(id=9), message=None,
+                                       answer=answer, bot=slow)
+
+            press_cb = handler(router, "callback_query", "handle_broadcast")
+            await press_cb(press(buttons[0].callback_data))
+            await asyncio.sleep(0)
+            await press_cb(press(token2))
+            self.assertIn("hali yuborilyapti", answers[-1])
+            gate.set()
+            for _ in range(50):
+                await asyncio.sleep(0.01)
+                if any("Tayyor" in c[1] for c in slow.sent):
+                    break
+            self.assertEqual(sorted(c[0] for c in slow.sent if c[0] != 9), [1, 2])
+            await press_cb(press(token2))  # the kept second one can go now
+            self.assertEqual(answers[-1], "Yuborilyapti…")
+            await asyncio.sleep(0.05)
             await db.close()
 
         run(go())
@@ -507,7 +576,7 @@ class RouterTests(RetentionTestCase):
             async def answer(text=None, **kw):  # type: ignore[no-untyped-def]
                 cb_answers.append(text)
 
-            msg = botmod.Message(chat=SimpleNamespace(id=1), reply=reply)
+            msg = SimpleNamespace(chat=SimpleNamespace(id=1), reply=reply)
             user = SimpleNamespace(id=1, username=None, language_code="uz")
             cb = SimpleNamespace(data=f"re:{job_id}", from_user=user, message=msg, answer=answer)
             await handler(router, "callback_query", "handle_reedit")(cb)
@@ -519,6 +588,11 @@ class RouterTests(RetentionTestCase):
             await handler(router, "callback_query", "handle_reedit")(cb2)
             self.assertEqual(len(replies), 1)
             self.assertEqual(cb_answers[-1], t("uz", "err.expired"))
+            # A message too old for the bot to answer (no reply()): "expired", no crash.
+            cb3 = SimpleNamespace(data=f"re:{job_id}", from_user=user, answer=answer,
+                                  message=SimpleNamespace(chat=SimpleNamespace(id=1), date=0))
+            await handler(router, "callback_query", "handle_reedit")(cb3)
+            self.assertEqual(len(replies), 1)
             await db.close()
 
         run(go())
@@ -537,8 +611,8 @@ class RouterTests(RetentionTestCase):
     def test_opt_out_passes_the_subscription_gate(self) -> None:
         import bot as botmod
 
-        self.assertTrue(botmod.is_opt_out(botmod.CallbackQuery(data=OFF_CALLBACK)))
-        self.assertFalse(botmod.is_opt_out(botmod.CallbackQuery(data="go:abc")))
+        self.assertTrue(botmod.is_opt_out(SimpleNamespace(data=OFF_CALLBACK)))
+        self.assertFalse(botmod.is_opt_out(SimpleNamespace(data="go:abc")))
         self.assertTrue(botmod.is_opt_out(SimpleNamespace(text="/notify")))
         self.assertFalse(botmod.is_opt_out(SimpleNamespace(text="/start")))
 
