@@ -77,7 +77,7 @@ Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom,khiss
   text) to send a copy of it. The bot first shows how many people will get it, with
   "Yuborish" / "Bekor qilish" buttons, then reports how many got it.
 
-Anyone else who types `/stats`, `/fails`, `/users`, `/ai`, `/update`, `/restart`, `/version` or `/broadcast` gets no reply, as for an unknown command.
+Anyone else who types `/stats`, `/fails`, `/users`, `/ai`, `/update`, `/restart`, `/version`, `/setkey` or `/broadcast` gets no reply, as for an unknown command.
 
 Set `STATS_DAILY_HOUR=21` to also get a short summary every day at 21:00.
 Telegram user ids, @usernames and first/last names, command names and message types are
@@ -123,6 +123,7 @@ editorbot/
 ├── subscription.py   # Required channel subscription check (REQUIRED_CHANNEL)
 ├── updater.py        # /update steps: git fetch/pull, pip, tests, rollback
 ├── update_bot.py     # /update, /restart, /version admin commands and the after-restart report
+├── setkey_bot.py     # /setkey: admins write keys into .env from Telegram (env_edit.py edits the file)
 ├── run.py            # Supervisor: restarts the bot after /update, /restart or a crash; rolls back
 ├── start.bat / start.sh  # Start the bot through run.py (Windows / Linux, macOS)
 ├── fonts/            # Montserrat + Inter Display (SIL OFL) for captions, title and cover
@@ -192,6 +193,19 @@ Bot `start.bat` yoki `./start.sh` orqali yoqilgan bo'lsa, admin uni telefondan y
   fayllar ekanini yozadi. `.env`, `data/`, `logs/` git'da yo'q, ular hech qachon o'zgarmaydi.
 - `/restart` — video tugashini kutib, botni qayta yoqadi. `/version` — hozirgi commit, Python,
   bot `start.bat`/`start.sh` orqali yoqilganmi va qaysi sertifikatlar ishlatilyapti.
+- `/setkey NOM qiymat` — kalitni telefondan `.env` ga yozadi, kompyuterga borish shart emas:
+  ```
+  /setkey TELEGRAM_API_ID 1234567
+  /setkey TELEGRAM_API_HASH 0123456789abcdef0123456789abcdef
+  ```
+  Bot kalit yozilgan xabarni chatdan darhol o'chiradi (u chat tarixida qolmasin), javobda faqat
+  oxirgi 4 belgini ko'rsatadi, `.env` dagi faqat shu qatorni o'zgartiradi (boshqa qatorlar va
+  izohlar joyida qoladi, eski fayl `data/.env.bak` da) va 20 soniyadan keyin, joriy video tugagach,
+  o'zi qayta yonadi. Bir xabarda bir nechta kalit ham bo'ladi. Faqat `TELEGRAM_API_ID`,
+  `TELEGRAM_API_HASH` va `..._API_KEYS` (Groq, Gemini va boshqalar) yoziladi: `BOT_TOKEN` va
+  boshqa sozlamalar faqat kompyuterda. `/setkey GEMINI_API_KEYS +kalit` bor kalitlarga qo'shadi,
+  `/setkey GROQ_API_KEYS -` o'chiradi, `/setkey` o'zi qaysi kalitlar borligini (yashirib) ko'rsatadi.
+  Faqat bot bilan shaxsiy chatda ishlaydi.
 - Bot qulab tushsa, `run.py` uni 5 soniyadan keyin qayta yoqadi (tez-tez qulasa, 5 daqiqagacha kutadi)
   va keyingi ishga tushishda adminga oxirgi xato qatorlarini yuboradi. Ctrl+C ikkalasini ham to'xtatadi.
 
@@ -306,6 +320,12 @@ official local Bot API server next to the bot. `/version` shows which limit is i
    ```
    TELEGRAM_API_ID=1234567
    TELEGRAM_API_HASH=0123456789abcdef0123456789abcdef
+   ```
+   No access to the PC? Send them to the bot from your phone instead (admins only; the bot
+   deletes your message and restarts itself):
+   ```
+   /setkey TELEGRAM_API_ID 1234567
+   /setkey TELEGRAM_API_HASH 0123456789abcdef0123456789abcdef
    ```
 3. `/update` (or restart the bot). That's all.
 

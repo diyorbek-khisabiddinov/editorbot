@@ -618,6 +618,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "cmd.version": ("Bot versiyasi", "Версия бота", "Бот нұсқасы", "Bot version"),
     "cmd.update": ("Botni yangilash", "Обновить бота", "Ботты жаңарту", "Update the bot"),
     "cmd.restart": ("Botni qayta ishga tushirish", "Перезапустить бота", "Ботты қайта іске қосу", "Restart the bot"),
+    "cmd.setkey": ("Kalitlarni .env ga yozish", "Записать ключи в .env", "Кілттерді .env-ке жазу", "Set keys in .env"),
     # --- downloads from a link (downloader.py, link_bot.py) ---------------------
     "dl.working": (
         "⏳ Videoni yuklab olyapman...",
