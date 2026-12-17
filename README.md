@@ -20,7 +20,18 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 
 **Subtitles that are correct and in sync**
 - Captions are built *after* cutting from per-word timestamps, which are tightened to the voiced audio.
-- Styles: karaoke (active word lights up), single big word, clean phrases, boxed. Montserrat font bundled (OFL).
+- Styles: karaoke (active word lights up), **pro pill** (a bright rounded box pops under the spoken word,
+  2-3 words per line), single big word, **minimal** (sentence case, soft shadow, rises in), clean phrases,
+  boxed (one rounded box per line). Montserrat Black/ExtraBold and Inter Display bundled (SIL OFL); they
+  cover Latin, Cyrillic, Uzbek (oʻ, gʻ, ў, қ, ғ, ҳ) and Kazakh letters.
+- Safe zones for 9:16: captions sit in the lower-middle, clear of the like/share buttons on the right and
+  the caption + music bar at the bottom; the hook title sits in white rounded boxes near the top.
+- Cover (oblojka): the sharpest of ~8 frames from the steadiest part of the video, framed and graded like
+  the video, with the hook in big letters (one word in the accent colour) inside the middle 3:4 that
+  Instagram's profile grid shows. Sent as a photo after the video; also used as the video's preview.
+  Costs one short FFmpeg run (2 seconds of the source decoded). Turn off with the "Cover" setting.
+- Ready post text (hook line, 1-2 sentences, call to action, 5-8 hashtags) comes as one block with
+  Telegram's Copy button.
 - Long words and lines are shrunk to fit the frame instead of running off the edge; captions appear 50 ms
   before the word is heard, as the eye expects.
 - `STT_VOCABULARY`: your own names and brands, passed to speech-to-text and to the subtitle check so they
@@ -32,7 +43,7 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
   captions get one even background box (libass >= 0.17; older libass draws an outline instead).
 
 **Bot**
-- Uzbek UI with one settings panel per video: 4 presets, captions, highlight colour, position, cut level,
+- Uzbek UI with one settings panel per video: 6 presets, captions, highlight colour, position, cut level,
   9:16 / 4:5 / 1:1, language, toggles. Choices are remembered per user (`/settings`).
 - Interface in Uzbek, Russian, Kazakh and English: chosen on first `/start`, changed with `/language`.
   The "/" command menu follows that choice (not the Telegram app language); admins also see their commands there.
@@ -107,7 +118,7 @@ editorbot/
 ├── update_bot.py     # /update, /restart, /version admin commands and the after-restart report
 ├── run.py            # Supervisor: restarts the bot after /update, /restart or a crash; rolls back
 ├── start.bat / start.sh  # Start the bot through run.py (Windows / Linux, macOS)
-├── fonts/            # Montserrat (SIL OFL) used for captions
+├── fonts/            # Montserrat + Inter Display (SIL OFL) for captions, title and cover
 ├── models/           # YuNet face detector (MIT, OpenCV Zoo) for face-aware framing
 ├── config.py         # .env loader, Settings dataclass, rotating file + console logging
 ├── requirements.txt  # Python dependencies

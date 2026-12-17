@@ -38,7 +38,7 @@ from config import Settings
 from ai_router import AiRouter, cache_key, fit_language
 from ai_tasks import GAP_TEXT, EditPlan, edit_transcript, listen_windows, transcribe_via_api
 from styles import CaptionStyle, CutProfile, EditOptions
-from textfit import fit_font_size
+from textfit import cap_height_px, fit_font_size, text_width_px
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +111,8 @@ class EditResult:
     post_caption: str | None = None
     notes: list[str] = field(default_factory=list)
     removed_sentences: int = 0
+    cover_path: Path | None = None  # full-size cover picture (sent as a photo when asked)
+    thumb_path: Path | None = None  # small preview Telegram shows before the video plays
 
 
 # ---------------------------------------------------------------------------
@@ -916,39 +918,106 @@ def _escape_ass_text(text: str) -> str:
     return text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}").replace("\n", "\\N")
 
 
-def _caption_alignment(position: str, height: int) -> tuple[int, int]:
-    """Return (ASS alignment, MarginV) keeping clear of Reels/TikTok UI overlays."""
+@dataclass(frozen=True)
+class CaptionLayout:
+    """Where captions and the hook title go, clear of the Reels / TikTok / Shorts buttons.
+
+    In a 9:16 frame the apps cover about the top 12-15% (account name, tabs), the bottom
+    25-35% (description, music, progress) and ~120 px on the right (like, comment, share), so
+    professional edits keep text in the lower-middle and centred. Posts (4:5, 1:1) have no
+    overlay on the picture and only need ordinary margins.
+    """
+
+    side: int  # left/right margin
+    anchor_y: float  # bottom edge of the caption block, or its top edge when `from_top`
+    from_top: bool
+    title_top: float  # top edge of the hook title
+
+
+def caption_layout(position: str, width: int, height: int) -> CaptionLayout:
+    tall = height >= width * 1.6
+    side = round(width * (0.11 if tall else 0.065))
+    title_top = height * (0.14 if tall else 0.065)
     if position == "top":
-        return 8, int(height * 0.12)
+        return CaptionLayout(side, height * (0.20 if tall else 0.09), True, title_top)
     if position == "middle":
-        return 2, int(height * 0.34)
-    return 2, int(height * 0.19)
+        return CaptionLayout(side, height * 0.62, False, title_top)
+    return CaptionLayout(side, height * (0.70 if tall else 0.88), False, title_top)
 
 
+def _caption_alignment(position: str, height: int, width: int = 1080) -> tuple[int, int]:
+    """(ASS alignment, MarginV) equivalent of :func:`caption_layout` (kept for callers)."""
+    lay = caption_layout(position, width, height)
+    if lay.from_top:
+        return 8, int(lay.anchor_y)
+    return 2, int(height - lay.anchor_y)
+
+
+TITLE_FONT = "Montserrat Black"
+TITLE_FONT_SIZE = 70
+TITLE_BOX_COLOR = "&H00FFFFFF"
+TITLE_TEXT_COLOR = "&H00111111"
+# Kept for callers of the old layout; captions now use caption_layout().
 CAPTION_SIDE_MARGIN = 60
 TITLE_SIDE_MARGIN = 80
-TITLE_FONT_SIZE = 66
+
+
+def _line_step(style_font: str, size: float, uppercase: bool, leading: float = 0.0) -> float:
+    """Distance between the centres of two caption lines (tight, like edited Reels)."""
+    if leading > 0:
+        return size * leading
+    return cap_height_px(size, style_font) * (1.85 if uppercase else 2.2)
+
+
+def _line_centres(n: int, size: float, style: CaptionStyle, lay: CaptionLayout) -> list[float]:
+    step = _line_step(style.font_name, size, style.uppercase, style.leading)
+    cap = cap_height_px(size, style.font_name)
+    if lay.from_top:
+        first = lay.anchor_y + cap / 2
+        return [first + i * step for i in range(n)]
+    last = lay.anchor_y - cap / 2
+    return [last - (n - 1 - i) * step for i in range(n)]
+
+
+def rounded_rect(w: float, h: float, r: float) -> str:
+    """ASS drawing (\\p1) of a w x h rectangle with rounded corners."""
+    w, h = round(max(w, 1.0)), round(max(h, 1.0))
+    r = round(max(0.0, min(r, w / 2, h / 2)))
+    if r == 0:
+        return f"m 0 0 l {w} 0 l {w} {h} l 0 {h}"
+    return (
+        f"m {r} 0 l {w - r} 0 b {w} 0 {w} 0 {w} {r} l {w} {h - r} b {w} {h} {w} {h} {w - r} {h} "
+        f"l {r} {h} b 0 {h} 0 {h} 0 {h - r} l 0 {r} b 0 0 0 0 {r} 0"
+    )
+
+
+def _box_event(start: float, end: float, cx: float, cy: float, w: float, h: float, r: float,
+               color: str, *, layer: int, extra: str = "") -> str:
+    """A filled rounded box centred on (cx, cy)."""
+    alpha = color[2:4] if len(color) == 10 else "00"
+    tags = f"{{\\an5\\pos({cx:.0f},{cy:.0f})\\bord0\\shad0\\1c{_ass_color_tag(color)}\\1a&H{alpha}&{extra}\\p1}}"
+    return _dialogue(start, end, tags + rounded_rect(w, h, r) + "{\\p0}", style="Box", layer=layer)
 
 
 def _ass_header(style: CaptionStyle, width: int, height: int, position: str) -> str:
-    align, margin_v = _caption_alignment(position, height)
+    align, margin_v = _caption_alignment(position, height, width)
     bold = -1 if style.bold else 0
     fmt = (
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
     )
-    m = CAPTION_SIDE_MARGIN
+    m = caption_layout(position, width, height).side
     caption = (
         f"Style: Default,{style.font_name},{style.font_size},{style.primary_color},&H000000FF,"
         f"{style.outline_color},{style.back_color},{bold},0,0,0,100,100,0,0,"
         f"{style.border_style},{style.outline_width},{style.shadow_depth},{align},{m},{m},{margin_v},1\n"
     )
-    tm = TITLE_SIDE_MARGIN
     title = (
-        f"Style: Title,Montserrat ExtraBold,{TITLE_FONT_SIZE},&H00111111,&H000000FF,&H0000E5FF,&H0000E5FF,"
-        f"0,0,0,0,100,100,0,0,4,18,0,8,{tm},{tm},{int(height * 0.09)},1\n"
+        f"Style: Title,{TITLE_FONT},{TITLE_FONT_SIZE},{TITLE_TEXT_COLOR},&H000000FF,&H00000000,&H00000000,"
+        f"0,0,0,0,100,100,0,0,1,0,0,5,{m},{m},0,1\n"
     )
+    box = "Style: Box,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n"
     return (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
@@ -957,7 +1026,7 @@ def _ass_header(style: CaptionStyle, width: int, height: int, position: str) -> 
         "WrapStyle: 2\n"
         "ScaledBorderAndShadow: yes\n"
         "YCbCr Matrix: TV.709\n\n"
-        "[V4+ Styles]\n" + fmt + caption + title + "\n"
+        "[V4+ Styles]\n" + fmt + caption + title + box + "\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
@@ -972,20 +1041,45 @@ def _ass_color_tag(color: str) -> str:
     return "&H" + color[-6:] + "&"
 
 
+def _ass_alpha(color: str) -> str:
+    return "&H" + (color[2:4] if len(color) == 10 else "00") + "&"
+
+
 def _render_words(tokens: list[str], lines: list[list[int]], active: int | None, style: CaptionStyle) -> str:
+    """All lines in one event (\\N between them); the active word in the highlight colour."""
+    return "\\N".join(_render_line(tokens, line, active, style) for line in lines)
+
+
+def _render_line(tokens: list[str], line: list[int], active: int | None, style: CaptionStyle,
+                 reset: str = "") -> str:
     hi = _ass_color_tag(style.highlight_color)
     base = _ass_color_tag(style.primary_color)
-    rendered_lines: list[str] = []
-    for line in lines:
-        parts: list[str] = []
-        for idx in line:
-            tok = _escape_ass_text(tokens[idx])
-            if active is not None and idx == active:
+    parts: list[str] = []
+    for idx in line:
+        tok = _escape_ass_text(tokens[idx])
+        if active is not None and idx == active:
+            if style.active == "pill":
+                # Dark letters on the pill: no outline or shadow around them.
+                parts.append(f"{{\\1c{_ass_color_tag(style.pill_text_color)}\\3a&HFF&\\4a&HFF&}}{tok}"
+                             f"{{\\r{reset}}}")
+            elif style.active == "color":
                 parts.append(f"{{\\1c{hi}}}{tok}{{\\1c{base}}}")
             else:
                 parts.append(tok)
-        rendered_lines.append(" ".join(parts))
-    return "\\N".join(rendered_lines)
+        else:
+            parts.append(tok)
+    return " ".join(parts)
+
+
+def _word_box(tokens: list[str], line: list[int], idx: int, size: float, font: str, cx: float) -> tuple[float, float]:
+    """(centre x, width) of word `idx` on a centred line."""
+    words = [tokens[i] for i in line]
+    k = line.index(idx)
+    line_w = text_width_px(" ".join(words), size, font=font)
+    before = text_width_px(" ".join(words[:k]) + " ", size, font=font) if k else 0.0
+    word_w = text_width_px(words[k], size, font=font)
+    x0 = cx - line_w / 2 + before
+    return x0 + word_w / 2, word_w
 
 
 def write_ass_subtitles(
@@ -999,25 +1093,42 @@ def write_ass_subtitles(
     title: str | None = None,
     title_duration: float = 3.2,
 ) -> None:
-    """Write an ASS file: karaoke word highlight, single-word pop, or phrase captions."""
+    """Write an ASS file: karaoke word highlight (colour or pill), single-word pop, or phrases.
+
+    Every caption line is its own event placed at an exact point (``\\an5\\pos``): lines get
+    tight, even spacing, and boxes drawn behind a word or a line land exactly under it.
+    Layers: 0 boxes, 1 captions, 2 title boxes, 3 title text.
+    """
     out = [_ass_header(style, width, height, position)]
-    pop = "{\\fscx80\\fscy80\\t(0,110,\\fscx100\\fscy100)}" if style.pop_animation else ""
-    fade = f"{{\\fad({style.fade_ms},{style.fade_ms})}}" if style.fade_ms > 0 else ""
+    lay = caption_layout(position, width, height)
+    cx = width / 2
+    room = width - 2 * lay.side
+    pop = "\\fscx80\\fscy80\\t(0,110,\\fscx100\\fscy100)" if style.pop_animation else ""
+    fade = f"\\fad({style.fade_ms},{style.fade_ms})" if style.fade_ms > 0 else ""
+    blur = f"\\blur{style.blur:g}" if style.blur > 0 else ""
 
     def fmt_token(t: str) -> str:
         return t.upper() if style.uppercase else t
+
+    def place(y: float) -> str:
+        if style.rise:
+            return f"\\an5\\move({cx:.0f},{y + 14:.0f},{cx:.0f},{y:.0f},0,180)"
+        return f"\\an5\\pos({cx:.0f},{y:.0f})"
 
     if style.mode != "none":
         for cue in cues:
             words = list(cue.words) or [Word(cue.start, cue.end, cue.text)]
             tokens = [fmt_token(w.text.strip()) for w in words]
             lines = _split_lines(tokens, style.max_chars_per_line, style.max_lines)
+            line_texts = [" ".join(tokens[i] for i in line) for line in lines]
             # libass never wraps here (WrapStyle 2): shrink a line that would run off the frame.
-            size = fit_font_size(
-                [" ".join(tokens[i] for i in line) for line in lines], style.font_size,
-                width - 2 * CAPTION_SIDE_MARGIN, outline=style.outline_width,
-            )
-            fs = f"{{\\fs{size}}}" if size < style.font_size else ""
+            pad_x = style.font_size * 0.2 if (style.line_box or style.active == "pill") else 0.0
+            size = fit_font_size(line_texts, style.font_size, room - 2 * pad_x,
+                                 outline=style.outline_width, font=style.font_name)
+            fs = f"\\fs{size}" if size < style.font_size else ""
+            reset = fs + blur
+            ys = _line_centres(len(lines), size, style, lay)
+            cap = cap_height_px(size, style.font_name)
 
             if style.mode == "karaoke" and len(words) > 1:
                 for k, w in enumerate(words):
@@ -1025,39 +1136,207 @@ def write_ass_subtitles(
                     ev_end = cue.end if k == len(words) - 1 else words[k + 1].start
                     if ev_end - ev_start < 0.01:
                         continue
-                    prefix = fs + (pop if k == 0 else "")
-                    out.append(_dialogue(ev_start, ev_end, prefix + _render_words(tokens, lines, k, style)))
+                    first = pop if k == 0 else ""
+                    for li, line in enumerate(lines):
+                        tags = "{" + place(ys[li]) + fs + blur + first + "}"
+                        out.append(_dialogue(ev_start, ev_end, tags + _render_line(tokens, line, k, style, reset),
+                                             layer=1))
+                        if style.active == "pill" and k in line:
+                            px, ww = _word_box(tokens, line, k, size, style.font_name, cx)
+                            out.append(_box_event(
+                                ev_start, ev_end, px, ys[li] - size * 0.02, ww + 2 * size * 0.2,
+                                cap + 2 * size * 0.19, size * 0.18, style.highlight_color, layer=0,
+                                extra="\\fscx86\\fscy86\\t(0,90,\\fscx100\\fscy100)",
+                            ))
             elif style.mode == "word":
-                text = _render_words(tokens, lines, None, style)
                 emphasise = any(len(_clean_token(t)) >= 7 or any(c.isdigit() for c in t) for t in tokens)
-                color = f"{{\\1c{_ass_color_tag(style.highlight_color)}}}" if emphasise else ""
-                out.append(_dialogue(cue.start, cue.end, fs + pop + color + text))
+                color = f"\\1c{_ass_color_tag(style.highlight_color)}" if emphasise else ""
+                for li, line in enumerate(lines):
+                    tags = "{" + place(ys[li]) + fs + blur + pop + color + "}"
+                    out.append(_dialogue(cue.start, cue.end, tags + _render_line(tokens, line, None, style),
+                                         layer=1))
             else:
-                out.append(
-                    _dialogue(cue.start, cue.end, fs + fade + pop + _render_words(tokens, lines, None, style))
-                )
+                active = 0 if style.mode == "karaoke" else None  # one-word karaoke cue
+                for li, line in enumerate(lines):
+                    tags = "{" + place(ys[li]) + fs + blur + fade + pop + "}"
+                    out.append(_dialogue(cue.start, cue.end, tags + _render_line(tokens, line, active, style, reset),
+                                         layer=1))
+                    if style.line_box:
+                        lw = text_width_px(line_texts[li], size, font=style.font_name)
+                        step = _line_step(style.font_name, size, style.uppercase, style.leading)
+                        extra = fade + (f"\\move({cx:.0f},{ys[li] + 14:.0f},{cx:.0f},{ys[li]:.0f},0,180)"
+                                        if style.rise else "")
+                        out.append(_box_event(cue.start, cue.end, cx, ys[li] + size * 0.04, lw + 2 * pad_x,
+                                              step * 0.98, size * 0.22, style.back_color, layer=0, extra=extra))
 
     if title:
-        t_end = title_duration
-        wrapped = _split_lines(title.split(), 18, 2)
-        title_tokens = title.split()
-        title_text = "\\N".join(" ".join(_escape_ass_text(title_tokens[i]) for i in line) for line in wrapped)
-        t_size = fit_font_size(
-            [" ".join(title_tokens[i] for i in line) for line in wrapped], TITLE_FONT_SIZE,
-            width - 2 * TITLE_SIDE_MARGIN, outline=18,
-        )
-        if t_size < TITLE_FONT_SIZE:
-            title_text = f"{{\\fs{t_size}}}" + title_text
-        out.append(
-            _dialogue(
-                0.0,
-                t_end,
-                "{\\fad(0,200)\\fscx70\\fscy70\\t(0,140,\\fscx100\\fscy100)}" + title_text,
-                style="Title",
-                layer=1,
-            )
-        )
+        out += _title_events(title, width, lay, min(title_duration, 3.2) if title_duration > 0 else 3.2)
     path.write_text("".join(out), encoding="utf-8")
+
+
+def _title_events(title: str, width: int, lay: CaptionLayout, duration: float) -> list[str]:
+    """The hook: dark text on white rounded boxes, one per line, in the top safe area."""
+    tokens = title.split()
+    wrapped = _split_lines(tokens, 18, 2)
+    texts = [" ".join(tokens[i] for i in line) for line in wrapped]
+    pad_x = TITLE_FONT_SIZE * 0.32
+    size = fit_font_size(texts, TITLE_FONT_SIZE, width - 2 * lay.side - 2 * pad_x, font=TITLE_FONT)
+    fs = f"\\fs{size}" if size < TITLE_FONT_SIZE else ""
+    cap = cap_height_px(size, TITLE_FONT)
+    box_h = cap + size * 0.52
+    step = box_h + size * 0.06  # boxes almost touching, like the apps' own text tool
+    cx = width / 2
+    anim = "\\fad(0,200)\\fscx70\\fscy70\\t(0,140,\\fscx100\\fscy100)"
+    events: list[str] = []
+    for i, text in enumerate(texts):
+        cy = lay.title_top + box_h / 2 + i * step
+        w = text_width_px(text, size, font=TITLE_FONT) + 2 * pad_x
+        events.append(_box_event(0.0, duration, cx, cy, w, box_h, size * 0.24, TITLE_BOX_COLOR, layer=2,
+                                 extra=anim))
+        events.append(_dialogue(0.0, duration, f"{{\\an5\\pos({cx:.0f},{cy - size * 0.02:.0f}){fs}{anim}}}"
+                                + _escape_ass_text(text), style="Title", layer=3))
+    return events
+
+
+# ---------------------------------------------------------------------------
+# Cover (oblojka): one good frame + the hook in big letters
+# ---------------------------------------------------------------------------
+# Instagram shows a Reel on the profile grid cut to 3:4 from the middle, so the text stays
+# inside the middle 3:4 of the 9:16 frame, below the face (which sits ~40% from the top).
+
+COVER_FONT = "Montserrat Black"
+COVER_FONT_SIZE = 140
+COVER_MAX_LINES = 3
+THUMB_SIZE = (180, 320)  # Telegram's video thumbnail: at most 320 px a side, under 200 kB
+
+
+def pick_cover_time(pieces: list[Piece], duration: float) -> tuple[float, tuple[float, float] | None]:
+    """Source time to take the cover frame from, and the face there.
+
+    The longest kept piece is where the speaker talks steadily (no cut, no retake), and a
+    third of the way into it the face is settled. Very early frames often have the hand still
+    on the phone, so the first second is avoided when the video allows it.
+    """
+    if not pieces:
+        return min(1.0, max(duration * 0.3, 0.0)), None
+    early = [p for p in pieces if p.start < max(duration, 1.0) * 0.7] or pieces
+    best = max(early, key=lambda p: p.end - p.start)
+    length = best.end - best.start
+    t = best.start + length * 0.35
+    if t < 1.0 and best.end > 1.6:
+        t = 1.0
+    return min(t, max(best.end - 0.05, best.start)), best.center
+
+
+def cover_title_lines(title: str) -> list[str]:
+    tokens = title.upper().split()
+    if not tokens:
+        return []
+    wrapped = _split_lines(tokens, 12, COVER_MAX_LINES)
+    return [" ".join(tokens[i] for i in line) for line in wrapped]
+
+
+def _cover_accent_word(lines: list[str]) -> tuple[int, int] | None:
+    """(line, word) of the word painted in the accent colour: the longest one."""
+    best: tuple[int, int] | None = None
+    best_len = 0
+    for li, line in enumerate(lines):
+        for wi, word in enumerate(line.split()):
+            n = len(_clean_token(word))
+            if n > best_len:
+                best, best_len = (li, wi), n
+    return best if best_len >= 3 else None
+
+
+def write_cover_ass(title: str | None, path: Path, *, width: int, height: int, accent: str) -> bool:
+    """Subtitle file for the cover picture. Returns False when there is no text to draw."""
+    lines = cover_title_lines(title or "")
+    if not lines:
+        return False
+    side = width * 0.085
+    size = fit_font_size(lines, COVER_FONT_SIZE, width - 2 * side, outline=9, min_scale=0.45, font=COVER_FONT)
+    cap = cap_height_px(size, COVER_FONT)
+    step = cap * 1.75
+    centre_y = height * 0.665
+    top_y = centre_y - step * (len(lines) - 1) / 2
+    accent_at = _cover_accent_word(lines)
+    header = (
+        "[Script Info]\nScriptType: v4.00+\n"
+        f"PlayResX: {width}\nPlayResY: {height}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        f"Style: Cover,{COVER_FONT},{size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,"
+        "0,0,0,0,100,100,0,0,1,9,7,5,0,0,0,1\n"
+        "Style: Box,Arial,20,&H00000000,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+    events: list[str] = []
+    # Darken the lower part softly so white letters read on any background.
+    shade_top = top_y - step * 1.3
+    events.append(_dialogue(
+        0.0, 60.0,
+        f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H000000&\\1a&H60&\\blur90\\p1}}"
+        f"m -200 {shade_top:.0f} l {width + 200} {shade_top:.0f} l {width + 200} {height + 200} "
+        f"l -200 {height + 200}{{\\p0}}",
+        style="Box", layer=0,
+    ))
+    for li, line in enumerate(lines):
+        words = line.split()
+        parts = []
+        for wi, word in enumerate(words):
+            text = _escape_ass_text(word)
+            if accent_at == (li, wi):
+                text = f"{{\\1c{_ass_color_tag(accent)}}}{text}{{\\1c&HFFFFFF&}}"
+            parts.append(text)
+        y = top_y + li * step
+        events.append(_dialogue(0.0, 60.0, f"{{\\an5\\pos({width / 2:.0f},{y:.0f})}}" + " ".join(parts),
+                                style="Cover", layer=1))
+    path.write_text(header + "".join(events), encoding="utf-8")
+    return True
+
+
+def build_cover_command(
+    ffmpeg_bin: str,
+    input_path: Path,
+    probe: VideoProbe,
+    *,
+    at: float,
+    center: tuple[float, float] | None,
+    width: int,
+    height: int,
+    color: bool,
+    ass_name: str | None,
+    fonts_dir: str | None,
+    cover_name: str,
+    thumb_name: str,
+) -> list[str]:
+    """One FFmpeg run: the sharpest of ~8 frames near `at`, framed like the video, plus text.
+
+    Writes the full-size cover (JPEG) and Telegram's small thumbnail in the same pass.
+    Only two seconds of the source are decoded.
+    """
+    window = 2.0
+    start = max(0.0, min(at - window / 2, probe.duration_sec - window))
+    fit, _ = _fit_chain(probe, width, height, "[p0]", "[f0]", "c", center)
+    chain = ["eq=contrast=1.06:saturation=1.18:brightness=0.01:gamma=0.98", "unsharp=5:5:0.4:5:5:0.0"] if color else []
+    if ass_name:
+        opt = f"ass=filename='{_filter_path(ass_name)}'"
+        if fonts_dir:
+            opt += f":fontsdir='{_filter_path(fonts_dir)}'"
+        chain.append(opt)
+    chain.append("split=2[cv][sm]")
+    graph = (
+        f"[0:v]fps=4,thumbnail=8[p0];{fit};[f0]{','.join(chain)};"
+        f"[sm]scale={THUMB_SIZE[0]}:{THUMB_SIZE[1]}:flags=lanczos[th]"
+    )
+    return [
+        ffmpeg_bin, "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{window:.3f}", "-i", str(input_path),
+        "-filter_complex", graph,
+        "-map", "[cv]", "-frames:v", "1", "-q:v", "3", cover_name,
+        "-map", "[th]", "-frames:v", "1", "-q:v", "5", thumb_name,
+    ]
 
 
 def write_srt(cues: list[SubtitleCue], path: Path) -> None:
@@ -1544,7 +1823,7 @@ def _fit_chain(
     chain = (
         f"{label_in}split=2[bg{tag}][fg{tag}];"
         f"[bg{tag}]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},"
-        f"boxblur=10:2,eq=brightness=-0.06,scale={w}:{h}[bb{tag}];"
+        f"boxblur=16:3,eq=brightness=-0.09:saturation=0.85,scale={w}:{h}[bb{tag}];"
         f"[fg{tag}]scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos[ff{tag}];"
         f"[bb{tag}][ff{tag}]overlay=(W-w)/2:(H-h)/2,setsar=1{label_out}"
     )
@@ -2286,8 +2565,8 @@ class VideoEditor:
 
         cues = build_cues(words, style, edited_duration)
 
-        if options.hook and not (self.ai.enabled("edit") or self.ai.enabled("light")):
-            notes.append("note.hook_no_keys")  # i18n key, translated by the worker
+        # The hook is on by default; with no AI key it is simply skipped (the startup check
+        # already tells the admin which keys are missing), so no note on every video.
 
         ass_name: str | None = None
         w, h = options.frame_size
@@ -2322,6 +2601,10 @@ class VideoEditor:
             noise_floor_db=noise_floor_db, progress=progress,
         )
         notes += render_notes
+        cover_path, thumb_path = await self._make_cover(
+            job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
+            options=options, title=title, duration=probe.duration_sec,
+        )
 
         logger.info(
             "job_id=%d rendered: %.1fs -> %.1fs pieces=%d cuts=%d retakes=%d cues=%d lang=%s backend=%s",
@@ -2341,7 +2624,45 @@ class VideoEditor:
             post_caption=post_caption,
             notes=notes,
             removed_sentences=removed_sentences,
+            cover_path=cover_path if options.cover else None,
+            thumb_path=thumb_path,
         )
+
+    async def _make_cover(
+        self,
+        *,
+        job_id: int,
+        input_path: Path,
+        job_dir: Path,
+        probe: VideoProbe,
+        pieces: list[Piece],
+        options: EditOptions,
+        title: str | None,
+        duration: float,
+    ) -> tuple[Path | None, Path | None]:
+        """Cover picture + Telegram thumbnail. Never fails the job: no cover is fine."""
+        try:
+            w, h = options.frame_size
+            at, center = pick_cover_time(pieces, duration)
+            ass_name = "cover.ass" if write_cover_ass(
+                title, job_dir / "cover.ass", width=w, height=h, accent=options.caption_style.highlight_color
+            ) else None
+            cmd = build_cover_command(
+                self.settings.ffmpeg_bin, input_path.resolve(), probe, at=at, center=center, width=w, height=h,
+                color=options.color, ass_name=ass_name, fonts_dir=self._fonts_dir_rel(job_dir),
+                cover_name="cover.jpg", thumb_name="thumb.jpg",
+            )
+            rc, _out, err = await asyncio.wait_for(_run_subprocess(cmd, cwd=job_dir), timeout=90)
+            cover, thumb = job_dir / "cover.jpg", job_dir / "thumb.jpg"
+            if rc != 0 or not cover.exists():
+                logger.warning("job_id=%d cover failed: %s", job_id, err.strip()[-300:])
+                return None, None
+            if not thumb.exists() or thumb.stat().st_size >= 200_000:
+                thumb = None
+            return cover, thumb
+        except Exception:  # noqa: BLE001 - a missing cover must never cost the user the video
+            logger.exception("job_id=%d cover step failed", job_id)
+            return None, None
 
     async def _measure_loudness(
         self, input_path: Path, pieces: list[Piece], options: EditOptions, noise_floor_db: float | None

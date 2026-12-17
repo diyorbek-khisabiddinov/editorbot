@@ -94,8 +94,11 @@ A sentence written only as "…" is speech that recognition MISSED: write what i
 _VOCAB = """Names and terms this speaker uses. When one of them is said (or speech recognition wrote something that
 sounds like it), write it exactly like this: {terms}. Do not insert them where they were not said."""
 
-_HOOK_RULES = """"title": an honest on-screen hook from the kept sentences, max 6 words, no emoji, quotes or hashtags.
-"caption": a post caption, 1-3 short sentences + 4-6 relevant hashtags."""
+_HOOK_RULES = """"title": an honest on-screen hook from the kept sentences, 2-6 words, in the video's main language and
+script, that makes a viewer stay (a promise, a question or a surprising fact); no emoji, quotes or hashtags.
+"caption": a ready post for Instagram/TikTok in the video's main language and script: a first line that hooks,
+1-2 short sentences on what the viewer gets, one short call to action (save, share or comment), then an empty
+line and 5-8 relevant hashtags on one line. Up to 2 fitting emoji in total. Plain text, no markdown."""
 
 
 @dataclass
@@ -270,5 +273,21 @@ async def edit_transcript(
         title = str(data.get("title") or "").strip().strip('"«»').strip()
         if title and len(title) <= 60:
             plan.title = title
-            plan.caption = str(data.get("caption") or "").strip() or None
+            plan.caption = clean_caption(data.get("caption"))
     return plan
+
+
+def clean_caption(raw: object) -> str | None:
+    """Post text as the user will paste it: real line breaks, no markdown stars, no blank runs."""
+    if not raw:
+        return None
+    text = str(raw).replace("\\n", "\n").replace("\r", "")
+    text = text.replace("**", "")
+    lines = [ln.rstrip() for ln in text.split("\n")]
+    out: list[str] = []
+    for ln in lines:
+        if not ln.strip() and (not out or not out[-1].strip()):
+            continue  # at most one empty line in a row, none at the start
+        out.append(ln.strip())
+    text = "\n".join(out).strip()
+    return text or None

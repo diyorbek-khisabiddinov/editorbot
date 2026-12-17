@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import html
+import inspect
 import logging
 import shutil
 import time
@@ -58,6 +59,32 @@ def short_error(exc: BaseException, limit: int = 600) -> str:
     text = " ".join(str(exc).split())
     line = f"{type(exc).__name__}: {text}" if text else type(exc).__name__
     return line if len(line) <= limit else line[: limit - 1] + "…"
+
+
+POST_CAPTION_LIMIT = 3500  # Telegram allows 4096 characters; room left for the header line
+
+
+def post_caption_html(lang: str, caption: str) -> str:
+    """The ready post text as one <pre> block: Telegram puts a Copy button on it."""
+    body = caption.strip()[:POST_CAPTION_LIMIT]
+    return t(lang, "done.post") + "\n<pre>" + html.escape(body, quote=False) + "</pre>"
+
+
+def _preview_kwargs(send_video, thumb: Path | None, cover: Path | None) -> dict:
+    """Thumbnail (and, on Bot API versions that have it, the cover) for send_video.
+
+    Older aiogram builds have no `cover` parameter, so it is passed only when supported.
+    """
+    out: dict = {}
+    try:
+        params = inspect.signature(send_video).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if thumb and thumb.exists() and "thumbnail" in params:
+        out["thumbnail"] = FSInputFile(thumb)
+    if cover and cover.exists() and "cover" in params:
+        out["cover"] = FSInputFile(cover)
+    return out
 
 
 class JobWorker:
@@ -238,7 +265,7 @@ class JobWorker:
             for note in result.notes:
                 lines.append(f"ℹ️ {html.escape(t(lang, note) if has(note) else note)}")
 
-            await self.bot.send_video(
+            video_kwargs = dict(
                 chat_id=job.chat_id,
                 video=FSInputFile(result.output_path),
                 caption="\n".join(lines),
@@ -251,6 +278,26 @@ class JobWorker:
                 if self.settings.retention.after_video_buttons
                 else None,
             )
+            extras = _preview_kwargs(self.bot.send_video, result.thumb_path, result.cover_path)
+            try:
+                await self.bot.send_video(**video_kwargs, **extras)
+            except TelegramBadRequest:
+                if not extras:
+                    raise
+                # An odd preview picture must never cost the user the video itself.
+                logger.warning("job_id=%d video preview refused; sending without it.", job.id, exc_info=True)
+                video_kwargs["video"] = FSInputFile(result.output_path)
+                await self.bot.send_video(**video_kwargs)
+            if result.cover_path and result.cover_path.exists():
+                try:
+                    await self.bot.send_photo(
+                        chat_id=job.chat_id,
+                        photo=FSInputFile(result.cover_path),
+                        caption=t(lang, "done.cover"),
+                        parse_mode="HTML",
+                    )
+                except Exception:  # noqa: BLE001 - the cover is a bonus
+                    logger.warning("job_id=%d could not send the cover.", job.id, exc_info=True)
             if result.srt_path and result.srt_path.exists():
                 await self.bot.send_document(
                     chat_id=job.chat_id,
@@ -260,9 +307,7 @@ class JobWorker:
             if result.post_caption:
                 await self.bot.send_message(
                     chat_id=job.chat_id,
-                    text=t(lang, "done.post") + "\n\n<code>"
-                    + html.escape(result.post_caption[:3500])
-                    + "</code>",
+                    text=post_caption_html(lang, result.post_caption),
                     parse_mode="HTML",
                 )
 

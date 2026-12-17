@@ -97,7 +97,7 @@ PICK_FIELDS: dict[str, list[str]] = {
 # Fields whose values get a one-line explanation on their screen.
 DESCRIBED_FIELDS = {"captions": "capd", "cut": "cutd"}
 # How many choice buttons per row on a pick screen.
-PICK_ROW_WIDTH = {"highlight": 2, "position": 3}
+PICK_ROW_WIDTH = {"highlight": 2, "position": 3, "captions": 2}
 
 
 @dataclass
@@ -165,7 +165,7 @@ def render_panel(token: str, item: PendingSelection, *, has_ai: bool) -> tuple[s
             return [nav(f"pick:{field}", f"{t(lang, f'f.{field}')}: {value}")]
 
         rows.append(field_btn("captions"))
-        if CAPTION_STYLES[opts.captions].mode in ("karaoke", "word"):
+        if CAPTION_STYLES[opts.captions].mode in ("karaoke", "word"):  # pill too (mode karaoke)
             rows.append(field_btn("highlight"))
         if opts.captions != "none":
             rows.append(field_btn("position"))
@@ -828,6 +828,7 @@ def create_router(
                 audio_fix=opts.audio_fix,
                 srt=opts.srt,
                 hook=opts.hook,
+                cover=opts.cover,
             )
             toast = t(lang, f"pr.{arg}")
         elif kind == "m":
