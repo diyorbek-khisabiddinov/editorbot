@@ -221,6 +221,19 @@ class ApplyTests(unittest.TestCase):
         self.assertIn("FAIL: test_a", summary)
         self.assertIn("ERROR: test_b", summary)
         self.assertIn("FAILED", summary)
+        real = (
+            "E.\n======================================================================\n"
+            "ERROR: test_cache (test_ai_router.RouterTests.test_cache)\n"
+            "----------------------------------------------------------------------\n"
+            "Traceback (most recent call last):\n  File \"x.py\", line 3, in test_cache\n    rmtree(tmp)\n"
+            "PermissionError: [WinError 32] The process cannot access the file\n\n"
+            "----------------------------------------------------------------------\n"
+            "Ran 2 tests in 0.1s\n\nFAILED (errors=1)\n"
+        )
+        summary = summarize_tests(real)
+        self.assertIn("ERROR: test_cache", summary)
+        self.assertIn("→ PermissionError: [WinError 32]", summary)
+        self.assertTrue(summary.endswith("FAILED (errors=1)"))
         (self.tmp / ".env").write_text("BOT_TOKEN=x\n# COMMENT=1\nexport REQUIRED_CHANNEL=@c\n", encoding="utf-8")
         env = updater.clean_test_env(self.tmp, {"BOT_TOKEN": "x", "REQUIRED_CHANNEL": "@c", "PATH": "/bin",
                                                 updater.SUPERVISOR_ENV: "1"})

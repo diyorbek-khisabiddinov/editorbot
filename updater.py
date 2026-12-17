@@ -137,10 +137,35 @@ def tail(text: str, limit: int = 1500) -> str:
 
 
 def test_summary(out: str, limit: int = 1500) -> str:
-    """The failing test names and the final unittest line, or the end of the output."""
-    lines = [ln for ln in out.splitlines() if re.match(r"^(FAIL|ERROR): ", ln)]
-    last = [ln for ln in out.splitlines() if ln.startswith(("FAILED", "Ran "))]
-    picked = lines[:12] + last[-2:]
+    """Each failing test with the last line of its traceback (the reason), and the final line.
+
+    unittest prints every failure as a block: "ERROR: name", a dashed line, the traceback,
+    then a "====" or "----" line; the last text line of the traceback says what went wrong.
+    """
+    rows = out.splitlines()
+    picked: list[str] = []
+    seen: set[str] = set()
+    for i, ln in enumerate(rows):
+        if not re.match(r"^(FAIL|ERROR): ", ln):
+            continue
+        reason = ""
+        j = i + 1
+        if j < len(rows) and rows[j].startswith("---"):
+            j += 1
+        while j < len(rows) and not rows[j].startswith(("=====", "-----", "Ran ", "FAIL: ", "ERROR: ")):
+            if rows[j].strip() and not rows[j].startswith(" "):
+                reason = rows[j].strip()
+            j += 1
+        if ln in seen:
+            continue
+        seen.add(ln)
+        picked.append(ln)
+        if reason and not reason.startswith("Traceback"):
+            picked.append("  → " + (reason if len(reason) <= 180 else reason[:179] + "…"))
+        if len(seen) >= 12:
+            break
+    last = [ln for ln in rows if ln.startswith(("FAILED", "Ran "))]
+    picked += last[-2:]
     if not picked:
         return tail(out, limit)
     text = "\n".join(picked)

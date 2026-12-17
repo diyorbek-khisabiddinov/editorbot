@@ -30,6 +30,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -405,14 +406,15 @@ class ResponseCache:
         return conn
 
     def _get(self, key: str) -> Any:
-        with self._connect() as conn:
+        # `with conn` only commits; closing() also releases the file (Windows keeps it locked).
+        with closing(self._connect()) as conn:
             row = conn.execute("SELECT v, ts FROM cache WHERE k = ?", (key,)).fetchone()
         if not row or row[1] < time.time() - self.ttl:
             return None
         return json.loads(row[0])
 
     def _set(self, key: str, value: Any) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             conn.execute(
                 "INSERT OR REPLACE INTO cache (k, v, ts) VALUES (?, ?, ?)",
                 (key, json.dumps(value, ensure_ascii=False), time.time()),
