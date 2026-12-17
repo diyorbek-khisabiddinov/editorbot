@@ -136,6 +136,11 @@ class JobDatabase:
             );
             """
         )
+        async with conn.execute("PRAGMA table_info(user_lang);") as cur:
+            lang_cols = {str(row["name"]) async for row in cur}
+        if "menu_sig" not in lang_cols:
+            # Which command menu (menu.py) this user's chat already shows.
+            await conn.execute("ALTER TABLE user_lang ADD COLUMN menu_sig TEXT;")
         await self._create_stats_schema()
         await conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs (status, created_at, id);"
@@ -691,6 +696,18 @@ class JobDatabase:
             """,
             (user_id, lang, time.time()),
         )
+        await conn.commit()
+
+    async def get_menu_sig(self, user_id: int) -> str | None:
+        """Fingerprint of the command menu last set for this user's chat (menu.py)."""
+        conn = self._require_conn()
+        async with conn.execute("SELECT menu_sig FROM user_lang WHERE user_id = ?;", (user_id,)) as cur:
+            row = await cur.fetchone()
+        return str(row["menu_sig"]) if row and row["menu_sig"] else None
+
+    async def set_menu_sig(self, user_id: int, sig: str) -> None:
+        conn = self._require_conn()
+        await conn.execute("UPDATE user_lang SET menu_sig = ? WHERE user_id = ?;", (sig, user_id))
         await conn.commit()
 
     # --- Bringing people back (retention.py) ------------------------------------------------

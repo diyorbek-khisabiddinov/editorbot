@@ -45,6 +45,7 @@ from i18n import (
     t,
 )
 from admins import AdminRegistry
+from menu import ADMIN_COMMANDS, CommandMenu, menu_commands
 from ai_router import AiRouter
 from stats import (
     collect,
@@ -335,9 +336,10 @@ class ActivityMiddleware(BaseMiddleware):
     Any error here is logged and ignored: statistics must never break the bot.
     """
 
-    def __init__(self, db: JobDatabase, admins: AdminRegistry) -> None:
+    def __init__(self, db: JobDatabase, admins: AdminRegistry, menu: CommandMenu | None = None) -> None:
         self.db = db
         self.admins = admins
+        self.menu = menu
         self._seen: dict[int, float] = {}
 
     async def __call__(self, handler, event, data):  # type: ignore[no-untyped-def]
@@ -351,6 +353,9 @@ class ActivityMiddleware(BaseMiddleware):
 
     async def _record(self, event: object, user: User) -> None:
         await self.admins.check(user.id, getattr(user, "username", None))
+        if self.menu is not None:
+            chat = event_chat(event)
+            await self.menu.ensure(user.id, getattr(chat, "id", None), _chat_type(chat))
         now = time.time()
         if now - self._seen.get(user.id, 0.0) >= _SEEN_EVERY_SEC:
             self._seen[user.id] = now
@@ -380,6 +385,19 @@ class ActivityMiddleware(BaseMiddleware):
         if kind == "document" and str(getattr(doc, "mime_type", "") or "").startswith("video/"):
             return
         await self.db.log_event(user.id, "msg", kind, now)
+
+
+def event_chat(event: object) -> object | None:
+    """The chat of a message or of the message under a pressed button."""
+    chat = getattr(event, "chat", None)
+    if chat is None:
+        chat = getattr(getattr(event, "message", None), "chat", None)
+    return chat
+
+
+def _chat_type(chat: object | None) -> str | None:
+    kind = getattr(chat, "type", None)
+    return None if kind is None else str(getattr(kind, "value", kind))
 
 
 def is_opt_out(event: object) -> bool:
@@ -447,6 +465,7 @@ def create_router(
     pending: dict[str, PendingSelection],
     has_ai: bool = False,
     ai: AiRouter | None = None,
+    menu: CommandMenu | None = None,
 ) -> Router:
     """Create the main aiogram Router with command, video, and callback handlers."""
     router = Router()
@@ -537,6 +556,10 @@ def create_router(
             await callback.answer()
             return
         await db.set_ui_lang(callback.from_user.id, code)
+        if menu is not None:
+            chat = event_chat(callback)
+            # The "/" menu follows the language chosen here, not the Telegram app language.
+            await menu.ensure(callback.from_user.id, getattr(chat, "id", None), _chat_type(chat), lang=code)
         await callback.answer(t(code, "lang.saved"))
         if callback.message is not None:
             with contextlib.suppress(Exception):
@@ -822,6 +845,9 @@ def create_router(
         elif kind == "u" and arg in LANGS:
             item.lang = arg
             await db.set_ui_lang(item.user_id, arg)
+            if menu is not None:
+                chat = event_chat(callback)
+                await menu.ensure(item.user_id, getattr(chat, "id", None), _chat_type(chat), lang=arg)
             item.screen = "more"
             toast = t(arg, "lang.saved")
         else:
@@ -889,12 +915,12 @@ def create_router(
 
 
 async def set_bot_commands(bot: Bot) -> None:
-    """Menu commands in every interface language (Uzbek is the fallback)."""
+    """Global menus by Telegram app language (Uzbek is the fallback).
+
+    Users who picked a language with /language get their own chat menu (menu.py) instead.
+    """
     for code in LANGS:
-        commands = [
-            BotCommand(command=name, description=t(code, f"cmd.{name}"))
-            for name in ("start", "settings", "invite", "language", "cancel")
-        ]
+        commands = menu_commands(code)
         with contextlib.suppress(Exception):
             await bot.set_my_commands(commands, language_code=code)
             if code == "uz":
@@ -1051,7 +1077,16 @@ async def main() -> int:
         # Catch retired or misspelled models now instead of failing silently on every video.
         await ai.verify_models()
 
-    activity = ActivityMiddleware(db, admins)
+    admin_menu = tuple(c for c in ADMIN_COMMANDS if c != "ytdlp" or settings.links.enabled)
+
+    async def set_chat_menu(commands: list[BotCommand], scope: object) -> object:
+        return await bot.set_my_commands(commands, scope=scope)  # type: ignore[arg-type]
+
+    menu = CommandMenu(
+        set_chat_menu, db.get_ui_lang, db.get_menu_sig, db.set_menu_sig,
+        admin_ids=settings.admin_ids, admin_commands=admin_menu,
+    )
+    activity = ActivityMiddleware(db, admins, menu)
     dp.message.outer_middleware(activity)
     dp.callback_query.outer_middleware(activity)
 
@@ -1088,7 +1123,7 @@ async def main() -> int:
     dp.include_router(
         create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids)
     )
-    dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai))
+    dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai, menu=menu))
     if settings.links.enabled:
         # After the main router: commands and videos go there first; a link is never an edit job.
         dp.include_router(create_link_router(db=db, settings=settings, downloader=links))
