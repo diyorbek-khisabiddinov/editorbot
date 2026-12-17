@@ -94,8 +94,14 @@ A sentence written only as "…" is speech that recognition MISSED: write what i
 _VOCAB = """Names and terms this speaker uses. When one of them is said (or speech recognition wrote something that
 sounds like it), write it exactly like this: {terms}. Do not insert them where they were not said."""
 
-_HOOK_RULES = """"title": an honest on-screen hook from the kept sentences, max 6 words, no emoji, quotes or hashtags.
-"caption": a post caption, 1-3 short sentences + 4-6 relevant hashtags."""
+_HOOK_RULES = """"title": an honest on-screen hook from the kept sentences, 2-6 words, in the video's main language and
+script, that makes a viewer stay (a promise, a question or a surprising fact); no emoji, quotes or hashtags.
+"caption": a ready post for Instagram/TikTok in the video's main language and script: a first line that hooks,
+1-2 short sentences on what the viewer gets, one short call to action (save, share or comment), then an empty
+line and 5-8 relevant hashtags on one line. Up to 2 fitting emoji in total. Plain text, no markdown.
+"emphasis": a list of the key words to colour in the subtitles: at most one per sentence and 12 in total, each
+copied exactly as it is written in the sentences (one word, no spaces): a number, a result, a strong or surprising
+word. Skip filler and names of the speaker."""
 
 
 @dataclass
@@ -105,6 +111,7 @@ class EditPlan:
     langs: list[str | None] | None = None  # language of each sentence, when the AI gave them
     title: str | None = None
     caption: str | None = None
+    emphasis: list[str] | None = None  # key words to colour in the subtitles (taken from the text)
     heard: bool = False  # True when the text was checked against the audio
 
     @property
@@ -132,7 +139,7 @@ def _budget(sentences: list[str], *, fix: bool, hook: bool, heard: bool = False,
     if fix and heard:
         chars = max(chars, int(seconds * 16))
     extra = 1500 if heard else 0
-    return min(16000, 900 + extra + (int(chars * 0.7) + 4 * len(sentences) if fix else 60) + (250 if hook else 0))
+    return min(16000, 900 + extra + (int(chars * 0.7) + 4 * len(sentences) if fix else 60) + (320 if hook else 0))
 
 
 def _clean_lines(
@@ -230,7 +237,8 @@ async def edit_transcript(
         parts.append((_FIX_AUDIO if heard else _FIX_TEXT).format(n=len(sentences)))
     if hook:
         parts.append(_HOOK_RULES)
-    keys = [k for k, on in (("cut", cut), ("lines", fix), ("langs", fix), ("title", hook), ("caption", hook)) if on]
+    keys = [k for k, on in (("cut", cut), ("lines", fix), ("langs", fix), ("title", hook), ("caption", hook),
+                                     ("emphasis", hook)) if on]
     if heard:
         assert times is not None
         numbered = "\n".join(f"[{i + 1}] ({s:.1f}-{e:.1f}s) {t}" for i, ((s, e), t) in enumerate(zip(times, sentences)))
@@ -270,5 +278,41 @@ async def edit_transcript(
         title = str(data.get("title") or "").strip().strip('"«»').strip()
         if title and len(title) <= 60:
             plan.title = title
-            plan.caption = str(data.get("caption") or "").strip() or None
+            plan.caption = clean_caption(data.get("caption"))
+        plan.emphasis = clean_emphasis(data.get("emphasis"), plan.lines or sentences)
     return plan
+
+
+def clean_emphasis(raw: object, sentences: list[str], limit: int = 12) -> list[str] | None:
+    """Key words the model chose, kept only when they really appear in the text (no invented words)."""
+    if not isinstance(raw, list):
+        return None
+    words = {w.strip(".,!?;:\"'«»()[]…").lower() for s in sentences for w in s.split()}
+    words.discard("")
+    out: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        word = item.strip().strip(".,!?;:\"'«»()[]…")
+        if not word or " " in word or word.lower() not in words or word.lower() in (o.lower() for o in out):
+            continue
+        out.append(word)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def clean_caption(raw: object) -> str | None:
+    """Post text as the user will paste it: real line breaks, no markdown stars, no blank runs."""
+    if not raw:
+        return None
+    text = str(raw).replace("\\n", "\n").replace("\r", "")
+    text = text.replace("**", "")
+    lines = [ln.rstrip() for ln in text.split("\n")]
+    out: list[str] = []
+    for ln in lines:
+        if not ln.strip() and (not out or not out[-1].strip()):
+            continue  # at most one empty line in a row, none at the start
+        out.append(ln.strip())
+    text = "\n".join(out).strip()
+    return text or None

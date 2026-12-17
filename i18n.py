@@ -220,15 +220,23 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "btn.back": ("⬅️ Orqaga", "⬅️ Назад", "⬅️ Артқа", "⬅️ Back"),
     # --- option values ------------------------------------------------------
     "cap.karaoke": ("Karaoke", "Караоке", "Караоке", "Karaoke"),
+    "cap.pill": ("Rangli quti", "Цветная плашка", "Түсті тақта", "Color pill"),
     "cap.word": ("Bitta katta so'z", "Одно крупное слово", "Бір үлкен сөз", "One big word"),
     "cap.clean": ("Oddiy ibora", "Простые фразы", "Қарапайым фразалар", "Simple phrases"),
     "cap.box": ("Fonli quti", "Текст на плашке", "Фондағы мәтін", "Text on a box"),
+    "cap.minimal": ("Minimal", "Минимал", "Минимал", "Minimal"),
     "cap.none": ("Subtitrsiz", "Без субтитров", "Субтитрсіз", "No subtitles"),
     "capd.karaoke": (
         "aytilayotgan so'z rangli yonadi",
         "произносимое слово подсвечивается",
         "айтылып жатқан сөз түсті болып жанады",
         "the spoken word lights up",
+    ),
+    "capd.pill": (
+        "aytilayotgan so'z rangli quti ichida chiqadi (Pro uslub)",
+        "произносимое слово на цветной плашке (Pro-стиль)",
+        "айтылып жатқан сөз түсті тақтада шығады (Pro стиль)",
+        "the spoken word sits on a color pill (Pro look)",
     ),
     "capd.word": (
         "ekranda bittadan katta so'z",
@@ -247,6 +255,12 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "на тёмной плашке, как в Stories",
         "қараңғы фонда, Stories стилінде",
         "on a dark box, Stories-style",
+    ),
+    "capd.minimal": (
+        "nafis kichik matn, yumshoq soya",
+        "аккуратный небольшой текст, мягкая тень",
+        "нәзік шағын мәтін, жұмсақ көлеңке",
+        "neat small text with a soft shadow",
     ),
     "capd.none": ("matn qo'shilmaydi", "текст не добавляется", "мәтін қосылмайды", "no text is added"),
     "cut.off": ("Kesmaslik", "Не резать", "Қимау", "Don't cut"),
@@ -279,6 +293,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
     ),
     "col.yellow": ("🟡 Sariq", "🟡 Жёлтый", "🟡 Сары", "🟡 Yellow"),
     "col.green": ("🟢 Yashil", "🟢 Зелёный", "🟢 Жасыл", "🟢 Green"),
+    "col.orange": ("🟠 To'q sariq", "🟠 Оранжевый", "🟠 Қызғылт сары", "🟠 Orange"),
     "col.cyan": ("🔵 Moviy", "🔵 Голубой", "🔵 Көгілдір", "🔵 Cyan"),
     "col.pink": ("🩷 Pushti", "🩷 Розовый", "🩷 Қызғылт", "🩷 Pink"),
     "pos.bottom": ("⬇️ Pastda", "⬇️ Внизу", "⬇️ Төменде", "⬇️ Bottom"),
@@ -305,6 +320,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "tg.color": ("🌈 Yorqin ranglar", "🌈 Яркие цвета", "🌈 Жарқын түстер", "🌈 Vivid colors"),
     "tg.srt": ("📄 SRT fayl", "📄 Файл SRT", "📄 SRT файлы", "📄 SRT file"),
     "tg.hook": ("🪝 Sarlavha + post matni", "🪝 Заголовок + текст поста", "🪝 Тақырып + пост мәтіні", "🪝 Hook + post text"),
+    "tg.cover": ("🖼 Oblojka", "🖼 Обложка", "🖼 Мұқаба", "🖼 Cover"),
     "tgd.smart_cut": (
         "qayta aytilgan va xato gaplarni olib tashlaydi",
         "убирает повторы и неудачные дубли",
@@ -347,8 +363,16 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "басында назар аударатын тақырып және дайын пост мәтіні (AI)",
         "catchy title at the start and a ready post caption (AI)",
     ),
+    "tgd.cover": (
+        "videoga oblojka rasmi: eng yaxshi kadr + sarlavha",
+        "обложка для видео: лучший кадр + заголовок",
+        "бейнеге мұқаба: ең жақсы кадр + тақырып",
+        "a cover image: the best frame + the title",
+    ),
     # presets
     "pr.reels_dynamic": ("🔥 Dinamik", "🔥 Динамичный", "🔥 Серпінді", "🔥 Dynamic"),
+    "pr.pro": ("💎 Pro", "💎 Pro", "💎 Pro", "💎 Pro"),
+    "pr.minimal": ("🤍 Minimal", "🤍 Минимал", "🤍 Минимал", "🤍 Minimal"),
     "pr.reels_clean": ("✨ Toza", "✨ Чистый", "✨ Таза", "✨ Clean"),
     "pr.stories_natural": ("💬 Tabiiy", "💬 Естественный", "💬 Табиғи", "💬 Natural"),
     "pr.talking_head": ("🎤 Katta so'z", "🎤 Крупное слово", "🎤 Үлкен сөз", "🎤 Big word"),
@@ -357,6 +381,18 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "быстрый ритм, зум, караоке-субтитры",
         "жылдам ырғақ, зум, караоке субтитр",
         "fast pace, zoom, karaoke subtitles",
+    ),
+    "prd.pro": (
+        "aytilayotgan so'z rangli qutida, zoom, yorqin rang",
+        "слово на цветной плашке, зум, яркий цвет",
+        "сөз түсті тақтада, зум, жарқын түс",
+        "word on a color pill, zoom, vivid color",
+    ),
+    "prd.minimal": (
+        "nafis matn, yumshoq soya, tinch montaj",
+        "аккуратный текст, мягкая тень, спокойный монтаж",
+        "нәзік мәтін, жұмсақ көлеңке, сабырлы монтаж",
+        "neat text, soft shadow, calm edit",
     ),
     "prd.reels_clean": (
         "muvozanatli kesish, oddiy subtitr",
@@ -484,10 +520,16 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "done.subs": ("💬 Subtitrlar: {n}", "💬 Субтитров: {n}", "💬 Субтитрлер: {n}", "💬 Subtitles: {n}"),
     "done.srt": ("📄 Subtitr fayli (.srt)", "📄 Файл субтитров (.srt)", "📄 Субтитр файлы (.srt)", "📄 Subtitle file (.srt)"),
     "done.post": (
-        "📝 <b>Post uchun tayyor matn:</b>",
-        "📝 <b>Готовый текст для поста:</b>",
-        "📝 <b>Постқа дайын мәтін:</b>",
-        "📝 <b>Ready post caption:</b>",
+        "📝 <b>Post uchun tayyor matn</b> — pastdagi matnni bir bosishda nusxalang:",
+        "📝 <b>Готовый текст для поста</b> — скопируйте текст ниже одним нажатием:",
+        "📝 <b>Постқа дайын мәтін</b> — көшіру үшін төмендегі мәтінді басыңыз:",
+        "📝 <b>Ready post caption</b> — tap the block below to copy it:",
+    ),
+    "done.cover": (
+        "🖼 <b>Oblojka</b> — Reels/TikTok'ga yuklashda shu rasmni tanlang",
+        "🖼 <b>Обложка</b> — выберите эту картинку при публикации в Reels/TikTok",
+        "🖼 <b>Мұқаба</b> — Reels/TikTok-қа жүктегенде осы суретті таңдаңыз",
+        "🖼 <b>Cover</b> — pick this image when you post to Reels/TikTok",
     ),
     "done.status": (
         "✅ <b>#{job_id}</b> tayyor · {summary}",
@@ -835,7 +877,7 @@ _FIELD_PREFIX = {
     "language": "sp",
 }
 
-TOGGLES: tuple[str, ...] = ("smart_cut", "fillers", "zoom", "audio_fix", "color", "srt", "hook")
+TOGGLES: tuple[str, ...] = ("smart_cut", "fillers", "zoom", "audio_fix", "color", "srt", "hook", "cover")
 
 
 def fmt_dur(sec: float) -> str:

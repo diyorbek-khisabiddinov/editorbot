@@ -63,6 +63,14 @@ class CaptionStyle:
     max_words: int
     pop_animation: bool
     fade_ms: int
+    # How the word being said stands out: "color" (its letters light up), "pill" (a rounded
+    # box in the highlight colour behind it) or "none".
+    active: str = "color"
+    pill_text_color: str = "&H00111111"  # letters on the pill
+    line_box: bool = False  # rounded box behind every line (Stories / TikTok text look)
+    blur: float = 0.0  # softens the outline and shadow edges
+    rise: bool = False  # each caption slides up a few pixels as it appears
+    leading: float = 0.0  # line step as a share of the font size; 0 = by case
 
 
 CAPTION_STYLES: dict[str, CaptionStyle] = {
@@ -71,44 +79,70 @@ CAPTION_STYLES: dict[str, CaptionStyle] = {
         key="karaoke",
         title="Karaoke (so'z yonadi)",
         mode="karaoke",
-        font_name="Montserrat ExtraBold",
-        font_size=74,
+        font_name="Montserrat Black",
+        font_size=76,
         bold=False,
         uppercase=True,
         primary_color="&H00FFFFFF",
         highlight_color="&H0000E5FF",  # warm yellow
         outline_color="&H00000000",
-        back_color="&H64000000",
-        outline_width=5.0,
-        shadow_depth=2.0,
+        back_color="&H78000000",
+        outline_width=6.0,
+        shadow_depth=4.0,
         border_style=1,
         max_chars_per_line=16,
         max_lines=2,
         max_words=4,
         pop_animation=True,
         fade_ms=0,
+        blur=0.8,
+    ),
+    # The word being said sits on a rounded colour box (the Submagic / CapCut "highlight" look).
+    "pill": CaptionStyle(
+        key="pill",
+        title="Rangli quti",
+        mode="karaoke",
+        font_name="Montserrat Black",
+        font_size=74,
+        bold=False,
+        uppercase=True,
+        primary_color="&H00FFFFFF",
+        highlight_color="&H0000E5FF",
+        outline_color="&H00000000",
+        back_color="&H78000000",
+        outline_width=5.5,
+        shadow_depth=3.5,
+        border_style=1,
+        max_chars_per_line=15,
+        max_lines=2,
+        max_words=3,
+        pop_animation=True,
+        fade_ms=0,
+        active="pill",
+        blur=0.8,
     ),
     # One big word at a time, popping in.
     "word": CaptionStyle(
         key="word",
         title="Bitta so'z (katta)",
         mode="word",
-        font_name="Montserrat ExtraBold",
-        font_size=104,
+        font_name="Montserrat Black",
+        font_size=106,
         bold=False,
         uppercase=True,
         primary_color="&H00FFFFFF",
         highlight_color="&H0000E5FF",
         outline_color="&H00000000",
-        back_color="&H64000000",
-        outline_width=6.0,
-        shadow_depth=3.0,
+        back_color="&H78000000",
+        outline_width=7.0,
+        shadow_depth=5.0,
         border_style=1,
         max_chars_per_line=14,
         max_lines=1,
         max_words=1,
         pop_animation=True,
         fade_ms=0,
+        blur=0.8,
     ),
     # Calm phrases with a soft fade, sentence case.
     "clean": CaptionStyle(
@@ -116,7 +150,7 @@ CAPTION_STYLES: dict[str, CaptionStyle] = {
         title="Toza (ibora)",
         mode="phrase",
         font_name="Montserrat Bold",
-        font_size=60,
+        font_size=68,
         bold=False,
         uppercase=False,
         primary_color="&H00FFFFFF",
@@ -126,11 +160,36 @@ CAPTION_STYLES: dict[str, CaptionStyle] = {
         outline_width=3.5,
         shadow_depth=1.5,
         border_style=1,
-        max_chars_per_line=26,
+        max_chars_per_line=22,
         max_lines=2,
-        max_words=8,
+        max_words=7,
         pop_animation=False,
         fade_ms=90,
+        blur=0.6,
+    ),
+    # Calm, premium look: sentence case, no thick outline, a soft shadow, gentle rise.
+    "minimal": CaptionStyle(
+        key="minimal",
+        title="Minimal",
+        mode="phrase",
+        font_name="Inter Display",
+        font_size=62,
+        bold=True,
+        uppercase=False,
+        primary_color="&H00FFFFFF",
+        highlight_color="&H00FFFFFF",
+        outline_color="&HB4000000",
+        back_color="&H50000000",
+        outline_width=1.5,
+        shadow_depth=3.0,
+        border_style=1,
+        max_chars_per_line=22,
+        max_lines=2,
+        max_words=6,
+        pop_animation=False,
+        fade_ms=120,
+        blur=2.5,
+        rise=True,
     ),
     # Stories-like text on a dark box.
     "box": CaptionStyle(
@@ -138,21 +197,22 @@ CAPTION_STYLES: dict[str, CaptionStyle] = {
         title="Fonli quti",
         mode="phrase",
         font_name="Montserrat Bold",
-        font_size=54,
+        font_size=64,
         bold=False,
         uppercase=False,
         primary_color="&H00FFFFFF",
         highlight_color="&H00FFFFFF",
         outline_color="&H40000000",
-        back_color="&H40000000",
-        outline_width=14.0,
+        back_color="&H38000000",
+        outline_width=0.0,
         shadow_depth=0.0,
-        border_style=4,
-        max_chars_per_line=28,
+        border_style=1,
+        max_chars_per_line=22,
         max_lines=2,
-        max_words=9,
+        max_words=7,
         pop_animation=False,
         fade_ms=80,
+        line_box=True,
     ),
     "none": CaptionStyle(
         key="none",
@@ -181,6 +241,7 @@ CAPTION_STYLES: dict[str, CaptionStyle] = {
 HIGHLIGHT_COLORS: dict[str, tuple[str, str]] = {
     "yellow": ("Sariq", "&H0000E5FF"),
     "green": ("Yashil", "&H0066FF33"),
+    "orange": ("To'q sariq", "&H00008CFF"),
     "cyan": ("Moviy", "&H00FFD500"),
     "pink": ("Pushti", "&H00B469FF"),
 }
@@ -230,7 +291,8 @@ class EditOptions:
     audio_fix: bool = True  # denoise + compressor + loudness
     color: bool = False  # mild contrast / saturation boost
     srt: bool = False  # also send an .srt file
-    hook: bool = False  # LLM title on top + ready post caption (needs API_KEYS)
+    hook: bool = True  # LLM title on top + ready post caption (needs API_KEYS)
+    cover: bool = True  # cover image (best frame + title) sent with the video
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, sort_keys=True)
@@ -266,6 +328,7 @@ class EditOptions:
             color=bool(self.color),
             srt=bool(self.srt),
             hook=bool(self.hook),
+            cover=bool(self.cover),
         )
 
     @property
@@ -302,6 +365,18 @@ PRESETS: dict[str, Preset] = {
         "🔥 Reels Dinamik",
         "Tez ritm, jump-cut + zoom, karaoke subtitr",
         EditOptions(captions="karaoke", cut="tight", zoom=True, fillers=True, color=True),
+    ),
+    "pro": Preset(
+        "pro",
+        "💎 Pro",
+        "Aytilayotgan so'z rangli qutida, zoom, yorqin rang",
+        EditOptions(captions="pill", cut="normal", zoom=True, fillers=True, color=True),
+    ),
+    "minimal": Preset(
+        "minimal",
+        "🤍 Minimal",
+        "Nafis, kichik matn, yumshoq soya, tinch montaj",
+        EditOptions(captions="minimal", cut="normal", zoom=False, fillers=True, color=True),
     ),
     "reels_clean": Preset(
         "reels_clean",

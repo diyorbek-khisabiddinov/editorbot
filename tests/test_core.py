@@ -226,7 +226,8 @@ class CaptionTests(unittest.TestCase):
         self.assertIn("\\{BIG\\}", content)  # escaped + uppercase
         self.assertIn("\\1c&H00E5FF&", content)  # highlight colour
         self.assertIn(",Title,", content)
-        self.assertEqual(content.count("Dialogue: 0,"), 3)  # one event per active word
+        # one event per active word (3) on each of its two lines
+        self.assertEqual(content.count(",Default,"), 6)
 
     def test_srt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
