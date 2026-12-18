@@ -71,6 +71,7 @@ class Word:
     start: float
     end: float
     text: str
+    estimated: bool = False  # text added or split by AI, without a word timestamp
 
 
 @dataclass(frozen=True)
@@ -815,10 +816,29 @@ def remap_words(words: list[Word], keep_intervals: list[tuple[float, float]]) ->
             continue
         s = remap_timestamp(max(w.start, host[0]), keep_intervals)
         e = remap_timestamp(min(w.end, host[1]), keep_intervals)
-        if e - s < 0.04:
-            e = s + 0.04
-        out.append(Word(s, e, w.text))
+        if e > s:
+            out.append(replace(w, start=s, end=e))
     return out
+
+
+def separate_word_times(words: list[Word]) -> list[Word]:
+    """Some speech providers give several words a single time or the same onset."""
+    result: list[Word] = []
+    i = 0
+    while i < len(words):
+        j = i + 1
+        while j < len(words) and words[j].start == words[i].start:
+            j += 1
+        if j == i + 1 and len(words[i].text.split()) == 1:
+            result.append(words[i])
+        else:
+            text = " ".join(w.text for w in words[i:j])
+            end = max(w.end for w in words[i:j])
+            if j < len(words):
+                end = min(end, words[j].start)
+            result.extend(spread_words(text, words[i].start, end))
+        i = j
+    return result
 
 
 def remap_cues(cues: list[SubtitleCue], keep_intervals: list[tuple[float, float]]) -> list[SubtitleCue]:
@@ -865,6 +885,12 @@ def build_cues(words: list[Word], style: CaptionStyle, total_duration: float) ->
     """Group timed words into readable caption cues."""
     if not words:
         return []
+    # Keep the next onset authoritative even if a recognizer overran a word ending.
+    words = separate_word_times(sorted((w for w in words if w.start < total_duration and w.end > w.start),
+                                       key=lambda w: w.start))
+    words = [Word(max(0.0, w.start), min(w.end, stop), w.text)
+             for w, stop in zip(words, [x.start for x in words[1:]] + [total_duration])
+             if min(w.end, stop) > max(0.0, w.start)]
     max_total_chars = style.max_chars_per_line * style.max_lines
     groups: list[list[Word]] = []
     cur: list[Word] = []
@@ -1093,6 +1119,25 @@ def _word_box(tokens: list[str], line: list[int], idx: int, size: float, font: s
     return x0 + word_w / 2, word_w
 
 
+def _highlight_spans(cue: SubtitleCue, words: list[Word]) -> list[tuple[float, float, int | None]]:
+    """The phrase can stay on screen between words, but the accent must go out."""
+    spans: list[tuple[float, float, int | None]] = []
+    cursor = cue.start
+    for i, word in enumerate(words):
+        start = max(cursor, word.start)
+        stop = min(cue.end, word.end, words[i + 1].start if i + 1 < len(words) else cue.end)
+        if stop <= start:
+            continue
+        if cursor < start:
+            spans.append((cursor, start, None))
+        spans.append((start, stop, i))
+        cursor = stop
+    if cursor < cue.end:
+        spans.append((cursor, cue.end, None))
+    # ASS stores centiseconds. Never leave two competing events at the same time.
+    return [(s, e, k) for s, e, k in spans if round(s * 100) < round(e * 100)]
+
+
 def write_ass_subtitles(
     cues: list[SubtitleCue],
     style: CaptionStyle,
@@ -1109,7 +1154,7 @@ def write_ass_subtitles(
     """Write an ASS file: karaoke word highlight (colour or pill), single-word pop, or phrases.
 
     `avoid`: where the speaker's face is (see `face_zones`); captions move off it.
-    `emphasis`: key words to paint in the accent colour in phrase and single-word styles.
+    Highlighting is controlled by speech timing, independently of cover emphasis.
 
     Every caption line is its own event placed at an exact point (``\\an5\\pos``): lines get
     tight, even spacing, and boxes drawn behind a word or a line land exactly under it.
@@ -1119,7 +1164,6 @@ def write_ass_subtitles(
     lay = caption_layout(position, width, height)
     cx = width / 2
     room = width - 2 * lay.side
-    pop = "\\fscx80\\fscy80\\t(0,110,\\fscx100\\fscy100)" if style.pop_animation else ""
     fade = f"\\fad({style.fade_ms},{style.fade_ms})" if style.fade_ms > 0 else ""
     blur = f"\\blur{style.blur:g}" if style.blur > 0 else ""
     tall = height >= width * 1.6
@@ -1130,9 +1174,9 @@ def write_ass_subtitles(
     def fmt_token(t: str) -> str:
         return t.upper() if style.uppercase else t
 
-    def place(y: float) -> str:
-        if style.rise:
-            return f"\\an5\\move({cx:.0f},{y + 14:.0f},{cx:.0f},{y:.0f},0,180)"
+    def place(y: float, rise_ms: int) -> str:
+        if style.rise and rise_ms:
+            return f"\\an5\\move({cx:.0f},{y + 14:.0f},{cx:.0f},{y:.0f},0,{rise_ms})"
         return f"\\an5\\pos({cx:.0f},{y:.0f})"
 
     if style.mode != "none":
@@ -1159,55 +1203,33 @@ def write_ass_subtitles(
                                     cue.start, cue.end, avoid, lo, safe_hi)
                 ys = [y + shift for y in ys]
 
-            if style.mode == "karaoke" and len(words) > 1:
-                for k, w in enumerate(words):
-                    ev_start = cue.start if k == 0 else w.start
-                    ev_end = cue.end if k == len(words) - 1 else words[k + 1].start
-                    if ev_end - ev_start < 0.01:
-                        continue
-                    first = pop if k == 0 else ""
-                    for li, line in enumerate(lines):
-                        tags = "{" + place(ys[li]) + fs + blur + first + "}"
-                        out.append(_dialogue(ev_start, ev_end, tags + _render_line(tokens, line, k, style, reset),
-                                             layer=1))
-                        if style.active == "pill" and k in line:
-                            px, ww = _word_box(tokens, line, k, size, style.font_name, cx)
-                            out.append(_box_event(
-                                ev_start, ev_end, px, ys[li] - size * 0.02, ww + 2 * size * 0.2,
-                                cap + 2 * size * 0.19, size * 0.18, style.highlight_color, layer=0,
-                                extra="\\fscx86\\fscy86\\t(0,90,\\fscx100\\fscy100)",
-                            ))
-            elif style.mode == "word":
-                if emphasis is not None:
-                    emphasise = emphasis_index(tokens, emphasis) is not None
-                else:
-                    emphasise = any(len(_clean_token(t)) >= 7 or any(c.isdigit() for c in t) for t in tokens)
-                color = f"\\1c{_ass_color_tag(style.highlight_color)}" if emphasise else ""
+            spans = _highlight_spans(cue, words)
+            for n, (start, end, active) in enumerate(spans):
+                # Animate the phrase once. Redrawing the active word must not restart it.
+                ms = round((end - start) * 1000)
+                entrance = min(180, ms) if n == 0 else 0
+                fade_in = min(style.fade_ms, ms) if n == 0 else 0
+                fade_out = min(style.fade_ms, ms) if n == len(spans) - 1 else 0
+                transition = f"\\fad({fade_in},{fade_out})" if fade_in or fade_out else ""
+                if entrance and style.pop_animation:
+                    transition += f"\\fscx80\\fscy80\\t(0,{min(110, ms)},\\fscx100\\fscy100)"
                 for li, line in enumerate(lines):
-                    tags = "{" + place(ys[li]) + fs + blur + pop + color + "}"
-                    out.append(_dialogue(cue.start, cue.end, tags + _render_line(tokens, line, None, style),
-                                         layer=1))
-            else:
-                # One-word karaoke cue lights its word; phrases light their key word, if any.
-                active = 0 if style.mode == "karaoke" else emphasis_index(tokens, emphasis)
-                for li, line in enumerate(lines):
-                    tags = "{" + place(ys[li]) + fs + blur + fade + pop + "}"
-                    out.append(_dialogue(cue.start, cue.end, tags + _render_line(tokens, line, active, style, reset),
-                                         layer=1))
+                    tags = "{" + place(ys[li], entrance) + fs + blur + transition + "}"
+                    body = _render_line(tokens, line, active, style, reset)
+                    out.append(_dialogue(start, end, tags + body, layer=1))
                     if style.active == "pill" and active is not None and active in line:
                         px, ww = _word_box(tokens, line, active, size, style.font_name, cx)
                         out.append(_box_event(
-                            cue.start, cue.end, px, ys[li] - size * 0.02, ww + 2 * size * 0.2,
+                            start, end, px, ys[li] - size * 0.02, ww + 2 * size * 0.2,
                             cap + 2 * size * 0.19, size * 0.18, style.highlight_color, layer=0,
                             extra="\\fscx86\\fscy86\\t(0,90,\\fscx100\\fscy100)",
                         ))
-                    if style.line_box:
-                        lw = text_width_px(line_texts[li], size, font=style.font_name)
-                        step = _line_step(style.font_name, size, style.uppercase, style.leading)
-                        extra = fade + (f"\\move({cx:.0f},{ys[li] + 14:.0f},{cx:.0f},{ys[li]:.0f},0,180)"
-                                        if style.rise else "")
-                        out.append(_box_event(cue.start, cue.end, cx, ys[li] + size * 0.04, lw + 2 * pad_x,
-                                              step * 0.98, size * 0.22, style.back_color, layer=0, extra=extra))
+            if style.line_box:
+                for li, y in enumerate(ys):
+                    lw = text_width_px(line_texts[li], size, font=style.font_name)
+                    step = _line_step(style.font_name, size, style.uppercase, style.leading)
+                    out.append(_box_event(cue.start, cue.end, cx, y + size * 0.04, lw + 2 * pad_x,
+                                          step * 0.98, size * 0.22, style.back_color, layer=0, extra=fade))
 
     if title:
         out += _title_events(title, width, lay, min(title_duration, 3.2) if title_duration > 0 else 3.2)
@@ -1423,7 +1445,7 @@ def stt_prompt(language: str | None, vocabulary: tuple[str, ...] = ()) -> str | 
     return f"{base} {terms}." if base else f"{terms}."
 
 
-def _get_whisper_model(settings: Settings) -> Any:
+def _get_whisper_model(settings: Settings, *, local_only: bool = False) -> Any:
     """Lazily load and cache the faster-whisper model in memory."""
     cache_key = (settings.whisper_model, settings.whisper_compute_type, settings.whisper_threads)
     if cache_key not in _whisper_model_cache:
@@ -1439,6 +1461,7 @@ def _get_whisper_model(settings: Settings) -> Any:
             device="cpu",
             compute_type=settings.whisper_compute_type,
             cpu_threads=settings.whisper_threads,
+            local_files_only=local_only,
         )
     return _whisper_model_cache[cache_key]
 
@@ -1661,7 +1684,7 @@ def spread_words(text: str, start: float, end: float) -> list[Word]:
     t = start
     for tok, wgt in zip(toks, weights):
         dur = (end - start) * wgt / total
-        out.append(Word(t, t + dur, tok))
+        out.append(Word(t, t + dur, tok, estimated=True))
         t += dur
     return out
 
@@ -1762,54 +1785,166 @@ def cap_removals(sentences: list[Sentence], remove: set[int], max_share: float =
     return remove
 
 
-def apply_text_corrections(original: list[Word], corrected_text: str) -> list[Word]:
-    """Transfer corrected text onto timed words.
-
-    Tokens are aligned with difflib on a normalised form, so changed punctuation/casing keeps
-    exact timing, replaced words inherit the time span of what they replace, and inserted
-    words are attached to their neighbour. Subtitles therefore never drift.
-    """
-    new_tokens = corrected_text.split()
-    if not original or not new_tokens:
+def apply_text_corrections(
+    original: list[Word], corrected_text: str, speech: list[tuple[float, float]] | None = None,
+) -> list[Word]:
+    """Keep measured timestamps, estimating only words with no one-to-one match."""
+    tokens = corrected_text.split()
+    if not original or not tokens:
         return list(original)
+    if len(tokens) == len(original):
+        return [replace(w, text=t) for w, t in zip(original, tokens)]
+
     a = [_clean_token(w.text) for w in original]
-    b = [_clean_token(t) for t in new_tokens]
+    b = [_clean_token(t) for t in tokens]
     out: list[Word] = []
-    pending_prefix: list[str] = []
-    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-        if op == "equal":
-            for k in range(i2 - i1):
-                text = new_tokens[j1 + k]
-                if pending_prefix:
-                    text = " ".join([*pending_prefix, text])
-                    pending_prefix = []
-                w = original[i1 + k]
-                out.append(Word(w.start, w.end, text))
+    for op, i, stop, j, end in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "delete":
+            continue
+        if stop - i == end - j:
+            out.extend(replace(w, text=t) for w, t in zip(original[i:stop], tokens[j:end]))
         elif op == "replace":
-            span_s, span_e = original[i1].start, original[i2 - 1].end
-            toks = new_tokens[j1:j2]
-            if pending_prefix:
-                toks = [*pending_prefix, *toks]
-                pending_prefix = []
-            weights = [max(1, len(t)) for t in toks]
-            total = float(sum(weights))
-            t = span_s
-            for tok, wgt in zip(toks, weights):
-                dur = (span_e - span_s) * wgt / total
-                out.append(Word(t, t + dur, tok))
-                t += dur
-        elif op == "insert":
-            toks = new_tokens[j1:j2]
-            if out:
-                last = out[-1]
-                out[-1] = Word(last.start, last.end, " ".join([last.text, *toks]))
+            out.extend(spread_words(" ".join(tokens[j:end]), original[i].start, original[stop - 1].end))
+        else:
+            # A missed word can occupy real speech between two reliable anchors.
+            left = out[-1].end if out else original[0].start
+            right = original[i].start if i < len(original) else original[-1].end
+            if speech is not None:
+                hits = [(max(s, left), min(e, right)) for s, e in speech if s < right and e > left]
+                left, right = (hits[0][0], hits[-1][1]) if hits else (left, left)
+            if right - left >= 0.06 * (end - j):
+                out.extend(spread_words(" ".join(tokens[j:end]), left, right))
+            elif out:
+                # No spare gap. Re-align just the neighbouring span, never join two
+                # words into one highlight or push every subsequent timestamp back.
+                prev = out.pop()
+                out.extend(spread_words(" ".join([prev.text, *tokens[j:end]]), prev.start, prev.end))
             else:
-                pending_prefix.extend(toks)
-        # "delete": the word is dropped from captions (timing of others unchanged)
-    if pending_prefix and out:
-        first = out[0]
-        out[0] = Word(first.start, first.end, " ".join([*pending_prefix, first.text]))
+                # The first matched word will be emitted by the next opcode.
+                first = original[0]
+                prefix = spread_words(" ".join(tokens[j:end + 1]), first.start, first.end)
+                if prefix:
+                    out.extend(prefix[:-1])
+                    original = [prefix[-1], *original[1:]]
     return out or list(original)
+
+
+def _forced_times(model: Any, audio: Any, words: list[Word], language: str) -> list[Word] | None:
+    """Align the supplied text with Whisper attention, without decoding a new transcript."""
+    from faster_whisper.audio import pad_or_trim
+    from faster_whisper.tokenizer import Tokenizer
+
+    start = max(0, round((words[0].start - 0.2) * SAMPLE_RATE))
+    stop = round((words[-1].end + 0.2) * SAMPLE_RATE)
+    clip = audio[start:stop]
+    if not 0.15 * SAMPLE_RATE <= len(clip) < 30 * SAMPLE_RATE:
+        return None
+    tokenizer = Tokenizer(model.hf_tokenizer, model.model.is_multilingual, task="transcribe", language=language)
+    tokens = tokenizer.encode(" " + " ".join(w.text for w in words))
+    if not tokens or len(tokens) > 420:
+        return None
+    features = model.feature_extractor(clip)
+    result = model.find_alignment(tokenizer, [tokens], model.encode(pad_or_trim(features)), features.shape[-1])[0]
+    # Punctuation and contractions can be returned as separate tokens. Group by
+    # the actual text, rejecting ambiguous output instead of shifting later words.
+    aligned: list[Word] = []
+    idx = 0
+    for word in words:
+        text = ""
+        first = idx
+        while idx < len(result) and text != word.text:
+            text += result[idx]["word"].strip()
+            idx += 1
+        if text != word.text:
+            return None
+        left = start / SAMPLE_RATE + float(result[first]["start"])
+        last = idx - 1
+        # Whisper often puts the following pause on a punctuation-only token.
+        while last > first and not _clean_token(result[last]["word"]):
+            last -= 1
+        right = start / SAMPLE_RATE + float(result[last]["end"])
+        aligned.append(Word(left, right, word.text))
+    return aligned
+
+
+def _refine_pauses(words: list[Word], env: Any) -> list[Word]:
+    """Find pauses inside an estimated run, including pauses assigned to punctuation."""
+    import numpy as np
+
+    result = list(words)
+    hop = ENERGY_HOP_SEC
+    for k in range(1, len(result)):
+        prev, cur = result[k - 1], result[k]
+        mid = (prev.end + cur.start) / 2
+        a = max(0, round(max(prev.start, mid - 0.5) / hop))
+        b = round(min(cur.end, mid + 0.5) / hop)
+        voiced = np.flatnonzero(env[a:b] > -45.0) + a
+        pauses = [((u + 1) * hop, v * hop) for u, v in zip(voiced, voiced[1:])
+                  if v - u > 10 and (u + 1) * hop > prev.start + 0.04 and v * hop < cur.end - 0.04]
+        if pauses:
+            end, start = min(pauses, key=lambda p: abs(sum(p) / 2 - mid))
+            if abs((end + start) / 2 - mid) < 0.35:
+                result[k - 1] = replace(prev, end=float(end))
+                result[k] = replace(cur, start=float(start))
+    for k, word in enumerate(result):
+        a = max(0, round(word.start / hop))
+        levels = env[a:round(word.end / hop)]
+        if len(levels) < 5:
+            continue
+        voiced = np.flatnonzero(levels > max(-60.0, float(np.max(levels)) - 28))
+        if len(voiced) >= 4:
+            result[k] = replace(word, start=max(word.start, (a + int(voiced[0])) * hop),
+                                end=min(word.end, (a + int(voiced[-1]) + 1) * hop))
+    return result
+
+
+def align_edited_words(
+    words: list[Word], raw_audio: Any, keep: list[tuple[float, float]],
+    settings: Settings, language: str | None,
+) -> list[Word]:
+    """Check estimated words against the retained audio, leaving timed neighbours fixed."""
+    import numpy as np
+
+    if not words or not any(w.estimated for w in words):
+        return words
+    audio = np.concatenate([raw_audio[round(s * SAMPLE_RATE):round(e * SAMPLE_RATE)] for s, e in keep])
+    env = energy_envelope_db(audio)
+    if not len(env):
+        return words
+    # Reuse a local model when available. Cloud-only installs must work offline
+    # here too, without downloading a second model or sending another request.
+    try:
+        model = _get_whisper_model(settings, local_only=True)
+    except Exception:
+        logger.info("No cached alignment model, refining caption estimates from the waveform.")
+        model = None
+    refined = list(words)
+    lang = fit_language(language, settings.ai.auto_languages) or settings.whisper_language or "en"
+    i = 0
+    while i < len(words):
+        if not words[i].estimated:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(words) and words[j].estimated and words[j].start - words[j - 1].end < 0.5:
+            j += 1
+        # Give Whisper the neighbours as context, but replace only the unknown interval.
+        left = max(0, i - 2)
+        right = min(len(words), j + 2)
+        if model is not None:
+            try:
+                aligned = _forced_times(model, audio, words[left:right], lang)
+                if aligned:
+                    block = [replace(w, start=max(words[i].start, w.start), end=min(words[j - 1].end, w.end))
+                             for w in aligned[i - left:j - left]]
+                    if all(w.end - w.start >= 0.04 for w in block):
+                        refined[i:j] = block
+            except Exception:
+                logger.warning("Local word alignment unavailable, using acoustic timing.", exc_info=True)
+                model = None
+        refined[i:j] = _refine_pauses(refined[i:j], env)
+        i = j
+    return refined
 
 
 # ---------------------------------------------------------------------------
@@ -2201,7 +2336,7 @@ def _audio_piece_parts(pieces: list[Piece]) -> tuple[list[str], list[str]]:
     labels: list[str] = []
     for i, p in enumerate(pieces):
         dur = p.end - p.start
-        chain = f"[0:a]atrim=start={p.start:.4f}:end={p.end:.4f},asetpts=PTS-STARTPTS"
+        chain = f"[0:a]atrim=start={p.start:.9f}:end={p.end:.9f},asetpts=PTS-STARTPTS"
         if p.fade_in:
             chain += f",afade=t=in:st=0:d={CUT_FADE_SEC}"
         if p.fade_out and dur > CUT_FADE_SEC * 2:
@@ -2304,7 +2439,7 @@ def build_filtergraph(
     audio_parts, audio_labels = _audio_piece_parts(pieces) if process_audio else ([], [])
 
     for i, p in enumerate(pieces):
-        parts.append(f"[0:v]trim=start={p.start:.4f}:end={p.end:.4f},setpts=PTS-STARTPTS[t{i}]")
+        parts.append(f"[0:v]trim=start={p.start:.9f}:end={p.end:.9f},setpts=PTS-STARTPTS[t{i}]")
         fit_out = f"[z{i}]" if p.zoom else f"[v{i}]"
         fit, (ox, oy) = _fit_chain(probe, w, h, f"[t{i}]", fit_out, str(i), p.center)
         parts.append(fit)
@@ -2314,21 +2449,23 @@ def build_filtergraph(
             x0, y0 = int(round(ox * (zw - w))), int(round(oy * (zh - h)))
             parts.append(f"[z{i}]scale={zw}:{zh},crop={w}:{h}:{x0}:{y0},setsar=1[v{i}]")
         concat_inputs.append(f"[v{i}]")
-        if process_audio:
-            parts.append(audio_parts[i])
-            concat_inputs.append(audio_labels[i])
 
     n = len(pieces)
+    # A joint concat pads each short audio segment to the last video frame.
+    # Keep the audio clock tied to the same cut intervals as remap_words.
+    parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0[vc]")
     if process_audio:
-        parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=1[vc][ac]")
-    else:
-        parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0[vc]")
+        parts.extend(audio_parts)
+        parts.append(f"{''.join(audio_labels)}concat=n={n}:v=0:a=1[ac]")
 
     video_chain: list[str] = []
     if options.color:
         video_chain.append("eq=contrast=1.06:saturation=1.18:brightness=0.01:gamma=0.98")
         video_chain.append("unsharp=5:5:0.35:5:5:0.0")
     if ass_name:
+        # concat emits microsecond PTS. Give libass rounded millisecond timestamps
+        # so 399.999... ms cannot defer a 400 ms color change by an entire frame.
+        video_chain.append("settb=1/1000")
         ass_opt = f"ass=filename='{_filter_path(ass_name)}'"
         if fonts_dir:
             ass_opt += f":fontsdir='{_filter_path(fonts_dir)}'"
@@ -2573,6 +2710,7 @@ class VideoEditor:
     async def _ai_edit(
         self, sentences: list[Sentence], language: str | None, *, cut: bool, fix: bool, hook: bool,
         audio_wav: Path | None = None, job_dir: Path | None = None, extras: dict | None = None,
+        speech: list[tuple[float, float]] | None = None,
     ) -> tuple[set[int], list[list[Word]], str | None, str | None]:
         """One AI request for cuts + subtitle fixes + hook, with local fallbacks.
 
@@ -2619,11 +2757,11 @@ class VideoEditor:
             else:
                 ws = list(sent.words)
                 if line is not None and i not in remove and line != sent.text:
-                    ws = apply_text_corrections(ws, line)
+                    ws = apply_text_corrections(ws, line, speech)
                 else:
                     lang = None  # text unchanged: nothing to convert
             if lang == "uz":  # Uzbek in Latin; Russian/Kazakh sentences keep Cyrillic
-                ws = [w if looks_russian(w.text) else Word(w.start, w.end, uz_cyr_to_lat(w.text)) for w in ws]
+                ws = [w if looks_russian(w.text) else replace(w, text=uz_cyr_to_lat(w.text)) for w in ws]
             fixed.append(ws)
         if filled:
             logger.info("Speech missed by recognition captioned from the audio check: %d stretch(es).", filled)
@@ -2742,7 +2880,7 @@ class VideoEditor:
                 try:
                     remove, fixed_words, title, post_caption = await self._ai_edit(
                         sentences, language, cut=want_cut, fix=want_fix, hook=options.hook,
-                        audio_wav=voice_wav if can_listen else None, job_dir=job_dir, extras=extras,
+                        audio_wav=voice_wav if can_listen else None, job_dir=job_dir, extras=extras, speech=speech,
                     )
                     emphasis = emphasis_words(extras.get("emphasis"))
                 except Exception:  # noqa: BLE001 - AI polish is optional: keep the video going
@@ -2773,7 +2911,9 @@ class VideoEditor:
                 if keep != [(0.0, probe.duration_sec)]:
                     keep = snap_to_frames(keep, probe.fps, probe.duration_sec) or [(0.0, probe.duration_sec)]
             source_words = all_words
-            words = remap_words(all_words, keep)
+            words = separate_word_times(remap_words(all_words, keep))
+            if want_fix and any(w.estimated for w in words):
+                words = await asyncio.to_thread(align_edited_words, words, audio, keep, self.settings, language)
         else:
             source_words = []
 

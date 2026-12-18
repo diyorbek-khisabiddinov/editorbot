@@ -216,7 +216,7 @@ class SoundTests(unittest.TestCase):
             probe=VideoProbe(5.0, 1080, 1920, True, 30.0), pieces=pieces, options=EditOptions(audio_mode="studio"),
             ass_name=None, fonts_dir=None, noise_floor_db=-45.0,
         )
-        self.assertIn("atrim=start=3.0000:end=5.0000", full)
+        self.assertIn("atrim=start=3.000000000:end=5.000000000", full)
         self.assertIn("arnndn=m=", full)
 
 
@@ -313,8 +313,13 @@ class CaptionFitTests(unittest.TestCase):
             path = Path(tmp) / "c.ass"
             write_ass_subtitles(cues, style, path)
             lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.startswith("Dialogue")]
-        self.assertNotRegex(lines[0], r"\\fs\d")
-        self.assertRegex(lines[1], r"\\fs\d")
+        self.assertTrue(any("SALOM" in ln for ln in lines))
+        self.assertTrue(any("ДОСТОПРИМЕЧАТЕЛЬНОСТИ" in ln for ln in lines))
+        for line in lines:
+            if "SALOM" in line:
+                self.assertNotRegex(line, r"\\fs\d")
+            else:
+                self.assertRegex(line, r"\\fs\d")
 
     def test_captions_lead_the_voice_without_overlapping(self) -> None:
         words = [Word(1.0, 1.4, "Hello."), Word(1.42, 1.8, "World."), Word(3.0, 3.4, "Again.")]

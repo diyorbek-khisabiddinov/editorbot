@@ -170,9 +170,8 @@ def render_panel(token: str, item: PendingSelection, *, has_ai: bool) -> tuple[s
             return [nav(f"pick:{field}", f"{t(lang, f'f.{field}')}: {value}")]
 
         rows.append(field_btn("captions"))
-        if CAPTION_STYLES[opts.captions].mode in ("karaoke", "word"):  # pill too (mode karaoke)
-            rows.append(field_btn("highlight"))
         if opts.captions != "none":
+            rows.append(field_btn("highlight"))
             rows.append(field_btn("position"))
         rows.append(field_btn("cut"))
         rows.append(field_btn("audio_mode"))

@@ -226,8 +226,9 @@ class CaptionTests(unittest.TestCase):
         self.assertIn("\\{BIG\\}", content)  # escaped + uppercase
         self.assertIn("\\1c&H00E5FF&", content)  # highlight colour
         self.assertIn(",Title,", content)
-        # one event per active word (3) on each of its two lines
-        self.assertEqual(content.count(",Default,"), 6)
+        # Only the line containing the active word gets an accent. Gaps stay neutral.
+        self.assertEqual(content.count("\\1c&H00E5FF&"), 3)
+        self.assertEqual(content.count(",Default,"), 12)  # 3 words + 3 gaps, 2 lines each
 
     def test_srt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -255,7 +256,8 @@ class RenderGraphTests(unittest.TestCase):
         )
         self.assertIn("boxblur", fg)
         self.assertIn("setsar=1[v1]", fg)
-        self.assertIn("concat=n=2:v=1:a=1", fg)
+        self.assertIn("concat=n=2:v=1:a=0", fg)
+        self.assertIn("concat=n=2:v=0:a=1", fg)
         self.assertIn("afade=t=in", fg)
         self.assertIn("fontsdir='../fonts'", fg)
         self.assertIn("aresample=48000", fg)

@@ -5,7 +5,7 @@ Every string lives in `_T` as a tuple ordered like `LANGS`. Use `t(lang, key, **
 
 from __future__ import annotations
 
-from styles import CAPTION_STYLES, EditOptions
+from styles import EditOptions
 
 LANGS: tuple[str, ...] = ("uz", "ru", "kk", "en")
 DEFAULT_LANG = "uz"
@@ -967,7 +967,7 @@ def settings_block(opts: EditOptions, lang: str | None) -> str:
     """Multi-line, human-readable list of the current options."""
     lines = [t(lang, "panel.current")]
     cap = option_title(lang, "captions", opts.captions)
-    if CAPTION_STYLES[opts.captions].mode in ("karaoke", "word"):
+    if opts.captions != "none":
         cap += f" ({option_title(lang, 'highlight', opts.highlight)})"
     lines.append(f"{t(lang, 'f.captions')}: {cap}")
     lines.append(f"{t(lang, 'f.cut')}: {option_title(lang, 'cut', opts.cut)}")

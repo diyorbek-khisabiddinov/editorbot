@@ -44,22 +44,22 @@ switching styles. Existing users who disabled Clean audio start in Original.
 - Captions step off the speaker's face: the face the framing step already found (no extra detection, no AI)
   marks forehead-to-chin, and a caption that would cover it moves just under the chin or above the head,
   still inside the safe zone. Short phrases get slightly bigger letters, long ones shrink only as needed.
-- The colored key word is picked by the same AI request that writes the hook, from the transcript text only
-  (a few extra tokens, no frames); only words that really are in the text count. With no AI, a word with a
-  number is colored.
+- Every subtitle style highlights the current word in your chosen color. The highlight clears
+  during pauses, even while the phrase remains visible. AI keyword selection applies to the cover.
 - Cover (oblojka): the sharpest of ~8 frames from the steadiest part of the video, framed and graded like
   the video, with the hook in big letters (one word in the accent colour) inside the middle 3:4 that
   Instagram's profile grid shows. Sent as a photo after the video; also used as the video's preview.
   Costs one short FFmpeg run (2 seconds of the source decoded). Turn off with the "Cover" setting.
 - Ready post text (hook line, 1-2 sentences, call to action, 5-8 hashtags) comes as one block with
   Telegram's Copy button.
-- Long words and lines are shrunk to fit the frame instead of running off the edge; captions appear 50 ms
-  before the word is heard, as the eye expects.
+- Long words and lines shrink to fit the frame. A phrase can appear up to 50 ms early in the
+  base color. The accent starts at the word timestamp.
 - `STT_VOCABULARY`: your own names and brands, passed to speech-to-text and to the subtitle check so they
   are spelled the same way every time.
 - Whisper hallucination filter ("Субтитры сделал…", "thanks for watching"), Uzbek Cyrillic → Latin.
-- With an AI provider key: cloud `whisper-large-v3` transcription and LLM spelling/punctuation fixes, aligned back
-  onto word timings with difflib so the text never drifts.
+- One-to-one spelling corrections retain the original word times. For added or split words the bot
+  checks the edited audio using the locally cached `WHISPER_MODEL` and the waveform. Without a cached
+  model it estimates their timing from neighbouring words and pauses. No extra cloud call is needed.
 - Optional `.srt` export and AI hook title + ready-to-post caption. Multi-line hook titles and boxed
   captions get one even background box (libass >= 0.17; older libass draws an outline instead).
 
