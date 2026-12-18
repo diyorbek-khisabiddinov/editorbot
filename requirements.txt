@@ -7,6 +7,8 @@ onnxruntime>=1.16
 python-dotenv>=1.0.1,<2.0.0
 # Trust the PC's own certificates (Windows store), so university/office networks work.
 truststore>=0.10.0; python_version >= "3.10"
+# /update runs the TLS tests with a temporary localhost certificate.
+trustme>=1.2,<2
 # Link downloads (Instagram, TikTok, YouTube...). curl-cffi lets it look like a real browser.
 # Sites change often: update with `python -m pip install -U "yt-dlp[default,curl-cffi]"` or /ytdlp update.
 yt-dlp[default,curl-cffi]>=2026.12.12

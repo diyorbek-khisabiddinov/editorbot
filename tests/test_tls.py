@@ -1,6 +1,6 @@
 """Certificates: the PC's own store, CA_BUNDLE, and clear errors on networks that re-sign traffic.
 
-A real HTTPS server runs on 127.0.0.1 with a certificate from a test root (tests/tls/), the way a
+A real HTTPS server runs on 127.0.0.1 with a certificate from a temporary test root, the way a
 university network re-signs traffic. Without trusting that root the call must fail; with it in
 CA_BUNDLE the call must work. Verification is never switched off.
 """
@@ -17,16 +17,19 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
+
+import trustme
 
 import net_tls
 from ai_router import AiRouter, AiSettings, HttpResponse, HttpxTransport
 from key_manager import RetryableKeyError
 
-TLS_DIR = Path(__file__).parent / "tls"
-CA_PEM = TLS_DIR / "ca.pem"
-CA_DER = TLS_DIR / "ca.cer"
+CA_PEM: Path
+CA_DER: Path
+SERVER_CERT: Path
 
 try:
     import truststore  # noqa: F401
@@ -34,6 +37,24 @@ try:
     HAVE_TRUSTSTORE = True
 except ImportError:  # pragma: no cover - Python < 3.10 or not installed
     HAVE_TRUSTSTORE = False
+
+
+def setUpModule() -> None:
+    """Use a fresh, short-lived certificate so macOS accepts its validity period."""
+    global CA_PEM, CA_DER, SERVER_CERT
+    tmp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(tmp.cleanup)
+    root = Path(tmp.name)
+    CA_PEM, CA_DER, SERVER_CERT = root / "ca.pem", root / "ca.cer", root / "server.pem"
+    ca = trustme.CA()
+    now = datetime.now(timezone.utc)
+    server = ca.issue_cert(
+        "localhost", "127.0.0.1",
+        not_before=now - timedelta(minutes=5), not_after=now + timedelta(days=1),
+    )
+    ca.cert_pem.write_to_path(CA_PEM)
+    CA_DER.write_bytes(ssl.PEM_cert_to_DER_cert(CA_PEM.read_text(encoding="ascii")))
+    server.private_key_and_cert_chain_pem.write_to_path(SERVER_CERT)
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -54,7 +75,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 def https_server() -> Iterator[tuple[str, list[int]]]:
     """An HTTPS server on 127.0.0.1 signed by the test root. Yields (url, [handshakes])."""
     ctx = net_tls._ORIGINAL_SSL_CONTEXT(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(TLS_DIR / "server.pem", TLS_DIR / "server.key")
+    ctx.load_cert_chain(SERVER_CERT)
     handshakes = [0]
 
     class Server(http.server.ThreadingHTTPServer):

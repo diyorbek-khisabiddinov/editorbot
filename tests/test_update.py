@@ -543,6 +543,14 @@ class RouterTests(unittest.TestCase):
             supervised=lambda: supervised, state_file=self.state,
         )
 
+    def test_version_reports_launch_status(self) -> None:
+        for supervised, status in ((True, "ha"), (False, "yo'q (/update qayta yoqa olmaydi)")):
+            with self.subTest(supervised=supervised):
+                message = FakeMessage()
+                router = self.router(FakeGit(), FakeWorker(), supervised=supervised)
+                arun(handler(router, "message")(message))
+                self.assertIn(f"start.bat/start.sh orqali: {status}", message.texts[-1])
+
     def test_update_button_waits_for_job_then_exits(self) -> None:
         git, worker = FakeGit(), FakeWorker(busy=True)
         cb = FakeCallback(f"UPD:go:{NEW}")

@@ -156,9 +156,10 @@ def create_update_router(
         except UpdateError as exc:
             text = f"🤖 Versiya noma'lum: {_e(exc.detail)}"
         up = int(time.time() - started_at)
+        launch_status = "ha" if supervised() else "yo'q (/update qayta yoqa olmaydi)"
         text += (
             f"\n🐍 Python {platform.python_version()} · ishlayapti {up // 3600} soat {up % 3600 // 60} daqiqa"
-            f"\n🔁 start.bat/start.sh orqali: {'ha' if supervised() else "yo'q (/update qayta yoqa olmaydi)"}"
+            f"\n🔁 start.bat/start.sh orqali: {launch_status}"
         )
         if net_tls.LAST_STATUS is not None:
             text += f"\n🔒 Sertifikatlar: {_e(net_tls.LAST_STATUS.describe())}"
