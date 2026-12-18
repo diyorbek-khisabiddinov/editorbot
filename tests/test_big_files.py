@@ -199,6 +199,7 @@ class LocalServerProcessTests(unittest.TestCase):
             started: list[bool] = []
             with mock.patch.object(bot_api_server, "merged_env", return_value={"TELEGRAM_API_ID": "5", "TELEGRAM_API_HASH": "h"}), \
                     mock.patch.object(bot_api_server, "find_binary", return_value=Path(sys.executable)), \
+                    mock.patch.object(bot_api_server, "port_in_use", return_value=False), \
                     mock.patch.object(bot_api_server.LocalServer, "start", lambda self: started.append(True)):
                 env: dict[str, str] = {}
                 server = bot_api_server.start_if_configured(root, env, log=lambda m: None)
