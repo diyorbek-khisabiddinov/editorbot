@@ -1992,6 +1992,16 @@ VOICE_EQ = "equalizer=f=250:t=q:w=1.1:g=-2,equalizer=f=3300:t=q:w=1.3:g=2,treble
 # For recognition only (never heard by viewers): rumble cut, quiet speech evened out.
 RECOGNITION_FILTER = "highpass=f=70,dynaudnorm=f=250:g=15:p=0.9:m=5:s=0"
 START_FADE = "afade=t=in:d=0.03"
+# Pauses between words: after levelling and compression the room noise sits only ~20 dB under
+# the voice and is heard as hiss. A soft downward expander brings anything 16 dB under the
+# measured speech level down by up to 20 dB; words open it in 5 ms and it holds 200 ms, so
+# word endings and breaths are kept.
+EXPANDER_BELOW_DB = 16.0
+EXPANDER = "agate=threshold={th:.6f}:ratio=3:range=0.1:attack=5:release=200:knee=3:detection=rms"
+
+
+def expander_filter(speech_lufs: float) -> str:
+    return EXPANDER.format(th=10 ** ((speech_lufs - EXPANDER_BELOW_DB) / 20))
 LOUDNESS_I = -14.0
 # The limiter runs at 4x the sample rate so it also catches peaks between samples (true
 # peaks) that would otherwise clip after AAC encoding; -2 dBFS leaves room for the codec.
@@ -2022,13 +2032,14 @@ def filter_usable(name: str) -> bool:
 def _filter_tests(rnn_model: Path | None) -> dict[str, str]:
     tests = {
         "highpass": HIGHPASS,
-        "afftdn": "afftdn=nf=-40:nr=14:tn=1",
+        "afftdn": "afftdn=nf=-40:nr=14",
         "dynaudnorm": SPEECH_LEVELLER,
         "acompressor": COMPRESSOR,
         "deesser": DE_ESSER,
         "loudnorm": f"loudnorm={LOUDNESS_TARGET}:LRA=9",
         "voice_eq": VOICE_EQ,
         "alimiter": f"volume=3dB,{PEAK_LIMIT}",
+        "agate": expander_filter(-20.0),
     }
     if rnn_model is not None:
         tests["arnndn"] = f"aresample=48000,arnndn=m='{_filter_path(str(rnn_model))}':mix=0.95"
@@ -2092,14 +2103,22 @@ def denoise_filter(noise_floor_db: float | None, rnn_model: Any = _AUTO_MODEL) -
         floor = -45.0 if noise_floor_db is None else noise_floor_db
         mix = 0.9 if floor < -50 else 0.95 if floor < -40 else 1.0
         # RNNoise works on 48 kHz frames; phone audio is often 44.1 kHz.
-        return f"aresample=48000,arnndn=m='{_filter_path(str(model))}':mix={mix:g}"
+        rnn = f"aresample=48000,arnndn=m='{_filter_path(str(model))}':mix={mix:g}"
+        # A light FFT pass after it takes the steady hiss RNNoise leaves (fan, mic hiss):
+        # ~10 dB more quiet between words, voice level unchanged; nr kept low so it adds no
+        # "underwater" artefacts.
+        if filter_usable("afftdn"):
+            rnn += f",afftdn=nf={min(-20.0, max(-80.0, floor + 2.0)):.0f}:nr=10"
+        return rnn
     if not filter_usable("afftdn"):
         return None
+    # The FFT denoiser's own noise-floor scale sits ~12 dB over the floor measured from the
+    # speech map. No noise tracking (tn): in FFmpeg 5+ it leaves the noise almost untouched.
     if noise_floor_db is None:
-        return "afftdn=nf=-28:tn=1"
-    nf = min(-20.0, max(-60.0, noise_floor_db))
-    nr = 10 if noise_floor_db < -50 else 14 if noise_floor_db < -40 else 20
-    return f"afftdn=nf={nf:.0f}:nr={nr}:tn=1"
+        return "afftdn=nf=-36:nr=16"
+    nf = min(-20.0, max(-80.0, noise_floor_db + 12.0))
+    nr = 12 if noise_floor_db < -55 else 16 if noise_floor_db < -45 else 20
+    return f"afftdn=nf={nf:.0f}:nr={nr}"
 
 
 def audio_post_chain(
@@ -2144,6 +2163,8 @@ def audio_post_chain(
         # Compression lifts harsh "s"/"sh"; tame them gently.
         if filter_usable("deesser"):
             chain.append(DE_ESSER)
+    if options.audio_fix and loudness and not measure and level == "full" and filter_usable("agate"):
+        chain.append(expander_filter(loudness["input_i"]))
     if normalize and loudness and not measure and level == "full" and filter_usable("alimiter"):
         gain = min(MAX_GAIN_DB, LOUDNESS_I - loudness["input_i"])
         chain.append(f"volume={gain:.2f}dB,{PEAK_LIMIT}")
