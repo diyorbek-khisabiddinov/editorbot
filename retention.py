@@ -137,11 +137,15 @@ def off_keyboard(lang: str) -> InlineKeyboardMarkup:
     )
 
 
-def after_video_keyboard(lang: str, job_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
+def after_video_keyboard(lang: str, job_id: int, *, editable: bool = False) -> InlineKeyboardMarkup:
+    rows = []
+    if editable:
+        rows.append([InlineKeyboardButton(text=t(lang, "subedit.open"), callback_data=f"subedit:{job_id}")])
+    rows.append([
         InlineKeyboardButton(text=t(lang, "btn.reedit"), callback_data=f"{REEDIT_PREFIX}{job_id}"),
         InlineKeyboardButton(text=t(lang, "btn.invite"), callback_data=INVITE_CALLBACK),
-    ]])
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def invite_link(bot_username: str, user_id: int) -> str:

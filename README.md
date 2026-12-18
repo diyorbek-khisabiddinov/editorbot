@@ -63,6 +63,20 @@ switching styles. Existing users who disabled Clean audio start in Original.
 - Optional `.srt` export and AI hook title + ready-to-post caption. Multi-line hook titles and boxed
   captions get one even background box (libass >= 0.17; older libass draws an outline instead).
 
+**Correcting a finished video**
+
+Under a newly captioned video, tap **✏️ Subtitrni tuzatish**, select a numbered passage by
+timestamp and reply with its complete replacement (up to 20 words, 240 characters).
+Correct more passages or restore individual originals, then tap **🎬 Videoni yangilash**.
+One render counts toward the usual limits. The bot reuses the original upload, cuts, framing
+and word timestamps. It estimates timings for inserted or split words and updates the optional SRT.
+The draft expires after 30 minutes of inactivity or a restart. Submitted edits survive restarts.
+
+With `AFTER_VIDEO_BUTTONS=1`, the owner can edit for seven days in the original chat.
+SQLite stores the timed text and render plan with the job. Expired plans are cleared on startup
+and job completion. Large link videos that require a local copy can be edited while that copy
+is available (six hours from download).
+
 **Bot**
 - Uzbek UI with one settings panel per video: 6 presets, captions, highlight colour, position, cut level,
   9:16 / 4:5 / 1:1, language, toggles. Choices are remembered per user (`/settings`).
@@ -96,7 +110,7 @@ Anyone else who types `/stats`, `/fails`, `/users`, `/ai`, `/update`, `/restart`
 
 Set `STATS_DAILY_HOUR=21` to also get a short summary every day at 21:00.
 Telegram user ids, @usernames and first/last names, command names and message types are
-stored (no texts or files). Users who wrote before this update get their names the next time
+stored for statistics. Users who wrote before this update get their names the next time
 they write, or when an admin opens `/users` (the bot asks Telegram for them);
 the user count includes everyone who used the bot before, while commands and other
 messages are counted from the update that added this. Events older than 6 months are dropped.

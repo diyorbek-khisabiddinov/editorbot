@@ -15,6 +15,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from sqlite3 import Row
 from types import SimpleNamespace
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
@@ -29,8 +30,8 @@ from aiogram.types import (
 )
 
 from config import Settings, load_settings, setup_logging
-from db import EnqueueCheck, JobDatabase
-from editor import VideoEditor, cleanup_stale_tmp, probe_audio_filters
+from db import CAPTION_TTL_SEC, EnqueueCheck, JobDatabase
+from editor import CaptionPlan, VideoEditor, cleanup_stale_tmp, probe_audio_filters
 from i18n import (
     LANG_NAMES,
     LANGS,
@@ -72,7 +73,8 @@ from styles import (
     get_preset,
 )
 from worker import JobWorker
-from downloader import LinkDownloader, cleanup_stale_link_dirs, find_kept
+from downloader import LinkDownloader, cleanup_stale_link_dirs, find_kept, find_link
+from subtitle_edit import MAX_CHARS, MAX_WORDS, SubtitleDraft
 from link_bot import EDIT_CALLBACK, create_link_router, link_report, ytdlp_maintenance
 from update_bot import create_update_router, report_last_run
 from retention import (
@@ -475,10 +477,14 @@ def create_router(
     """Create the main aiogram Router with command, video, and callback handlers."""
     router = Router()
 
+    drafts: dict[tuple[int, int], SubtitleDraft] = {}
+
     def _prune_pending() -> None:
         cutoff = time.monotonic() - PENDING_TTL_SEC
         for k in [k for k, v in pending.items() if v.created_at < cutoff]:
             pending.pop(k, None)
+        for key in [k for k, draft in drafts.items() if draft.updated < cutoff]:
+            drafts.pop(key, None)
 
     async def _lang(user: User | None) -> str:
         if user is None:
@@ -489,7 +495,9 @@ def create_router(
         raw = await db.get_user_prefs(user_id)
         return EditOptions.from_json(raw) if raw else get_preset("reels_dynamic").options
 
-    async def _enqueue(item: PendingSelection, status_message_id: int) -> tuple[int, int]:
+    async def _enqueue(
+        item: PendingSelection, status_message_id: int, plan: CaptionPlan | None = None,
+    ) -> tuple[int, int]:
         assert item.file_id is not None
         return await db.enqueue_job(
             user_id=item.user_id,
@@ -502,6 +510,7 @@ def create_router(
             status_message_id=status_message_id,
             options_json=item.options.to_json(),
             media_kind=item.media_kind,
+            caption_plan_json=plan.to_json() if plan else None,
         )
 
     def _welcome(lang: str) -> str:
@@ -597,9 +606,11 @@ def create_router(
         if message.from_user is None:
             return
         lang = await _lang(message.from_user)
+        _prune_pending()
+        draft = drafts.pop((message.chat.id, message.from_user.id), None)
         rows = await db.cancel_pending_jobs(message.from_user.id)
         if not rows:
-            await message.answer(t(lang, "cancel.none"))
+            await message.answer(t(lang, "cancelled" if draft is not None else "cancel.none"))
             return
         for job_id, chat_id, status_id in rows:
             if status_id:
@@ -895,6 +906,14 @@ def create_router(
                 )
             return
 
+        await _queue_panel(callback, item, token=token)
+
+    async def _queue_panel(
+        callback: CallbackQuery, item: PendingSelection, *,
+        token: str | None = None, plan: CaptionPlan | None = None,
+    ) -> None:
+        assert callback.message is not None
+        lang = item.lang
         check = await db.check_enqueue_allowed(
             item.user_id,
             max_queue_size=settings.max_queue_size,
@@ -909,8 +928,12 @@ def create_router(
             await callback.answer(_format_rejection(check, settings, lang), show_alert=True)
             return
 
-        pending.pop(token, None)
-        job_id, position = await _enqueue(item, callback.message.message_id)
+        if token is not None and pending.pop(token, None) is None:
+            await callback.answer(t(lang, "err.expired"), show_alert=True)
+            return
+        job_id, position = await _enqueue(item, callback.message.message_id, plan)
+        if plan is not None:
+            drafts.pop((item.chat_id, item.user_id), None)
         bonus_line = await _spend_bonus(check, item.user_id, lang)
         await callback.answer(t(lang, "queued.toast"))
         with contextlib.suppress(Exception):
@@ -919,6 +942,129 @@ def create_router(
                 + bonus_line,
                 parse_mode="HTML",
             )
+
+    async def _editable_job(callback: CallbackQuery, job_id: int, lang: str) -> Row | None:
+        job = await db.get_job_for_user(job_id, callback.from_user.id)
+        msg = callback.message
+        if job is None or not isinstance(msg, Message) or job["chat_id"] != msg.chat.id:
+            await callback.answer(t(lang, "err.not_yours"), show_alert=True)
+            return None
+        expired = (job["finished_at"] or 0) < time.time() - CAPTION_TTL_SEC
+        needs_local_file = job["file_size_bytes"] > settings.max_file_bytes
+        if not job["caption_plan"] or expired or (
+            needs_local_file and not find_kept(settings.tmp_dir, job["file_unique_id"])
+        ):
+            await callback.answer(t(lang, "subedit.unavailable"), show_alert=True)
+            return None
+        return job
+
+    @router.callback_query(F.data.startswith("subedit:"))
+    async def open_subtitles(callback: CallbackQuery) -> None:
+        user, msg = callback.from_user, callback.message
+        lang = await _lang(user)
+        raw = (callback.data or "").partition(":")[2]
+        job_id = int(raw) if raw.isdecimal() and len(raw) <= 18 else 0
+        job = await _editable_job(callback, job_id, lang)
+        if job is None or not isinstance(msg, Message):
+            return
+        _prune_pending()
+        key = (msg.chat.id, user.id)
+        current = drafts.get(key)
+        if current and current.busy:
+            await callback.answer()
+            return
+        draft = SubtitleDraft(job["id"], CaptionPlan.from_json(job["caption_plan"]), lang)
+        if current and current.job_id == draft.job_id:
+            draft.changes = current.changes.copy()
+            draft.page = current.page
+        await callback.answer()
+        text, markup = draft.panel()
+        panel = await msg.reply(text, parse_mode="HTML", reply_markup=markup)
+        draft.message_id = panel.message_id
+        drafts[key] = draft
+
+    async def _submit_subtitles(callback: CallbackQuery, draft: SubtitleDraft) -> None:
+        job = await _editable_job(callback, draft.job_id, draft.lang)
+        if job is None:
+            return
+        item = PendingSelection(
+            user_id=job["user_id"], chat_id=job["chat_id"], file_id=job["file_id"],
+            file_unique_id=job["file_unique_id"], file_size_bytes=job["file_size_bytes"],
+            duration_sec=job["duration_sec"], created_at=time.monotonic(),
+            options=EditOptions.from_json(job["options"]), lang=draft.lang, media_kind=job["media_kind"],
+        )
+        await _queue_panel(callback, item, plan=draft.corrected_plan())
+
+    @router.callback_query(F.data.startswith("sd:"))
+    async def subtitle_action(callback: CallbackQuery) -> None:
+        msg = callback.message
+        if not isinstance(msg, Message):
+            await callback.answer()
+            return
+        _prune_pending()
+        key = (msg.chat.id, callback.from_user.id)
+        draft = drafts.get(key)
+        token, _, action = (callback.data or "")[3:].partition(":")
+        if not draft or token != draft.token or msg.message_id != draft.message_id:
+            await callback.answer(t(await _lang(callback.from_user), "subedit.expired"), show_alert=True)
+            return
+        if draft.busy:
+            await callback.answer()
+            return
+        draft.updated = time.monotonic()
+        draft.busy = True
+        try:
+            if action == "render" and draft.changes and draft.selected is None:
+                await _submit_subtitles(callback, draft)
+                return
+            await callback.answer()
+            if action == "cancel":
+                drafts.pop(key, None)
+                await msg.edit_text(t(draft.lang, "cancelled"))
+                return
+            updated = draft.next_panel()
+            if updated.navigate(action):
+                text, markup = updated.panel()
+                await msg.edit_text(text, parse_mode="HTML", reply_markup=markup)
+                if drafts.get(key) is draft:
+                    drafts[key] = updated
+        finally:
+            draft.busy = False
+
+    async def _awaiting_subtitle(message: Message) -> bool:
+        if not message.from_user or not message.text or message.text.startswith("/"):
+            return False
+        draft = drafts.get((message.chat.id, message.from_user.id))
+        if not draft or draft.selected is None or draft.busy:
+            return False
+        if message.reply_to_message:
+            return message.reply_to_message.message_id == draft.message_id
+        return message.chat.type == "private" and not find_link(message.text).any_url
+
+    @router.message(_awaiting_subtitle)
+    async def subtitle_text(message: Message) -> None:
+        assert message.from_user and message.text
+        key = (message.chat.id, message.from_user.id)
+        draft = drafts.get(key)
+        if not draft or time.monotonic() - draft.updated > PENDING_TTL_SEC:
+            drafts.pop(key, None)
+            await message.answer(t(await _lang(message.from_user), "subedit.expired"))
+            return
+        updated = draft.next_panel()
+        if not updated.correct(message.text):
+            await message.answer(t(draft.lang, "subedit.invalid", words=MAX_WORDS, chars=MAX_CHARS))
+            return
+        draft.busy = True
+        try:
+            text, markup = updated.panel()
+            panel = await message.answer(text, parse_mode="HTML", reply_markup=markup)
+            updated.message_id = panel.message_id
+            if drafts.get(key) is draft:
+                drafts[key] = updated
+            with contextlib.suppress(Exception):
+                await message.bot.edit_message_reply_markup(chat_id=message.chat.id, message_id=draft.message_id)
+        finally:
+            draft.busy = False
 
     return router
 

@@ -30,7 +30,7 @@ import shutil
 import subprocess
 import wave
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +97,36 @@ class Piece:
     face_h: float | None = None  # speaker's face height, share of the source frame height
 
 
+@dataclass(frozen=True)
+class CaptionPlan:
+    """The final timeline, in output time for words and source time for video pieces."""
+
+    words: list[Word]
+    pieces: list[Piece]
+    duration: float
+    cut_count: int
+    removed_sentences: int
+    language: str | None
+    title: str | None
+    emphasis: list[str] | None
+    noise_floor_db: float | None
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self), ensure_ascii=False, separators=(",", ":"))
+
+    @classmethod
+    def from_json(cls, raw: str) -> CaptionPlan:
+        data = json.loads(raw)
+        data["words"] = [Word(**word) for word in data["words"]]
+        pieces = []
+        for piece in data["pieces"]:
+            if piece.get("center") is not None:
+                piece["center"] = tuple(piece["center"])
+            pieces.append(Piece(**piece))
+        data["pieces"] = pieces
+        return cls(**data)
+
+
 @dataclass
 class EditResult:
     """Outcome of editing a single video job."""
@@ -115,6 +145,7 @@ class EditResult:
     removed_sentences: int = 0
     cover_path: Path | None = None  # full-size cover picture (sent as a photo when asked)
     thumb_path: Path | None = None  # small preview Telegram shows before the video plays
+    caption_plan: CaptionPlan | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -2522,6 +2553,7 @@ class VideoEditor:
         job_dir: Path,
         options: EditOptions,
         progress: ProgressCallback | None = None,
+        caption_plan: CaptionPlan | None = None,
     ) -> EditResult:
         """Process a video end-to-end inside `job_dir`, bounded by a duration-scaled timeout."""
         probe = await probe_video(input_path, self.settings.ffprobe_bin)
@@ -2532,6 +2564,7 @@ class VideoEditor:
                 job_dir=job_dir.resolve(),
                 options=options.normalized(),
                 progress=progress,
+                caption_plan=caption_plan,
             ),
             timeout=self.settings.timeout_for(probe.duration_sec),
         )
@@ -2777,6 +2810,7 @@ class VideoEditor:
         job_dir: Path,
         options: EditOptions,
         progress: ProgressCallback | None,
+        caption_plan: CaptionPlan | None = None,
     ) -> EditResult:
         probe = await probe_video(input_path, self.settings.ffprobe_bin)
         if probe.duration_sec <= 0:
@@ -2784,6 +2818,12 @@ class VideoEditor:
         if probe.duration_sec > self.settings.duration_limit_with_grace:
             raise ValueError(
                 f"Video duration {probe.duration_sec:.1f}s exceeds limit of {self.settings.max_duration_sec}s."
+            )
+
+        if caption_plan is not None:
+            return await self._finish_edit(
+                job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, options=options,
+                plan=caption_plan, notes=[], progress=progress, correction=True,
             )
 
         style = options.caption_style
@@ -2919,27 +2959,42 @@ class VideoEditor:
 
         edited_duration = sum(e - s for s, e in keep)
 
-        cues = build_cues(words, style, edited_duration)
-
-        # The hook is on by default; with no AI key it is simply skipped (the startup check
-        # already tells the admin which keys are missing), so no note on every video.
-
-        w, h = options.frame_size
-        srt_path: Path | None = None
-        if options.srt and words:
-            srt_path = job_dir / f"subtitles_{job_id}.srt"
-            write_srt(build_cues(words, CaptionStyleForSrt, edited_duration), srt_path)
-
         pieces = plan_pieces(keep, source_words, zoom=options.zoom, fps=probe.fps)
-        avoid: list[FaceZone] = []
         if self._framing_matters(probe, options):
             track = await detect_face_track(input_path, probe, self.settings.ffmpeg_bin)
             if track:
                 pieces = [replace(p, center=subject_center(track, p.start, p.end),
                                   face_h=subject_size(track, p.start, p.end)) for p in pieces]
-                avoid = face_zones(pieces, probe, w, h)
                 logger.info("job_id=%d face tracked: %d samples, centre=%s", job_id, len(track),
                             tuple(round(v, 2) for v in subject_center(track) or ()))
+
+        plan = CaptionPlan(
+            words=words, pieces=pieces, duration=edited_duration, cut_count=max(0, len(keep) - 1),
+            removed_sentences=removed_sentences, language=language, title=title,
+            emphasis=sorted(emphasis) if emphasis is not None else None, noise_floor_db=noise_floor_db,
+        )
+        return await self._finish_edit(
+            job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, options=options,
+            plan=plan, notes=notes, progress=progress, post_caption=post_caption,
+        )
+
+    async def _finish_edit(
+        self, *, job_id: int, input_path: Path, job_dir: Path, probe: VideoProbe,
+        options: EditOptions, plan: CaptionPlan, notes: list[str], progress: ProgressCallback | None,
+        post_caption: str | None = None, correction: bool = False,
+    ) -> EditResult:
+        style = options.caption_style
+        edited_duration = plan.duration
+        pieces = plan.pieces
+        title = plan.title
+        emphasis = set(plan.emphasis) if plan.emphasis is not None else None
+        w, h = options.frame_size
+        avoid = face_zones(pieces, probe, w, h)
+        cues = build_cues(plan.words, style, edited_duration)
+        srt_path: Path | None = None
+        if options.srt and plan.words:
+            srt_path = job_dir / f"subtitles_{job_id}.srt"
+            write_srt(build_cues(plan.words, CaptionStyleForSrt, edited_duration), srt_path)
 
         # Captions are written after face tracking, so they can step off the speaker's face.
         ass_name: str | None = None
@@ -2960,32 +3015,37 @@ class VideoEditor:
         output_path, render_notes = await self._render(
             job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
             options=options, ass_name=ass_name, duration=edited_duration,
-            noise_floor_db=noise_floor_db, progress=progress,
+            noise_floor_db=plan.noise_floor_db, progress=progress,
+            require_captions=correction and style.mode != "none",
         )
         notes += render_notes
+        editable = bool(cues) and (
+            options.srt or (style.mode != "none" and "note.no_burned_captions" not in notes)
+        )
         cover_path, thumb_path = await self._make_cover(
             job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
             options=options, title=title, duration=probe.duration_sec, emphasis=emphasis,
         )
 
         logger.info(
-            "job_id=%d rendered: %.1fs -> %.1fs pieces=%d cuts=%d retakes=%d cues=%d lang=%s backend=%s",
-            job_id, probe.duration_sec, edited_duration, len(pieces), max(0, len(keep) - 1),
-            removed_sentences, len(cues), language, transcript.backend if transcript else "-",
+            "job_id=%d rendered: %.1fs -> %.1fs pieces=%d cuts=%d retakes=%d cues=%d lang=%s correction=%s",
+            job_id, probe.duration_sec, edited_duration, len(pieces), plan.cut_count,
+            plan.removed_sentences, len(cues), plan.language, correction,
         )
         return EditResult(
             output_path=output_path,
             original_duration_sec=probe.duration_sec,
             edited_duration_sec=edited_duration,
             subtitle_count=len(cues) if style.mode != "none" else 0,
-            cut_count=max(0, len(keep) - 1),
+            cut_count=plan.cut_count,
             width=w,
             height=h,
-            language=language,
+            language=plan.language,
             srt_path=srt_path,
             post_caption=post_caption,
             notes=notes,
-            removed_sentences=removed_sentences,
+            removed_sentences=plan.removed_sentences,
+            caption_plan=replace(plan, words=[word for cue in cues for word in cue.words]) if editable else None,
             cover_path=cover_path if options.cover else None,
             thumb_path=thumb_path,
         )
@@ -3093,6 +3153,7 @@ class VideoEditor:
         duration: float,
         noise_floor_db: float | None,
         progress: ProgressCallback | None,
+        require_captions: bool = False,
     ) -> tuple[Path, list[str]]:
         """Render the edit, stepping down until FFmpeg succeeds, then fit Telegram's limit.
 
@@ -3125,7 +3186,7 @@ class VideoEditor:
             if options.audio_mode == "studio":
                 candidates.append((safe_pieces, safe_options, "superfast", "basic", ass_name))
             candidates.append((safe_pieces, safe_options, "superfast", "plain", ass_name))
-        if ass_name:
+        if ass_name and not require_captions:
             candidates.append((safe_pieces, safe_options, "superfast", "basic" if probe.has_audio else "full", None))
         attempts: list[tuple[list[Piece], EditOptions, str, str, str | None]] = []
         for c in candidates:

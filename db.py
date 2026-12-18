@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 VALID_STATUSES = ("pending", "processing", "done", "failed")
 # A job still 'processing' after this many bot restarts is the reason for the restarts.
 MAX_JOB_ATTEMPTS = 2
+CAPTION_TTL_SEC = 7 * 86400
 
 
 def _clean_name(value: str | None, limit: int = 64) -> str | None:
@@ -41,6 +42,7 @@ class Job:
     started_at: float | None
     finished_at: float | None
     options_json: str | None = None
+    caption_plan_json: str | None = None
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,12 @@ class JobDatabase:
             columns = {str(row["name"]) async for row in cur}
         if "options" not in columns:
             await conn.execute("ALTER TABLE jobs ADD COLUMN options TEXT;")
+        if "caption_plan" not in columns:
+            await conn.execute("ALTER TABLE jobs ADD COLUMN caption_plan TEXT;")
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_caption_expiry ON jobs(finished_at) WHERE caption_plan IS NOT NULL;"
+        )
+        await self._prune_caption_plans()
         if "attempts" not in columns:
             await conn.execute("ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;")
         # For /stats: what was sent (video, video_note, document) and at which step it failed.
@@ -367,7 +375,7 @@ class JobDatabase:
             ]
         if rows:
             await conn.execute(
-                "UPDATE jobs SET status = 'failed', finished_at = ?, "
+                "UPDATE jobs SET status = 'failed', caption_plan = NULL, finished_at = ?, "
                 "error_message = 'stopped the bot on every attempt' "
                 "WHERE status = 'processing' AND attempts >= ?;",
                 (time.time(), max_attempts),
@@ -497,6 +505,7 @@ class JobDatabase:
         status_message_id: int | None = None,
         options_json: str | None = None,
         media_kind: str | None = None,
+        caption_plan_json: str | None = None,
     ) -> tuple[int, int]:
         """Insert a new pending job and return `(job_id, queue_position)`."""
         conn = self._require_conn()
@@ -505,9 +514,9 @@ class JobDatabase:
             """
             INSERT INTO jobs (
                 user_id, chat_id, status_message_id, file_id, file_unique_id,
-                file_size_bytes, duration_sec, style, status, created_at, options, media_kind
+                file_size_bytes, duration_sec, style, status, created_at, options, media_kind, caption_plan
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?);
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?);
             """,
             (
                 user_id,
@@ -521,6 +530,7 @@ class JobDatabase:
                 now,
                 options_json,
                 media_kind,
+                caption_plan_json,
             ),
         )
         await conn.commit()
@@ -609,23 +619,33 @@ class JobDatabase:
                 started_at=now,
                 finished_at=None,
                 options_json=str(row["options"]) if row["options"] is not None else None,
+                caption_plan_json=row["caption_plan"],
             )
         except Exception:
             await conn.rollback()
             raise
 
-    async def mark_done(self, job_id: int) -> None:
+    async def _prune_caption_plans(self) -> None:
+        await self._require_conn().execute(
+            "UPDATE jobs SET caption_plan = NULL WHERE caption_plan IS NOT NULL AND finished_at < ?;",
+            (time.time() - CAPTION_TTL_SEC,),
+        )
+
+    async def mark_done(self, job_id: int, caption_plan_json: str | None = None) -> None:
         conn = self._require_conn()
         await conn.execute(
-            "UPDATE jobs SET status = 'done', finished_at = ?, error_message = NULL WHERE id = ?;",
-            (time.time(), job_id),
+            "UPDATE jobs SET status = 'done', finished_at = ?, error_message = NULL, caption_plan = ? "
+            "WHERE id = ?;",
+            (time.time(), caption_plan_json, job_id),
         )
+        await self._prune_caption_plans()
         await conn.commit()
 
     async def mark_failed(self, job_id: int, error_message: str, stage: str | None = None) -> None:
         conn = self._require_conn()
         await conn.execute(
-            "UPDATE jobs SET status = 'failed', finished_at = ?, error_message = ?, fail_stage = ? "
+            "UPDATE jobs SET status = 'failed', caption_plan = NULL, finished_at = ?, "
+            "error_message = ?, fail_stage = ? "
             "WHERE id = ?;",
             (time.time(), error_message[:1000], stage, job_id),
         )
@@ -656,7 +676,8 @@ class JobDatabase:
             ]
         if rows:
             await conn.execute(
-                "UPDATE jobs SET status = 'failed', finished_at = ?, error_message = 'cancelled by user' "
+                "UPDATE jobs SET status = 'failed', caption_plan = NULL, finished_at = ?, "
+                "error_message = 'cancelled by user' "
                 "WHERE user_id = ? AND status = 'pending';",
                 (time.time(), user_id),
             )

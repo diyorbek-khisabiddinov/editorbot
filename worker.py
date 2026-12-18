@@ -18,7 +18,7 @@ from aiogram.types import FSInputFile
 from config import LOCAL_API_WORKDIR, Settings
 from db import Job, JobDatabase
 from downloader import find_kept
-from editor import VideoEditor
+from editor import CaptionPlan, VideoEditor
 from i18n import fmt_dur, has, norm_lang, summary, t
 from retention import after_video_keyboard, reward_inviter
 from styles import EditOptions, get_preset
@@ -298,6 +298,7 @@ class JobWorker:
                 job_dir=job_dir,
                 options=options,
                 progress=progress,
+                caption_plan=CaptionPlan.from_json(job.caption_plan_json) if job.caption_plan_json else None,
             )
 
             saved = result.original_duration_sec - result.edited_duration_sec
@@ -315,6 +316,7 @@ class JobWorker:
             for note in result.notes:
                 lines.append(f"ℹ️ {html.escape(t(lang, note) if has(note) else note)}")
 
+            plan = result.caption_plan if self.settings.retention.after_video_buttons else None
             video_kwargs = dict(
                 chat_id=job.chat_id,
                 video=FSInputFile(result.output_path),
@@ -324,13 +326,14 @@ class JobWorker:
                 height=result.height,
                 duration=int(round(result.edited_duration_sec)),
                 supports_streaming=True,
-                reply_markup=after_video_keyboard(lang, job.id)
+                reply_markup=after_video_keyboard(lang, job.id, editable=plan is not None)
                 if self.settings.retention.after_video_buttons
                 else None,
             )
             extras = _preview_kwargs(self.bot.send_video, result.thumb_path, result.cover_path)
             await progress("send", 0.0)
             await self._send_video(job, video_kwargs, extras, Path(result.output_path))
+            await self.db.mark_done(job.id, plan.to_json() if plan else None)
             if result.cover_path and result.cover_path.exists():
                 try:
                     await self.bot.send_photo(
@@ -341,20 +344,22 @@ class JobWorker:
                     )
                 except Exception:  # noqa: BLE001 - the cover is a bonus
                     logger.warning("job_id=%d could not send the cover.", job.id, exc_info=True)
-            if result.srt_path and result.srt_path.exists():
-                await self.bot.send_document(
-                    chat_id=job.chat_id,
-                    document=FSInputFile(result.srt_path),
-                    caption=t(lang, "done.srt"),
-                )
-            if result.post_caption:
-                await self.bot.send_message(
-                    chat_id=job.chat_id,
-                    text=post_caption_html(lang, result.post_caption),
-                    parse_mode="HTML",
-                )
+            try:
+                if result.srt_path and result.srt_path.exists():
+                    await self.bot.send_document(
+                        chat_id=job.chat_id,
+                        document=FSInputFile(result.srt_path),
+                        caption=t(lang, "done.srt"),
+                    )
+                if result.post_caption:
+                    await self.bot.send_message(
+                        chat_id=job.chat_id,
+                        text=post_caption_html(lang, result.post_caption),
+                        parse_mode="HTML",
+                    )
+            except Exception:
+                logger.warning("job_id=%d could not send an attachment.", job.id, exc_info=True)
 
-            await self.db.mark_done(job.id)
             await self._safe_edit_status(job, t(lang, "done.status", job_id=job.id, summary=summary))
             try:
                 # A friend invited this user: their first finished video earns the friend a bonus.
