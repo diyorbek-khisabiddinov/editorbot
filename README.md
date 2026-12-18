@@ -276,9 +276,14 @@ usual editing panel, so a downloaded video is edited only when the user chooses 
   (`LINK_CONCURRENCY=1`), at low CPU priority, never in the editing queue, so editing is not slowed.
 - Limits: one link at a time per user, `LINK_USER_HOURLY_LIMIT` per hour (admins have none),
   `LINK_MAX_DURATION_SEC` (10 min) and `LINK_MAX_PENDING` links waiting.
-- A video Telegram cannot play or that is over Telegram's upload limit (50 MB without a local Bot
-  API server) is re-encoded to H.264 and compressed to fit. The same link is resent from
-  Telegram's copy for 72 hours without downloading it again.
+- The bot asks the site for the best H.264 version (up to 1080p) that already fits Telegram's
+  upload limit: 50 MB on the cloud Bot API, up to 2 GB with the local server (see "Large Videos").
+  Only when the site has no such version is the video converted (🔄, keeps the quality) or, if it
+  is still too big, compressed (🗜). The message shows the download percent for big files.
+- The "✂️ Montaj qilish" button works for link videos over 20 MB too: the bot keeps its own copy
+  for 6 hours, so it does not need to get the file back from Telegram. Edited videos that come out
+  over the upload limit are re-encoded (a second, harder pass at 720p if needed).
+- The same link is resent from Telegram's copy for 72 hours without downloading it again.
 - Only links to the sites above are fetched (no other addresses, no local network).
 - Each failure gets a clear message (private, deleted, too long, site asks for login...).
   `/stats` shows a "📥 Linklar" block, and admins are told when a site keeps failing.
@@ -289,17 +294,20 @@ it steady give it cookies of a **spare** Instagram account (not your main one; i
 
 1. In a browser, log in to the spare account and install an extension that exports `cookies.txt`
    in Netscape format (for example "Get cookies.txt LOCALLY").
-2. Export the cookies for instagram.com to a file, e.g. `data/instagram_cookies.txt`.
-3. In `.env`: `INSTAGRAM_COOKIES_FILE=data/instagram_cookies.txt`, then restart the bot.
+2. Export the cookies for instagram.com to a `.txt` file.
+3. Send that file to the bot as an admin. It keeps only the lines for supported sites in
+   `data/cookies/<site>.txt` and deletes your message. `/cookies` shows which sites have cookies;
+   `/cookies delete instagram` removes them. (`INSTAGRAM_COOKIES_FILE=` in `.env` still works.)
 
-Cookies expire after some weeks; when admins get "Instagram ... login" alerts, export them again.
-TikTok usually works without cookies. YouTube may also need [deno](https://deno.com) installed
-(`/ytdlp` shows whether it is found).
+Cookies expire after some weeks; when admins get "Instagram ... login" alerts, send a new file.
+TikTok usually works without cookies. YouTube needs a JavaScript runtime: `deno` comes with
+`requirements.txt` (installed by `/update`), and `/ytdlp` shows whether it is found.
 
-**Keeping yt-dlp current.** Sites change and old yt-dlp versions stop working, so update it about
-once a month: `python -m pip install -U "yt-dlp[default,curl-cffi]"`, or send the bot `/ytdlp update`
-(admins only). `/ytdlp` shows the version, cookies and the last errors. The bot warns admins when
-yt-dlp is older than `YTDLP_MAX_AGE_DAYS`; `YTDLP_AUTO_UPDATE=1` makes it update by itself daily.
+**Keeping yt-dlp current.** Sites change and old yt-dlp versions stop working, so the bot updates
+yt-dlp by itself (`YTDLP_AUTO_UPDATE=1`, the default): soon after start when it is 3+ days old,
+then once a day, between downloads. If a new version does not start, the old one is put back.
+Admins can also send `/ytdlp update`. `/ytdlp` shows the version, cookies, JavaScript runtime,
+upload limit and the last errors.
 
 Code: `downloader.py` (yt-dlp, retries, compressing, queue) and `link_bot.py` (Telegram handlers).
 Set `LINK_DOWNLOADS=0` to turn the feature off.

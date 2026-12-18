@@ -52,6 +52,9 @@ def main(argv: list[str]) -> int:
     if mode == "always_login":
         print("ERROR: [Instagram] abc: login required", file=sys.stderr)
         return 1
+    if "--progress-template" in argv:  # like yt-dlp with --newline: one line per update
+        for pct in ("12.5", "47.0", "100.0"):
+            print(f"DLPROG {pct}%", flush=True)
     codec = "vp9" if mode == "vp9" else "h264"
     ext = "webm" if codec == "vp9" else "mp4"
     path = template.replace("%(ext)s", ext)

@@ -17,6 +17,7 @@ from aiogram.types import FSInputFile
 
 from config import LOCAL_API_WORKDIR, Settings
 from db import Job, JobDatabase
+from downloader import find_kept
 from editor import VideoEditor
 from i18n import fmt_dur, has, norm_lang, summary, t
 from retention import after_video_keyboard, reward_inviter
@@ -205,6 +206,11 @@ class JobWorker:
                 logger.debug("Could not alert admin %d about job #%d.", admin_id, job.id, exc_info=True)
 
     async def _download(self, job: Job, destination: Path) -> None:
+        kept = find_kept(self.settings.tmp_dir, job.file_unique_id)
+        if kept is not None:
+            # A video the bot downloaded from a link: already here, even over Telegram's 20 MB.
+            await asyncio.to_thread(shutil.copyfile, kept, destination)
+            return
         # A local server downloads the whole file from Telegram before getFile answers, and a
         # big file on a slow network needs longer than the default 60 s for either step.
         wait = self.settings.transfer_timeout(job.file_size_bytes)

@@ -71,7 +71,7 @@ from styles import (
     get_preset,
 )
 from worker import JobWorker
-from downloader import LinkDownloader, cleanup_stale_link_dirs
+from downloader import LinkDownloader, cleanup_stale_link_dirs, find_kept
 from link_bot import EDIT_CALLBACK, create_link_router, link_report, ytdlp_maintenance
 from update_bot import create_update_router, report_last_run
 from retention import (
@@ -687,7 +687,9 @@ def create_router(
         file_size = int(getattr(media, "file_size", 0) or 0)
         duration = float(getattr(media, "duration", 0) or 0.0)
 
-        if file_size > settings.max_file_bytes:
+        # A link video the bot downloaded itself is kept on disk, so Telegram's limit is no issue.
+        kept = find_kept(settings.tmp_dir, getattr(media, "file_unique_id", None)) is not None
+        if file_size > settings.max_file_bytes and not kept:
             await _log(user_id, "reject", "too_big")
             await reply(t(lang, "too_big", size=file_size / (1024 * 1024), max_mb=settings.max_file_mb))
             return

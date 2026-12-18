@@ -10,3 +10,5 @@ truststore>=0.10.0; python_version >= "3.10"
 # Link downloads (Instagram, TikTok, YouTube...). curl-cffi lets it look like a real browser.
 # Sites change often: update with `python -m pip install -U "yt-dlp[default,curl-cffi]"` or /ytdlp update.
 yt-dlp[default,curl-cffi]>=2026.12.12
+# YouTube needs a JavaScript runtime now; this puts deno next to Python (found by the bot itself).
+deno>=2.4; (sys_platform == "win32" and platform_machine == "AMD64") or sys_platform == "darwin" or (sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64"))

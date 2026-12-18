@@ -12,6 +12,7 @@ import html
 import logging
 import time
 from collections import Counter
+from pathlib import Path
 
 from aiogram import F, Router
 from aiogram.filters import Command
@@ -32,7 +33,11 @@ from downloader import (
     LinkDownloader,
     LinkError,
     cleanup,
+    delete_cookies,
+    find_kept,
     find_link,
+    keep_for_edit,
+    save_cookies,
 )
 from i18n import fmt_dur, guess_lang, norm_lang, t
 
@@ -47,9 +52,13 @@ def edit_keyboard(user_id: int, lang: str) -> InlineKeyboardMarkup:
     ]])
 
 
-def can_edit(settings: Settings, duration: float, size: int) -> bool:
-    """The edit button only when the editor will accept this video (length and download size)."""
-    return 0 < duration <= settings.duration_limit_with_grace and 0 < size <= settings.max_file_bytes
+def can_edit(settings: Settings, duration: float, size: int, kept: bool = False) -> bool:
+    """The edit button only when the editor will accept this video: its length, and a size
+    Telegram lets the bot download again (no size limit when the file is kept on disk)."""
+    return 0 < duration <= settings.duration_limit_with_grace and (kept or 0 < size <= settings.max_file_bytes)
+
+
+PROGRESS_EVERY_SEC = 4.0
 
 
 def failure_text(lang: str, reason: str, platform: str, settings: Settings, max_duration_sec: int) -> str:
@@ -99,9 +108,92 @@ def create_link_router(*, db: JobDatabase, settings: Settings, downloader: LinkD
         lines = downloader.status_lines()
         await message.answer(
             "📥 <b>Link orqali yuklash</b>\n<pre>" + html.escape("\n".join(lines))[:3600]
-            + "</pre>\n/ytdlp update — yt-dlp ni yangilash",
+            + "</pre>\n/ytdlp update — yt-dlp ni yangilash\n/cookies — login so'raydigan saytlar uchun",
             parse_mode="HTML",
         )
+
+    def _is_admin(message: Message) -> bool:
+        user = message.from_user
+        return user is not None and user.id in settings.admin_ids
+
+    @router.message(Command("cookies"))
+    async def cmd_cookies(message: Message) -> None:
+        """Admin: which sites have a cookie file; `/cookies delete instagram` removes one."""
+        if not _is_admin(message):
+            return
+        folder = downloader.settings.cookies_dir
+        if folder is None:
+            await message.answer("Cookie papkasi o'chirilgan (YTDLP_COOKIES_DIR bo'sh).")
+            return
+        parts = (message.text or "").split()
+        if len(parts) >= 3 and parts[1].lower() in ("delete", "del", "ochir", "o'chir", "remove"):
+            site = parts[2].lower()
+            if site not in PLATFORM_TITLES:
+                await message.answer("Sayt nomi: " + ", ".join(PLATFORM_TITLES))
+                return
+            gone = delete_cookies(folder, site)
+            await message.answer(f"{'✅ ' + PLATFORM_TITLES[site] + ' cookie o`chirildi.' if gone else 'Bu sayt uchun cookie yo`q edi.'}")
+            return
+        lines = []
+        for site, title in PLATFORM_TITLES.items():
+            path = downloader.settings.cookies_for(site)
+            if path is not None:
+                days = (time.time() - path.stat().st_mtime) / 86400
+                lines.append(f"✅ {title}: bor ({days:.0f} kun oldin)")
+        await message.answer(
+            "🍪 <b>Cookie</b> (Instagram/TikTok ba'zan login so'raydi)\n"
+            + ("\n".join(lines) or "Hozircha hech qaysi sayt uchun yo'q.")
+            + "\n\nQo'shish: brauzerda <b>zaxira</b> akkaunt bilan saytga kiring, cookies.txt faylini "
+            "(Netscape formatida, masalan «Get cookies.txt LOCALLY» kengaytmasi bilan) yuklab oling va "
+            "shu chatga <b>fayl</b> qilib yuboring. Bot faylni saqlab, xabaringizni o'chiradi. Asosiy "
+            "akkauntingizni ishlatmang: sayt uni bloklashi mumkin.\n"
+            "O'chirish: /cookies delete instagram",
+            parse_mode="HTML",
+        )
+
+    @router.message(F.chat.type == "private", F.document)
+    async def handle_cookie_file(message: Message) -> None:
+        """An admin's cookies.txt: saved per site (only the supported sites' lines), message deleted."""
+        doc = message.document
+        if doc is None or not _is_admin(message) or downloader.settings.cookies_dir is None:
+            return
+        name = (doc.file_name or "").lower()
+        if not (name.endswith(".txt") or (doc.mime_type or "").startswith("text/")):
+            return
+        if (doc.file_size or 0) > 2 * 1024 * 1024:
+            await message.answer("Cookie fayl juda katta (2 MB dan ko'p).")
+            return
+        try:
+            text = await _read_document(message, doc.file_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not read a cookie file: %s", exc)
+            await message.answer("Faylni o'qib bo'lmadi, yana yuborib ko'ring.")
+            return
+        if "\t" not in text:
+            return  # an ordinary text file, not cookies
+        saved = save_cookies(downloader.settings.cookies_dir, text)
+        with contextlib.suppress(Exception):
+            await message.delete()  # the file holds a sign-in: keep it out of the chat
+        if not saved:
+            await message.answer("Bu faylda Instagram, TikTok, YouTube va boshqa qo'llanadigan saytlar "
+                                 "uchun cookie topilmadi. Netscape formatidagi cookies.txt kerak.")
+            return
+        logger.info("Admin %s saved cookies for %s.", message.from_user.id, ", ".join(saved))  # type: ignore[union-attr]
+        await message.answer(
+            "✅ Cookie saqlandi: " + ", ".join(f"{PLATFORM_TITLES[p]} ({n})" for p, n in saved.items())
+            + ". Faylingizni chatdan o'chirdim. Holat: /cookies"
+        )
+
+    async def _read_document(message: Message, file_id: str) -> str:
+        bot = message.bot
+        tg_file = await bot.get_file(file_id)  # type: ignore[union-attr]
+        local = Path(tg_file.file_path or "")
+        if settings.bot_api_url and local.is_absolute() and local.exists():
+            data = local.read_bytes()  # local Bot API server: the file is already on this PC
+        else:
+            buf = await bot.download_file(tg_file.file_path, timeout=60)  # type: ignore[union-attr]
+            data = buf.read() if buf is not None else b""
+        return data.decode("utf-8", errors="replace")
 
     @router.message(F.chat.type == "private", F.text, ~F.text.startswith("/"))
     async def handle_link(message: Message) -> None:
@@ -129,7 +221,9 @@ def create_link_router(*, db: JobDatabase, settings: Settings, downloader: LinkD
                 await message.reply_video(
                     video=hit.file_id,
                     caption=t(lang, "dl.caption", platform=PLATFORM_TITLES[platform]),
-                    reply_markup=edit_keyboard(user.id, lang) if can_edit(settings, hit.duration, hit.size) else None,
+                    reply_markup=edit_keyboard(user.id, lang)
+                    if can_edit(settings, hit.duration, hit.size,
+                                find_kept(settings.tmp_dir, hit.unique_id) is not None) else None,
                 )
                 await _log(user.id, "link_ok", f"{platform}:cache")
                 return
@@ -166,16 +260,32 @@ def create_link_router(*, db: JobDatabase, settings: Settings, downloader: LinkD
         title = PLATFORM_TITLES[platform]
         started = time.monotonic()
         shown = {"download": bool(status.text and status.text == t(lang, "dl.working"))}
+        progress = {"at": 0.0, "pct": -100.0, "stage": "download"}
 
         async def on_stage(stage: str) -> None:
+            progress["stage"] = stage
             if shown.get(stage):
                 return
             shown[stage] = True
+            key = {"download": "dl.working", "convert": "dl.convert"}.get(stage, "dl.compress")
             with contextlib.suppress(Exception):
-                await status.edit_text(t(lang, "dl.working" if stage == "download" else "dl.compress"))
+                await status.edit_text(t(lang, key))
+
+        async def on_progress(pct: float) -> None:
+            # A few edits at most: Telegram limits edits, and big files take a while.
+            now = time.monotonic()
+            if (progress["stage"] != "download" or pct >= 99.5 or now - progress["at"] < PROGRESS_EVERY_SEC
+                    or pct - progress["pct"] < 10):
+                return
+            progress["at"], progress["pct"] = now, pct
+            with contextlib.suppress(Exception):
+                await status.edit_text(t(lang, "dl.progress", pct=int(pct)))
 
         try:
-            result = await downloader.fetch(url, platform, on_stage)
+            result = await downloader.fetch(url, platform, on_stage, on_progress)
+            # Over the cloud Bot API's 20 MB the bot can't get the file back from Telegram for
+            # editing, so it keeps its own copy for a few hours.
+            keep = result.size > settings.max_file_bytes and can_edit(settings, result.duration, 1)
             try:
                 sent = await message.bot.send_video(  # type: ignore[union-attr]
                     chat_id=message.chat.id,
@@ -189,18 +299,21 @@ def create_link_router(*, db: JobDatabase, settings: Settings, downloader: LinkD
                     height=result.height or None,
                     supports_streaming=True,
                     reply_markup=edit_keyboard(user_id, lang)
-                    if can_edit(settings, result.duration, result.size) else None,
-                    request_timeout=600,
+                    if can_edit(settings, result.duration, result.size, keep) else None,
+                    request_timeout=int(settings.transfer_timeout(result.size)),
                 )
+                video = getattr(sent, "video", None)
+                if keep and video is not None:
+                    keep_for_edit(settings.tmp_dir, getattr(video, "file_unique_id", None), result.path)
             except Exception as exc:  # noqa: BLE001
                 if _too_big_upload(exc):
                     raise LinkError("too_big", str(exc)) from exc
                 raise
             finally:
                 cleanup(result.workdir)
-            video = getattr(sent, "video", None)
             if video is not None:
-                downloader.remember(url, video.file_id, result.duration, int(video.file_size or result.size))
+                downloader.remember(url, video.file_id, result.duration, int(video.file_size or result.size),
+                                    unique_id=getattr(video, "file_unique_id", "") or "")
             with contextlib.suppress(Exception):
                 await status.delete()
             await _log(user_id, "link_ok", f"{platform}:{'compressed' if result.compressed else result.attempt}")
@@ -279,7 +392,12 @@ async def link_report(db: JobDatabase, days: int, now: float | None = None) -> s
 
 
 async def ytdlp_maintenance(downloader: LinkDownloader, notify, every_sec: float = 86400.0) -> None:  # type: ignore[no-untyped-def]
-    """Once a day: auto-update yt-dlp (YTDLP_AUTO_UPDATE=1) or warn admins when it is old or missing."""
+    """Soon after start (if yt-dlp is 3+ days old), then once a day: auto-update yt-dlp
+    (YTDLP_AUTO_UPDATE=1, the default) or warn admins when it is old or missing."""
+    try:
+        await downloader.startup_update()
+    except Exception:  # noqa: BLE001
+        logger.warning("yt-dlp startup update failed.", exc_info=True)
     while True:
         await asyncio.sleep(every_sec)
         try:

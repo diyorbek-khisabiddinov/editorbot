@@ -148,6 +148,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual([a.name for a in plan_attempts("instagram", s, impersonate=False)], ["plain"])
         self.assertEqual([a.name for a in plan_attempts("tiktok", s, True)], ["plain", "impersonate"])
         with tempfile.NamedTemporaryFile(suffix=".txt", delete=False) as f:
+            f.write(b"# Netscape HTTP Cookie File\n")
             cookies = Path(f.name)
         try:
             s2 = LinkSettings(cookies_files={"instagram": cookies})
@@ -300,7 +301,7 @@ class QueueTests(unittest.TestCase):
         for _ in range(5):
             run(d.record_failure("instagram", "login", "ERROR: login required"))
         self.assertEqual(len(sent), 1)
-        self.assertIn("INSTAGRAM_COOKIES_FILE", sent[0])
+        self.assertIn("/cookies", sent[0])
         for _ in range(3):
             run(d.record_failure("tiktok", "private"))
         self.assertEqual(len(sent), 1)  # a private video is not a problem of the bot
@@ -366,7 +367,8 @@ class FakeYtDlpTests(unittest.TestCase):
             probe = run(d.probe(result.path))
             self.assertEqual(probe.vcodec, "h264")
             self.assertEqual(probe.acodec, "aac")
-            self.assertIn("compress", stages)
+            self.assertIn("convert", stages)  # small file: only the format changes (🔄), not "🗜"
+            self.assertNotIn("compress", stages)
         finally:
             cleanup(result.workdir)
 
@@ -483,7 +485,7 @@ class LinkRouterTests(unittest.TestCase):
         d = LinkDownloader(LinkSettings(), tmp_dir=self.tmp, max_upload_bytes=48 * 1024 * 1024)
         d.version, d.version_checked = "2026.12.12", True
 
-        async def fake_fetch(url, platform, on_stage=None):  # noqa: ANN001
+        async def fake_fetch(url, platform, on_stage=None, on_progress=None):  # noqa: ANN001
             if on_stage:
                 await on_stage("download")
             if fetch_error is not None:
