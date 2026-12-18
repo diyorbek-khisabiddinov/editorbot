@@ -13,10 +13,25 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 - **Meaning-aware cuts:** immediately repeated phrases and retaken sentences drop the earlier take; with
   an AI provider key an LLM also removes false starts and off-script talk ("is it recording?", "qaytadan").
   Plans that would delete over 40% of the speech are rejected.
-- Cut points snapped to the frame grid (no A/V drift), 15 ms audio fades at every cut (no clicks).
+- Cut points snap to the frame grid. Natural and Studio use 15 ms fades at cuts.
 - Optional punch-in zoom on cuts and sentence starts that hides jump cuts.
 - **Face-aware framing:** the speaker's face is tracked (YuNet on onnxruntime, ~2 s per 2-minute video);
   the 9:16 crop and the punch-in zoom follow it, so an off-centre speaker stays in frame.
+
+**Audio modes**
+
+Open **More settings → Audio** on a video or in `/settings`. Your choice stays in effect when
+switching styles. Existing users who disabled Clean audio start in Original.
+
+- **Natural** is the default. A single gentle pass reduces audible background noise by up to
+  5 dB. It skips quiet recordings and leaves voice EQ, compression and loudness levelling off.
+- **Original** leaves the sound unprocessed, including at cut boundaries. Choose **Pauses →
+  Don't cut** to keep the entire track. If the MP4 container supports it, the bot copies the
+  uncut audio stream directly, even with zooms and subtitles. For cuts or incompatible codecs,
+  the bot uses lossless ALAC at the source sample rate. This can increase file size and requires
+  a player with ALAC support. Upload size retries only compress the video in this mode.
+- **Studio** applies stronger denoising, voice EQ, levelling, compression and de-essing.
+  It measures loudness before rendering and targets −14 LUFS.
 
 **Subtitles that are correct and in sync**
 - Captions are built *after* cutting from per-word timestamps, which are tightened to the voiced audio.
@@ -86,9 +101,6 @@ they write, or when an admin opens `/users` (the bot asks Telegram for them);
 the user count includes everyone who used the bot before, while commands and other
 messages are counted from the update that added this. Events older than 6 months are dropped.
 - Rotation-aware (iPhone portrait), blurred backdrop for landscape input.
-- Sound: RNNoise voice denoiser (FFmpeg `arnndn`, bundled model) whose strength follows the room's measured
-  noise floor (none on a clean mic; FFT denoiser if the model file is missing), a speech leveller that lifts
-  quiet sentences, compressor, gentle de-esser, and two-pass loudness to exactly -14 LUFS.
 - Bitrate capped to stay under Telegram's 50 MB bot upload limit; an output that still comes out too big is
   re-encoded once to fit. A failed render is retried once in a lighter mode (no zoom, no colour).
 - Persistent SQLite queue with one sequential worker, rate limits and crash recovery; a video that kills the

@@ -316,7 +316,32 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "tg.smart_cut": ("🧠 Aqlli kesish", "🧠 Умная нарезка", "🧠 Ақылды қию", "🧠 Smart cut"),
     "tg.fillers": ("🗣 «Eee-mmm»siz", "🗣 Без «эээ-ммм»", "🗣 «Эээ-ммм»-сіз", "🗣 No “umm-uhh”"),
     "tg.zoom": ("🔍 Zoom", "🔍 Зум", "🔍 Зум", "🔍 Zoom"),
-    "tg.audio_fix": ("🎧 Toza ovoz", "🎧 Чистый звук", "🎧 Таза дыбыс", "🎧 Clean audio"),
+    "f.audio_mode": ("🎧 Ovoz", "🎧 Звук", "🎧 Дыбыс", "🎧 Audio"),
+    "h.audio_mode": (
+        "Ovozga qanday ishlov berilsin?", "Как обработать звук?",
+        "Дыбысты қалай өңдейік?", "How should the audio sound?",
+    ),
+    "audio.natural": ("Natural", "Естественный", "Табиғи", "Natural"),
+    "audio.original": ("Original", "Оригинал", "Түпнұсқа", "Original"),
+    "audio.studio": ("Studio", "Студия", "Студия", "Studio"),
+    "audiod.natural": (
+        "Fon shovqinini yengil kamaytiradi, ovoz balandligini saqlaydi.",
+        "Слегка уменьшает фоновый шум и сохраняет громкость.",
+        "Фондық шуды сәл азайтып, дыбыс деңгейін сақтайды.",
+        "Lightly reduces background noise and keeps the recording level.",
+    ),
+    "audiod.original": (
+        "Ovozga ishlov bermaydi. Faqat video bilan birga kesadi. To‘liq saqlash uchun kesishni o‘chiring.",
+        "Звук без обработки. Вырезаются только те же фрагменты, что и в видео. Для полной дорожки отключите нарезку.",
+        "Дыбыс өңделмейді, тек бейнемен бірге кесіледі. Толық сақтау үшін кесуді өшіріңіз.",
+        "No audio effects. Cuts follow the video. Turn off cuts to keep the whole track.",
+    ),
+    "audiod.studio": (
+        "Shovqinni kuchliroq kamaytiradi, nutqni tiniqlashtiradi va ovoz balandligini tekislaydi.",
+        "Сильнее подавляет шум, подчёркивает речь и выравнивает громкость.",
+        "Шуды күштірек азайтып, сөзді айқындайды және дыбыс деңгейін теңестіреді.",
+        "Stronger noise removal, voice EQ and loudness levelling.",
+    ),
     "tg.color": ("🌈 Yorqin ranglar", "🌈 Яркие цвета", "🌈 Жарқын түстер", "🌈 Vivid colors"),
     "tg.srt": ("📄 SRT fayl", "📄 Файл SRT", "📄 SRT файлы", "📄 SRT file"),
     "tg.hook": ("🪝 Sarlavha + post matni", "🪝 Заголовок + текст поста", "🪝 Тақырып + пост мәтіні", "🪝 Hook + post text"),
@@ -338,12 +363,6 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "приближение на склейках — видео живее",
         "қиылған жерлерде жақындатады — бейне серпіндірек",
         "punch-in zoom on cuts for a livelier video",
-    ),
-    "tgd.audio_fix": (
-        "shovqinni kamaytiradi, ovozni tekislaydi",
-        "убирает шум, выравнивает громкость",
-        "шуды азайтып, дыбысты теңестіреді",
-        "reduces noise, evens out the volume",
     ),
     "tgd.color": (
         "rang va kontrastni biroz oshiradi",
@@ -895,11 +914,12 @@ _FIELD_PREFIX = {
     "highlight": "col",
     "position": "pos",
     "cut": "cut",
+    "audio_mode": "audio",
     "aspect": "fmt",
     "language": "sp",
 }
 
-TOGGLES: tuple[str, ...] = ("smart_cut", "fillers", "zoom", "audio_fix", "color", "srt", "hook", "cover")
+TOGGLES: tuple[str, ...] = ("smart_cut", "fillers", "zoom", "color", "srt", "hook", "cover")
 
 
 def fmt_dur(sec: float) -> str:
@@ -939,6 +959,7 @@ def enabled_extras(opts: EditOptions, lang: str | None) -> list[str]:
 def summary(opts: EditOptions, lang: str | None) -> str:
     """One-line description of the options, e.g. 'Karaoke · Medium · 9:16'."""
     parts = [option_title(lang, "captions", opts.captions), option_title(lang, "cut", opts.cut), opts.aspect]
+    parts.append("🎧 " + option_title(lang, "audio_mode", opts.audio_mode))
     return " · ".join(parts)
 
 
@@ -950,6 +971,7 @@ def settings_block(opts: EditOptions, lang: str | None) -> str:
         cap += f" ({option_title(lang, 'highlight', opts.highlight)})"
     lines.append(f"{t(lang, 'f.captions')}: {cap}")
     lines.append(f"{t(lang, 'f.cut')}: {option_title(lang, 'cut', opts.cut)}")
+    lines.append(f"{t(lang, 'f.audio_mode')}: {option_title(lang, 'audio_mode', opts.audio_mode)}")
     lines.append(f"{t(lang, 'f.aspect')}: {option_title(lang, 'aspect', opts.aspect)}")
     lines.append(f"{t(lang, 'f.language')}: {option_title(lang, 'language', opts.language)}")
     extras = enabled_extras(opts, lang)

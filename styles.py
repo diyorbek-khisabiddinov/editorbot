@@ -275,6 +275,9 @@ LANGUAGES: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 
+AUDIO_MODES = ("natural", "original", "studio")
+
+
 @dataclass(frozen=True)
 class EditOptions:
     """Everything that controls how a single video is edited."""
@@ -288,7 +291,7 @@ class EditOptions:
     smart_cut: bool = True  # AI/heuristic removal of retakes & false starts
     zoom: bool = True  # punch-in zoom on cuts / sentence starts
     fillers: bool = True  # remove "eee", "mmm", "uh" ...
-    audio_fix: bool = True  # denoise + compressor + loudness
+    audio_mode: str = "natural"
     color: bool = False  # mild contrast / saturation boost
     srt: bool = False  # also send an .srt file
     hook: bool = True  # LLM title on top + ready post caption (needs API_KEYS)
@@ -307,6 +310,9 @@ class EditOptions:
             return cls()
         if not isinstance(data, dict):
             return cls()
+        # Old preferences and queued jobs used a checkbox. Respect an explicit opt-out.
+        if "audio_mode" not in data and data.get("audio_fix") is False:
+            data["audio_mode"] = "original"
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known}).normalized()
 
@@ -324,7 +330,7 @@ class EditOptions:
             smart_cut=bool(self.smart_cut),
             zoom=bool(self.zoom),
             fillers=bool(self.fillers),
-            audio_fix=bool(self.audio_fix),
+            audio_mode=self.audio_mode if self.audio_mode in AUDIO_MODES else d.audio_mode,
             color=bool(self.color),
             srt=bool(self.srt),
             hook=bool(self.hook),

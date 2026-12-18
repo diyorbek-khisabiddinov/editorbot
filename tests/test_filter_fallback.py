@@ -42,7 +42,7 @@ class FilterSupportTests(unittest.TestCase):
         set_unusable_filters({"arnndn", "deesser"})
         dn = denoise_filter(-45.0, Path("m.rnnn"))
         self.assertTrue(dn and dn.startswith("afftdn"))  # RNNoise unusable -> FFT denoiser
-        chain = audio_post_chain(EditOptions(), noise_floor_db=-45.0)
+        chain = audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-45.0)
         self.assertNotIn("deesser", chain)
         self.assertNotIn("arnndn", chain)
         self.assertIn("dynaudnorm", chain)
@@ -54,9 +54,9 @@ class FilterSupportTests(unittest.TestCase):
 
     def test_fallback_levels(self) -> None:
         stats = {"input_i": -20.0, "input_tp": -3.0, "input_lra": 5.0, "input_thresh": -30.0, "target_offset": 0.1}
-        basic = audio_post_chain(EditOptions(), noise_floor_db=-45.0, loudness=stats, level="basic")
+        basic = audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-45.0, loudness=stats, level="basic")
         self.assertEqual(basic, "highpass=f=70,loudnorm=I=-14:TP=-1.5:LRA=9,aresample=48000")
-        self.assertEqual(audio_post_chain(EditOptions(), level="plain"), "aresample=48000")
+        self.assertEqual(audio_post_chain(EditOptions(audio_mode="studio"), level="plain"), "aresample=48000")
 
     def test_short_ffmpeg_error_picks_the_reason(self) -> None:
         err = "ffmpeg version 4.2.7\n  built with gcc\nInput #0, mov\n[AVFilterGraph @ 0x1] No such filter: 'deesser'\n"
@@ -150,7 +150,7 @@ class RenderLadderTests(unittest.TestCase):
             with mock.patch.object(editor, "_run_ffmpeg_with_progress", picky):
                 out, notes = await ed._render(
                     job_id=1, input_path=src, job_dir=tmp, probe=probe, pieces=pieces,
-                    options=EditOptions(zoom=True, color=True), ass_name=ass_name, duration=2.8,
+                    options=EditOptions(audio_mode="studio", zoom=True, color=True), ass_name=ass_name, duration=2.8,
                     noise_floor_db=-45.0, progress=None,
                 )
             self.assertTrue(out.exists() and out.stat().st_size > 0)

@@ -13,7 +13,7 @@ import editor
 from ai_router import AiRouter
 from config import load_settings
 from editor import Piece, VideoEditor, audio_post_chain, loudnorm_input_silent, probe_video
-from styles import get_preset
+from styles import EditOptions
 
 FFMPEG = shutil.which("ffmpeg")
 
@@ -29,7 +29,7 @@ class SilenceDetectionTests(unittest.TestCase):
         self.assertFalse(loudnorm_input_silent('{"other": 1}'))
 
     def test_chain_without_normalize_has_no_loudnorm(self) -> None:
-        options = get_preset("reels_dynamic").options
+        options = EditOptions(audio_mode="studio")
         for level in ("full", "basic"):
             self.assertNotIn("loudnorm", audio_post_chain(options, level=level, normalize=False))
             self.assertIn("loudnorm", audio_post_chain(options, level=level))
@@ -56,7 +56,7 @@ class SilentClipRenderTests(unittest.TestCase):
         self.probe = asyncio.run(probe_video(self.src, settings.ffprobe_bin))
 
     def test_short_silence_renders_on_first_attempt(self) -> None:
-        options = get_preset("reels_dynamic").options
+        options = EditOptions(audio_mode="studio")
         pieces = [Piece(0.2, 1.4)]
         _stats, silent = asyncio.run(self.ed._measure_loudness(self.src, pieces, options, None))
         self.assertTrue(silent)

@@ -13,7 +13,7 @@ Pipeline
    stay perfectly in sync.
 7. Face tracking (YuNet) picks the crop and zoom anchor, then one FFmpeg pass: per-piece trim ->
    fit to frame -> optional punch-in zoom -> concat ->
-   colour -> ASS captions; audio gets micro-fades at cuts, denoise, compression, loudness.
+   colour -> ASS captions. Audio processing follows the selected mode.
 """
 
 from __future__ import annotations
@@ -2121,6 +2121,13 @@ def denoise_filter(noise_floor_db: float | None, rnn_model: Any = _AUTO_MODEL) -
     return f"afftdn=nf={nf:.0f}:nr={nr}"
 
 
+def natural_denoise(noise_floor_db: float | None) -> str | None:
+    """One gentle noise reduction pass, only when there is measurable background noise."""
+    if noise_floor_db is None or noise_floor_db < -55 or not filter_usable("afftdn"):
+        return None
+    return f"afftdn=nf={min(-30.0, noise_floor_db + 2):.0f}:nr=5"
+
+
 def audio_post_chain(
     options: EditOptions,
     *,
@@ -2138,17 +2145,23 @@ def audio_post_chain(
     `level` "basic" / "plain" are the fallbacks used when the full chain fails to render.
     Filters this FFmpeg cannot run (see `probe_audio_filters`) are left out.
     """
+    if options.audio_mode == "original":
+        return ""
     if level == "plain":
         return "aresample=48000"
-    lra = 9 if options.audio_fix else 11
+    if options.audio_mode == "natural":
+        dn = natural_denoise(noise_floor_db) if level == "full" else None
+        return f"{dn},aresample=48000" if dn else "aresample=48000"
+
+    # Studio is the only mode that changes voice EQ, dynamics and overall loudness.
     chain: list[str] = []
-    if options.audio_fix and level == "full":
+    if level == "full":
         # 30 ms fade at the very start: a voice that starts on the first sample would hit the
         # leveller and limiter at full gain, and the clipped edge overshoots in the AAC encoder.
         chain.append(START_FADE)
-    if options.audio_fix and filter_usable("highpass"):
+    if filter_usable("highpass"):
         chain.append(HIGHPASS)
-    if options.audio_fix and level == "full":
+    if level == "full":
         dn = denoise_filter(noise_floor_db)
         if dn:
             chain.append(dn)
@@ -2163,13 +2176,13 @@ def audio_post_chain(
         # Compression lifts harsh "s"/"sh"; tame them gently.
         if filter_usable("deesser"):
             chain.append(DE_ESSER)
-    if options.audio_fix and loudness and not measure and level == "full" and filter_usable("agate"):
+    if loudness and not measure and level == "full" and filter_usable("agate"):
         chain.append(expander_filter(loudness["input_i"]))
     if normalize and loudness and not measure and level == "full" and filter_usable("alimiter"):
         gain = min(MAX_GAIN_DB, LOUDNESS_I - loudness["input_i"])
         chain.append(f"volume={gain:.2f}dB,{PEAK_LIMIT}")
     elif normalize and filter_usable("loudnorm"):
-        norm = f"loudnorm={LOUDNESS_TARGET}:LRA={lra}"
+        norm = f"loudnorm={LOUDNESS_TARGET}:LRA=9"
         if measure:
             norm += ":print_format=json"
         elif loudness and level == "full":
@@ -2202,6 +2215,8 @@ def build_audio_measure_graph(
     pieces: list[Piece], options: EditOptions, noise_floor_db: float | None = None
 ) -> str:
     """Audio-only graph (same cuts and clean-up as the render) whose loudnorm prints stats."""
+    if options.audio_mode != "studio":
+        raise ValueError("Only Studio audio uses loudness measurement")
     parts, labels = _audio_piece_parts(pieces)
     parts.append(f"{''.join(labels)}concat=n={len(pieces)}:v=0:a=1[ac]")
     chain = audio_post_chain(options, noise_floor_db=noise_floor_db, measure=True)
@@ -2246,6 +2261,28 @@ def parse_loudnorm_stats(stderr: str) -> dict[str, float] | None:
     return stats
 
 
+def _original_audio(parts: list[str], pieces: list[Piece], duration: float) -> str:
+    """Copy an intact track, including across zoom changes. Only trim actual cuts.
+
+    Concatenate audio separately so video frame rounding cannot pad it with silence.
+    """
+    intervals: list[tuple[float, float]] = []
+    for p in pieces:
+        if intervals and intervals[-1][1] == p.start:
+            intervals[-1] = (intervals[-1][0], p.end)
+        else:
+            intervals.append((p.start, p.end))
+    if intervals == [(0.0, duration)]:
+        return "0:a:0"
+    labels = []
+    for i, (start, end) in enumerate(intervals):
+        label = f"[orig{i}]"
+        parts.append(f"[0:a:0]atrim=start={start:.9f}:end={end:.9f},asetpts=PTS-STARTPTS{label}")
+        labels.append(label)
+    parts.append(f"{''.join(labels)}concat=n={len(labels)}:v=0:a=1[aout]")
+    return "[aout]"
+
+
 def build_filtergraph(
     *,
     probe: VideoProbe,
@@ -2263,7 +2300,8 @@ def build_filtergraph(
     parts: list[str] = []
     concat_inputs: list[str] = []
     zw, zh = _even(w * ZOOM_FACTOR), _even(h * ZOOM_FACTOR)
-    audio_parts, audio_labels = _audio_piece_parts(pieces) if probe.has_audio else ([], [])
+    process_audio = probe.has_audio and options.audio_mode != "original"
+    audio_parts, audio_labels = _audio_piece_parts(pieces) if process_audio else ([], [])
 
     for i, p in enumerate(pieces):
         parts.append(f"[0:v]trim=start={p.start:.4f}:end={p.end:.4f},setpts=PTS-STARTPTS[t{i}]")
@@ -2276,12 +2314,12 @@ def build_filtergraph(
             x0, y0 = int(round(ox * (zw - w))), int(round(oy * (zh - h)))
             parts.append(f"[z{i}]scale={zw}:{zh},crop={w}:{h}:{x0}:{y0},setsar=1[v{i}]")
         concat_inputs.append(f"[v{i}]")
-        if probe.has_audio:
+        if process_audio:
             parts.append(audio_parts[i])
             concat_inputs.append(audio_labels[i])
 
     n = len(pieces)
-    if probe.has_audio:
+    if process_audio:
         parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=1[vc][ac]")
     else:
         parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0[vc]")
@@ -2299,12 +2337,14 @@ def build_filtergraph(
     parts.append("[vc]" + ",".join(video_chain) + "[vout]")
 
     a_out = ""
-    if probe.has_audio:
+    if process_audio:
         chain = audio_post_chain(
             options, noise_floor_db=noise_floor_db, loudness=loudness, level=audio_level, normalize=normalize
         )
         parts.append(f"[ac]{chain}[aout]")
         a_out = "[aout]"
+    elif probe.has_audio:
+        a_out = _original_audio(parts, pieces, probe.duration_sec)
 
     return ";".join(parts), "[vout]", a_out
 
@@ -2624,7 +2664,7 @@ class VideoEditor:
         needs_speech = probe.has_audio and (
             profile.enabled or style.mode != "none" or options.srt or options.hook
         )
-        if needs_speech:
+        if needs_speech or (probe.has_audio and options.audio_mode == "natural"):
             await self._report(progress, "audio", 0.0)
             audio_wav = job_dir / "audio.wav"
             rc, _out, err = await _run_subprocess(
@@ -2634,6 +2674,14 @@ class VideoEditor:
             if rc != 0:
                 raise RuntimeError(f"Audio extraction failed: {err.strip()[-300:]}")
 
+            # Natural also needs the noise floor for edits with captions and cutting off.
+            audio = await asyncio.to_thread(load_wav_mono, audio_wav)
+            env = await asyncio.to_thread(energy_envelope_db, audio)
+            noise_floor_db = noise_floor_from_envelope(env)
+            logger.info("job_id=%d audio=%s noise floor %s dBFS", job_id, options.audio_mode,
+                        None if noise_floor_db is None else round(noise_floor_db, 1))
+
+        if needs_speech:
             # Recognition hears an evened-out copy (quiet sentences brought up, rumble cut);
             # the raw track stays for the speech map and the noise measurement.
             voice_wav = await self._recognition_audio(audio_wav, job_dir)
@@ -2648,12 +2696,6 @@ class VideoEditor:
             await self._report(progress, "analyze", 0.0)
 
             # Fine speech map (Silero VAD refined by energy) drives both cutting and timing.
-            audio = await asyncio.to_thread(load_wav_mono, audio_wav)
-            env = await asyncio.to_thread(energy_envelope_db, audio)
-            noise_floor_db = noise_floor_from_envelope(env)
-            logger.info("job_id=%d noise floor %s dBFS -> %s", job_id,
-                        None if noise_floor_db is None else round(noise_floor_db, 1),
-                        denoise_filter(noise_floor_db) or "no denoise (clean audio)")
             vad = await asyncio.to_thread(detect_speech_vad, audio)
             speech = refine_with_energy(vad, env) if vad is not None else None
 
@@ -2728,7 +2770,8 @@ class VideoEditor:
                         if e - s < 1.0 and not any(w.start < e and w.end > s for w in transcript.words):
                             cut_spans.append((s, e))
                 keep = compute_keep_intervals(speech, probe.duration_sec, profile, cut_spans)
-                keep = snap_to_frames(keep, probe.fps, probe.duration_sec) or [(0.0, probe.duration_sec)]
+                if keep != [(0.0, probe.duration_sec)]:
+                    keep = snap_to_frames(keep, probe.fps, probe.duration_sec) or [(0.0, probe.duration_sec)]
             source_words = all_words
             words = remap_words(all_words, keep)
         else:
@@ -2870,7 +2913,7 @@ class VideoEditor:
 
     def _render_cmd(
         self, input_path: Path, output_path: Path, filter_complex: str, v_label: str, a_label: str,
-        vkbps: int, preset: str,
+        vkbps: int, preset: str, *, audio_codec: str = "aac",
     ) -> list[str]:
         cmd = [
             self.settings.ffmpeg_bin, "-y", "-hide_banner", "-nostats", "-progress", "pipe:1",
@@ -2879,8 +2922,12 @@ class VideoEditor:
             "-filter_complex_threads", str(self.settings.ffmpeg_threads),
             "-map", v_label,
         ]
-        if a_label:
+        if a_label and audio_codec == "aac":
             cmd += ["-map", a_label, "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+        elif a_label:
+            cmd += ["-map", a_label, "-c:a", audio_codec]
+            if audio_codec == "alac":
+                cmd += ["-sample_fmt:a", "s32p"]
         else:
             cmd += ["-an"]
         cmd += [
@@ -2918,11 +2965,12 @@ class VideoEditor:
         notes: list[str] = []
         loudness: dict[str, float] | None = None
         silent = False
-        if probe.has_audio:
+        original = probe.has_audio and options.audio_mode == "original"
+        if probe.has_audio and options.audio_mode == "studio":
             loudness, silent = await self._measure_loudness(input_path, pieces, options, noise_floor_db)
         # Nothing to normalise in silence, and loudnorm breaks on short silence (see LOUDNORM_MIN_SEC).
         normalize = not silent and not (loudness is None and duration < LOUDNORM_MIN_SEC)
-        if not normalize:
+        if not normalize and options.audio_mode == "studio":
             logger.info("job_id=%d audio is %s; loudness normalisation skipped.", job_id,
                         "silent" if silent else f"short ({duration:.1f}s) and unmeasured")
         output_path = job_dir / f"edited_{job_id}.mp4"
@@ -2933,11 +2981,10 @@ class VideoEditor:
             (pieces, options, self.settings.ffmpeg_preset, "full", ass_name),
             (safe_pieces, safe_options, "superfast", "full", ass_name),
         ]
-        if probe.has_audio:
-            candidates += [
-                (safe_pieces, safe_options, "superfast", "basic", ass_name),
-                (safe_pieces, safe_options, "superfast", "plain", ass_name),
-            ]
+        if probe.has_audio and not original:
+            if options.audio_mode == "studio":
+                candidates.append((safe_pieces, safe_options, "superfast", "basic", ass_name))
+            candidates.append((safe_pieces, safe_options, "superfast", "plain", ass_name))
         if ass_name:
             candidates.append((safe_pieces, safe_options, "superfast", "basic" if probe.has_audio else "full", None))
         attempts: list[tuple[list[Piece], EditOptions, str, str, str | None]] = []
@@ -2949,14 +2996,27 @@ class VideoEditor:
             await self._report(progress, "render", frac)
 
         errors: list[str] = []
+        copy_supported = True
         for n, (r_pieces, r_options, preset, audio_level, r_ass) in enumerate(attempts, start=1):
             filter_complex, v_label, a_label = build_filtergraph(
                 probe=probe, pieces=r_pieces, options=r_options, ass_name=r_ass,
                 fonts_dir=self._fonts_dir_rel(job_dir), noise_floor_db=noise_floor_db, loudness=loudness,
                 audio_level=audio_level, normalize=normalize,
             )
-            cmd = self._render_cmd(input_path, output_path, filter_complex, v_label, a_label, vkbps, preset)
+            codec = "aac"
+            if original:
+                codec = "copy" if a_label == "0:a:0" and copy_supported else "alac"
+            cmd = self._render_cmd(input_path, output_path, filter_complex, v_label, a_label, vkbps, preset,
+                                   audio_codec=codec)
             rc, err = await _run_ffmpeg_with_progress(cmd, total_sec=duration, cwd=job_dir, on_progress=on_render)
+            if rc and codec == "copy" and any(reason in err.lower() for reason in (
+                "could not find tag for codec", "codec not currently supported", "not supported in container",
+            )):
+                # MP4 cannot carry every input codec. Keep the sample rate and channels.
+                copy_supported = False
+                cmd = self._render_cmd(input_path, output_path, filter_complex, v_label, a_label, vkbps,
+                                       preset, audio_codec="alac")
+                rc, err = await _run_ffmpeg_with_progress(cmd, total_sec=duration, cwd=job_dir, on_progress=on_render)
             if rc == 0 and output_path.exists() and output_path.stat().st_size > 0:
                 if n > 1:
                     logger.warning(
@@ -2974,10 +3034,12 @@ class VideoEditor:
         else:
             raise RuntimeError("FFmpeg render failed: " + " || ".join(errors)[-700:])
 
-        await self._fit_size(output_path, duration, vkbps, job_id)
+        await self._fit_size(output_path, duration, vkbps, job_id, preserve_audio=original)
         return output_path, notes
 
-    async def _fit_size(self, path: Path, duration: float, vkbps: int, job_id: int) -> None:
+    async def _fit_size(
+        self, path: Path, duration: float, vkbps: int, job_id: int, *, preserve_audio: bool = False
+    ) -> None:
         """Re-encode at a lower bitrate if the render came out over the upload limit.
 
         A second, harder pass (720p, 128k audio) follows if the first is still too big, so a
@@ -2988,14 +3050,23 @@ class VideoEditor:
             return
         # Budget from the real length, not the requested bitrate: CRF/VBV can overshoot it.
         total_kbps = limit * 8 / 1000 / max(duration, 1.0)
-        target = max(300, min(vkbps, int(total_kbps * 0.92 - 160)))
+        audio_kbps = 160
+        if preserve_audio:
+            # Lossless audio can take a significant share of the upload budget.
+            rc, rate, _ = await _run_subprocess([
+                self.settings.ffprobe_bin, "-v", "error", "-select_streams", "a:0",
+                "-show_entries", "stream=bit_rate", "-of", "csv=p=0", str(path),
+            ])
+            if rc == 0 and rate.strip().isdigit():
+                audio_kbps = math.ceil(int(rate.strip()) / 1000)
+        target = max(300, min(vkbps, int(total_kbps * 0.92 - audio_kbps)))
         smaller = path.with_name(path.stem + "_small.mp4")
         for attempt in (1, 2):
             logger.warning("job_id=%d output %.1f MB is over the %d MB limit; re-encoding at %d kbps (pass %d).",
                            job_id, size / 1048576, self.settings.max_output_mb, target, attempt)
             extra = ([] if attempt == 1 else
                      ["-vf", "scale='if(gt(iw,ih),-2,min(720,iw))':'if(gt(iw,ih),min(720,ih),-2)'"])
-            audio = ["-c:a", "copy"] if attempt == 1 else ["-c:a", "aac", "-b:a", "128k"]
+            audio = ["-c:a", "copy"] if preserve_audio or attempt == 1 else ["-c:a", "aac", "-b:a", "128k"]
             rc, _out, err = await _run_subprocess([
                 self.settings.ffmpeg_bin, "-y", "-hide_banner", "-i", str(path), "-map", "0",
                 *extra, "-c:v", "libx264", "-preset", self.settings.ffmpeg_preset, "-b:v", f"{target}k",
@@ -3011,7 +3082,8 @@ class VideoEditor:
                 smaller.unlink(missing_ok=True)
                 logger.error("job_id=%d size fix failed: %s", job_id, err.strip()[-300:])
             total_kbps = limit * 8 / 1000 / max(duration, 1.0)
-            target = max(200, int(min(target, total_kbps * 0.92 - 128) * 0.85))
+            reserve = audio_kbps if preserve_audio else 128
+            target = max(200, int(min(target, total_kbps * 0.92 - reserve) * 0.85))
 
     @staticmethod
     def _framing_matters(probe: VideoProbe, options: EditOptions) -> bool:

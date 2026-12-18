@@ -60,6 +60,7 @@ from stats import (
 )
 from subscription import CHECK_CALLBACK, SubscriptionChecker
 from styles import (
+    AUDIO_MODES,
     CAPTION_STYLES,
     CUT_PROFILES,
     FORMATS,
@@ -94,11 +95,12 @@ PICK_FIELDS: dict[str, list[str]] = {
     "highlight": list(HIGHLIGHT_COLORS),
     "position": list(POSITIONS),
     "cut": list(CUT_PROFILES),
+    "audio_mode": list(AUDIO_MODES),
     "aspect": list(FORMATS),
     "language": list(LANGUAGES),
 }
 # Fields whose values get a one-line explanation on their screen.
-DESCRIBED_FIELDS = {"captions": "capd", "cut": "cutd"}
+DESCRIBED_FIELDS = {"captions": "capd", "cut": "cutd", "audio_mode": "audiod"}
 # How many choice buttons per row on a pick screen.
 PICK_ROW_WIDTH = {"highlight": 2, "position": 3, "captions": 2}
 
@@ -173,6 +175,7 @@ def render_panel(token: str, item: PendingSelection, *, has_ai: bool) -> tuple[s
         if opts.captions != "none":
             rows.append(field_btn("position"))
         rows.append(field_btn("cut"))
+        rows.append(field_btn("audio_mode"))
         rows.append(field_btn("aspect"))
         rows.append(field_btn("language"))
         on = sum(1 for f in visible_toggles(has_ai) if getattr(opts, f))
@@ -730,7 +733,8 @@ def create_router(
         caption_key = (caption or "").strip().lower()
         if caption_key in PRESETS:
             item.options = dataclasses.replace(
-                PRESETS[caption_key].options, language=options.language, highlight=options.highlight
+                PRESETS[caption_key].options, language=options.language, highlight=options.highlight,
+                audio_mode=options.audio_mode,
             )
             status = await reply(t(lang, "queuing"))
             job_id, position = await _enqueue(item, status.message_id)
@@ -830,7 +834,7 @@ def create_router(
                 language=opts.language,
                 highlight=opts.highlight,
                 aspect=opts.aspect,
-                audio_fix=opts.audio_fix,
+                audio_mode=opts.audio_mode,
                 srt=opts.srt,
                 hook=opts.hook,
                 cover=opts.cover,

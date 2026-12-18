@@ -78,7 +78,7 @@ class SoundTests(unittest.TestCase):
         stats = parse_loudnorm_stats(LOUDNORM_STDERR)
         assert stats is not None
         self.assertAlmostEqual(stats["input_i"], -23.41)
-        chain = audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats)
+        chain = audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-50.0, loudness=stats)
         self.assertIn("dynaudnorm", chain)
         self.assertIn("deesser", chain)
         self.assertIn("equalizer=f=3300", chain)  # voice presence EQ
@@ -87,9 +87,7 @@ class SoundTests(unittest.TestCase):
         self.assertTrue(chain.startswith("afade=t=in:d=0.03,"))
         self.assertNotIn("loudnorm", chain)
         self.assertTrue(chain.endswith("aresample=48000"))
-        # audio clean-up off: loudness only, as before
-        plain = audio_post_chain(EditOptions(audio_fix=False))
-        self.assertEqual(plain, "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000")
+        self.assertEqual(audio_post_chain(EditOptions(audio_mode="original"), loudness=stats), "")
 
     def test_final_stage_falls_back_and_caps_gain(self) -> None:
         stats = parse_loudnorm_stats(LOUDNORM_STDERR)
@@ -97,7 +95,7 @@ class SoundTests(unittest.TestCase):
         try:
             # FFmpeg without alimiter: the measured, linear loudnorm as before
             editor.set_unusable_filters({"alimiter", "voice_eq"})
-            chain = audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats)
+            chain = audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-50.0, loudness=stats)
             self.assertIn("measured_I=-23.41", chain)
             self.assertIn("linear=true", chain)
             self.assertNotIn("equalizer", chain)
@@ -105,11 +103,11 @@ class SoundTests(unittest.TestCase):
             editor.set_unusable_filters(set())
         # a near-silent recording is not blasted up by more than MAX_GAIN_DB
         quiet = dict(stats, input_i=-60.0)
-        chain = audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=quiet)
+        chain = audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-50.0, loudness=quiet)
         self.assertIn(f"volume={editor.MAX_GAIN_DB:.2f}dB", chain)
         # an already loud one is turned down, never clipped
         loud = dict(stats, input_i=-8.0)
-        self.assertIn("volume=-6.00dB", audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=loud))
+        self.assertIn("volume=-6.00dB", audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-50.0, loudness=loud))
 
     @unittest.skipUnless(HAS_FFMPEG, "ffmpeg not installed")
     def test_loud_voice_never_clips(self) -> None:
@@ -124,12 +122,12 @@ class SoundTests(unittest.TestCase):
                             ("aevalsrc='0.3*(sin(2*PI*150*t)+0.6*sin(2*PI*300*t+1)+0.3*sin(2*PI*2900*t))"
                              "*(0.5+0.5*sin(2*PI*3*t))*between(mod(t\\,2.3)\\,0\\,1.7)':s=48000:d=8"),
                             str(src)], check=True)
-            m = audio_post_chain(EditOptions(), noise_floor_db=-60.0, measure=True)
+            m = audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-60.0, measure=True)
             r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-af", m, "-f", "null", "-"],
                                capture_output=True, text=True, check=True)
             stats = parse_loudnorm_stats(r.stderr)
             assert stats is not None
-            chain = audio_post_chain(EditOptions(), noise_floor_db=-60.0, loudness=stats)
+            chain = audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-60.0, loudness=stats)
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", chain,
                             "-c:a", "aac", "-b:a", "160k", str(out)], check=True)
             r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(out), "-af", "ebur128=peak=true",
@@ -142,16 +140,16 @@ class SoundTests(unittest.TestCase):
 
     def test_expander_quiets_pauses_only_with_measured_loudness(self) -> None:
         stats = parse_loudnorm_stats(LOUDNORM_STDERR)
-        chain = audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats)
+        chain = audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-50.0, loudness=stats)
         if editor.filter_usable("agate"):
             self.assertIn("agate=", chain)
             # the gate sits 16 dB under the measured voice and runs before the final gain
             self.assertLess(chain.index("agate="), chain.index("volume=") if "volume=" in chain else len(chain))
-        self.assertNotIn("agate=", audio_post_chain(EditOptions(), noise_floor_db=-50.0, measure=True))
-        self.assertNotIn("agate=", audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats, level="basic"))
+        self.assertNotIn("agate=", audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-50.0, measure=True))
+        self.assertNotIn("agate=", audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-50.0, loudness=stats, level="basic"))
         try:
             editor.set_unusable_filters({"agate"})
-            self.assertNotIn("agate=", audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats))
+            self.assertNotIn("agate=", audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-50.0, loudness=stats))
         finally:
             editor.set_unusable_filters(set())
 
@@ -171,12 +169,12 @@ class SoundTests(unittest.TestCase):
                             "-f", "lavfi", "-i", "sine=f=50:r=48000:d=10",
                             "-filter_complex", "[2]volume=0.004[h];[0][1][h]amix=inputs=3:normalize=0",
                             "-ac", "1", str(src)], check=True)
-            m = audio_post_chain(EditOptions(), noise_floor_db=-50.0, measure=True)
+            m = audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-50.0, measure=True)
             r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-af", m, "-f", "null", "-"],
                                capture_output=True, text=True, check=True)
             stats = parse_loudnorm_stats(r.stderr)
             assert stats is not None
-            chain = audio_post_chain(EditOptions(), noise_floor_db=-50.0, loudness=stats)
+            chain = audio_post_chain(EditOptions(audio_mode="studio"), noise_floor_db=-50.0, loudness=stats)
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", chain,
                             "-c:a", "aac", "-b:a", "160k", str(out)], check=True)
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(out), "-af", "pan=mono|c0=c0",
@@ -209,13 +207,13 @@ class SoundTests(unittest.TestCase):
 
     def test_measure_graph_is_audio_only_with_the_same_cuts(self) -> None:
         pieces = [Piece(0.0, 2.0, fade_out=True), Piece(3.0, 5.0, fade_in=True)]
-        g = build_audio_measure_graph(pieces, EditOptions(), -45.0)
+        g = build_audio_measure_graph(pieces, EditOptions(audio_mode="studio"), -45.0)
         self.assertNotIn("[0:v]", g)
         self.assertIn("concat=n=2:v=0:a=1", g)
         self.assertIn("print_format=json", g)
         self.assertIn("afade=t=in", g)
         full, _v, _a = build_filtergraph(
-            probe=VideoProbe(5.0, 1080, 1920, True, 30.0), pieces=pieces, options=EditOptions(),
+            probe=VideoProbe(5.0, 1080, 1920, True, 30.0), pieces=pieces, options=EditOptions(audio_mode="studio"),
             ass_name=None, fonts_dir=None, noise_floor_db=-45.0,
         )
         self.assertIn("atrim=start=3.0000:end=5.0000", full)
@@ -404,7 +402,7 @@ class RenderSafetyTests(unittest.TestCase):
             with mock.patch.object(editor, "_run_ffmpeg_with_progress", flaky):
                 out, _notes = await ed._render(
                     job_id=1, input_path=src, job_dir=tmp, probe=probe, pieces=pieces,
-                    options=EditOptions(zoom=True, color=True), ass_name=None, duration=2.8,
+                    options=EditOptions(audio_mode="studio", zoom=True, color=True), ass_name=None, duration=2.8,
                     noise_floor_db=-60.0, progress=None,
                 )
                 return out
