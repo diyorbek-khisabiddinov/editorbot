@@ -32,6 +32,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from net_tls import module_command
+import threads_dl
 
 logger = logging.getLogger(__name__)
 
@@ -621,6 +622,8 @@ class LinkDownloader:
         self.ffprobe_bin = ffprobe_bin
         self.run = runner or run_process
         self._streams = runner is None  # the real runner can pass progress lines on
+        # yt-dlp can't open Threads; the bot reads Threads pages itself (threads_dl.py).
+        self.threads_clients: Callable[[], list[threads_dl.Http]] = threads_dl.default_clients
         self.js_runtime = find_js_runtime(settings)
         self.notify = notify
         self.clock = clock
@@ -806,6 +809,8 @@ class LinkDownloader:
         self, url: str, platform: str, workdir: Path,
         on_progress: Callable[[float], Awaitable[None]] | None = None,
     ) -> Downloaded:
+        if platform == "threads":
+            return await self._download_threads(url, workdir, on_progress)
         attempts = plan_attempts(platform, self.settings, self.impersonate)
         last = LinkError("other")
         for i, attempt in enumerate(attempts):
@@ -849,6 +854,46 @@ class LinkDownloader:
             if last.reason == "rate_limited" and i + 1 < len(attempts):
                 await asyncio.sleep(3)
         raise last
+
+    async def _download_threads(
+        self, url: str, workdir: Path,
+        on_progress: Callable[[float], Awaitable[None]] | None = None,
+    ) -> Downloaded:
+        dest = workdir / "threads.mp4"
+        max_bytes = self.settings.download_limit_mb(self.max_upload_bytes) * 1048576
+        cookie_sets = [{}]
+        cookies = threads_dl.load_cookies(self.settings.cookies_for("threads"))
+        if cookies:
+            cookie_sets.append(cookies)
+        loop = asyncio.get_running_loop()
+        shown = [-100.0]
+
+        def on_chunk(done: int, total: int) -> None:
+            if on_progress is None or not total:
+                return
+            pct = min(100.0, done * 100.0 / total)
+            if pct - shown[0] >= 5 or (pct >= 100 and shown[0] < 100):
+                shown[0] = pct
+                asyncio.run_coroutine_threadsafe(on_progress(pct), loop)
+
+        def work() -> tuple[threads_dl.ThreadsVideo, str]:
+            return threads_dl.fetch_with_fallback(self.threads_clients(), url, dest, max_bytes,
+                                                  cookie_sets, on_chunk)
+
+        started = self.clock()
+        try:
+            video, attempt = await asyncio.wait_for(asyncio.to_thread(work), self._timeout())
+        except asyncio.TimeoutError:
+            raise LinkError("timeout", f"Threads took over {self._timeout():.0f} s") from None
+        except threads_dl.ThreadsError as e:
+            logger.warning("Link threads failed: %s | %s", e.reason, e.detail[:400])
+            raise LinkError(e.reason, e.detail) from None
+        logger.info("Link threads downloaded (%s, %.1f s).", attempt, self.clock() - started)
+        return Downloaded(
+            path=dest, workdir=workdir, platform="threads", duration=video.duration,
+            width=video.width, height=video.height, size=dest.stat().st_size,
+            title=video.title, attempt=attempt,
+        )
 
     def _timeout(self) -> float:
         """One attempt's limit: LINK_TIMEOUT_SEC, longer when big files (local server) are allowed."""

@@ -392,6 +392,10 @@ usual editing panel, so a downloaded video is edited only when the user chooses 
   for 6 hours, so it does not need to get the file back from Telegram. Edited videos that come out
   over the upload limit are re-encoded (a second, harder pass at 720p if needed).
 - The same link is resent from Telegram's copy for 72 hours without downloading it again.
+- Threads (threads.com, threads.net, short `threads.com/share/...` links): yt-dlp can't open
+  Threads, so the bot reads the public post page itself and takes the video from Meta's CDN.
+  Share links are followed only while they stay on Threads. A post shown only to logged-in users
+  needs a `threads.txt` cookies file (`/cookies`).
 - Only links to the sites above are fetched (no other addresses, no local network).
 - Each failure gets a clear message (private, deleted, too long, site asks for login...).
   `/stats` shows a "📥 Linklar" block, and admins are told when a site keeps failing.
