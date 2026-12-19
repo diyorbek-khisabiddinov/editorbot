@@ -43,6 +43,7 @@ class Job:
     finished_at: float | None
     options_json: str | None = None
     caption_plan_json: str | None = None
+    media_kind: str | None = None
 
 
 @dataclass(frozen=True)
@@ -613,6 +614,7 @@ class JobDatabase:
                 finished_at=None,
                 options_json=str(row["options"]) if row["options"] is not None else None,
                 caption_plan_json=row["caption_plan"],
+                media_kind=row["media_kind"],
             )
         except Exception:
             await conn.rollback()

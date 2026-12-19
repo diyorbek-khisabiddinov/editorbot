@@ -602,6 +602,20 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "✂️ Planning the edit",
     ),
     "st.render": ("🎬 Video yig'ilmoqda", "🎬 Собираю видео", "🎬 Бейне жиналуда", "🎬 Rendering the video"),
+    "st.check": (
+        "🔍 Tayyor video tekshirilmoqda", "🔍 Проверяю готовое видео",
+        "🔍 Дайын бейне тексерілуде", "🔍 Checking the finished video",
+    ),
+    "st.repair": (
+        "🛠 Muammo topildi, video qayta montaj qilinmoqda", "🛠 Исправляю видео и собираю заново",
+        "🛠 Ақау табылды, бейне қайта өңделуде", "🛠 Fixing the video and rendering again",
+    ),
+    "e.check": (
+        "Video qayta montajdan keyin ham tekshiruvdan o‘tmadi. Asl faylni boshqa uslubda sinab ko‘ring.",
+        "Видео не прошло проверку после повторного монтажа. Попробуйте другой стиль для исходного файла.",
+        "Бейне қайта өңделгеннен кейін де тексеруден өтпеді. Бастапқы файлға басқа стиль қолданып көріңіз.",
+        "The video failed verification after a second render. Try a different style with the original file.",
+    ),
     "st.send": ("📤 Video yuborilmoqda", "📤 Отправляю видео", "📤 Бейне жіберілуде", "📤 Sending the video"),
     "st.other": ("⚙️ Ishlanmoqda", "⚙️ Обработка", "⚙️ Өңделуде", "⚙️ Processing"),
     "done.title": ("✅ <b>Tayyor!</b>", "✅ <b>Готово!</b>", "✅ <b>Дайын!</b>", "✅ <b>Done!</b>"),

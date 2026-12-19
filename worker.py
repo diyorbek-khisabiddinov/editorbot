@@ -20,6 +20,7 @@ from downloader import find_kept
 from editor import CaptionPlan, VideoEditor
 from i18n import fmt_dur, has, norm_lang, summary, t
 from retention import after_video_keyboard, reward_inviter
+from render_check import RenderError
 from styles import EditOptions, get_preset
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,10 @@ _STAGES: dict[str, tuple[str, float, float]] = {
     "audio": ("st.audio", 5, 8),
     "transcribe": ("st.transcribe", 8, 45),
     "analyze": ("st.analyze", 45, 55),
-    "render": ("st.render", 55, 97),
+    "render": ("st.render", 55, 90),
+    "check": ("st.check", 90, 92),
+    "repair": ("st.repair", 92, 96),
+    "recheck": ("st.check", 96, 97),
     "send": ("st.send", 97, 100),
 }
 
@@ -54,6 +58,8 @@ def describe_options(opts: EditOptions, lang: str | None = None) -> str:
 
 
 def format_error(exc: BaseException, settings: Settings, lang: str | None = None) -> str:
+    if isinstance(exc, RenderError):
+        return t(lang, "e.check")
     text = str(exc)
     if isinstance(exc, ValueError) and "exceeds limit" in text:
         return t(lang, "e.too_long", max_dur=fmt_dur(settings.max_duration_sec))
@@ -279,6 +285,7 @@ class JobWorker:
                 options=options,
                 progress=progress,
                 caption_plan=CaptionPlan.from_json(job.caption_plan_json) if job.caption_plan_json else None,
+                video_note=job.media_kind == "video_note",
             )
 
             if preview:

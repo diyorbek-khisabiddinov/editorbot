@@ -217,6 +217,7 @@ class ClipTests(unittest.IsolatedAsyncioTestCase):
                     12,
                     time.monotonic(),
                     EditOptions(captions="premium", size="large"),
+                    media_kind="video_note",
                 )
                 for lang in LANGS:
                     item.lang = lang
@@ -259,6 +260,7 @@ class ClipTests(unittest.IsolatedAsyncioTestCase):
                     reward.assert_not_awaited()
                 worker._send_video.assert_awaited_once()
                 self.assertEqual(ed.process_video.await_args.kwargs["input_path"], Path("sample"))
+                self.assertTrue(ed.process_video.await_args.kwargs["video_note"])
                 self.assertIsNone(await db.get_job_for_user(job.id, 42))
                 self.assertEqual((await db.get_stats())["done"], 1)
                 limits = dict(max_queue_size=10, user_max_active_jobs=1, user_hourly_limit=1)

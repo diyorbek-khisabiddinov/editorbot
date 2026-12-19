@@ -32,11 +32,12 @@ import wave
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from config import Settings
 from ai_router import AiRouter, cache_key, fit_language
 from ai_tasks import GAP_TEXT, EditPlan, edit_transcript, listen_windows, transcribe_via_api
+from render_check import LayoutError, RenderError, Samples, check_streams, inspect_frames
 from styles import CaptionStyle, CutProfile, EditOptions, PRO_STYLES, apply_preset, choose_style
 from textfit import cap_height_px, fit_font_size, text_width_px, supported_font
 
@@ -65,6 +66,7 @@ class VideoProbe:
     height: int
     has_audio: bool
     fps: float = 30.0
+    note_crop: tuple[int, int, int] | None = None  # x, y, diameter in source pixels
 
 
 @dataclass(frozen=True)
@@ -173,7 +175,7 @@ def cleanup_stale_tmp(tmp_dir: Path) -> int:
     return removed
 
 
-async def _run_subprocess(cmd: list[str], cwd: Path | None = None) -> tuple[int, str, str]:
+async def _run_binary(cmd: list[str], cwd: Path | None = None) -> tuple[int, bytes, str]:
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
@@ -186,11 +188,12 @@ async def _run_subprocess(cmd: list[str], cwd: Path | None = None) -> tuple[int,
         proc.kill()
         await proc.wait()
         raise
-    return (
-        proc.returncode or 0,
-        stdout_b.decode("utf-8", errors="replace"),
-        stderr_b.decode("utf-8", errors="replace"),
-    )
+    return proc.returncode or 0, stdout_b, stderr_b.decode("utf-8", errors="replace")
+
+
+async def _run_subprocess(cmd: list[str], cwd: Path | None = None) -> tuple[int, str, str]:
+    rc, data, err = await _run_binary(cmd, cwd)
+    return rc, data.decode("utf-8", errors="replace"), err
 
 
 async def _run_ffmpeg_with_progress(
@@ -293,8 +296,7 @@ def parse_probe_json(data: dict[str, Any]) -> VideoProbe:
     return VideoProbe(duration_sec=duration, width=width, height=height, has_audio=has_audio, fps=fps)
 
 
-async def probe_video(input_path: Path, ffprobe_bin: str = "ffprobe") -> VideoProbe:
-    """Inspect video duration, resolution, fps and audio presence with ffprobe."""
+async def _probe_info(input_path: Path, ffprobe_bin: str) -> dict[str, Any]:
     cmd = [
         ffprobe_bin, "-v", "error", "-print_format", "json",
         "-show_format", "-show_streams", str(input_path),
@@ -302,7 +304,12 @@ async def probe_video(input_path: Path, ffprobe_bin: str = "ffprobe") -> VideoPr
     rc, stdout, stderr = await _run_subprocess(cmd)
     if rc != 0:
         raise RuntimeError(f"ffprobe failed (rc={rc}): {stderr.strip()}")
-    return parse_probe_json(json.loads(stdout))
+    return json.loads(stdout)
+
+
+async def probe_video(input_path: Path, ffprobe_bin: str = "ffprobe") -> VideoProbe:
+    """Inspect video duration, resolution, fps and audio presence with ffprobe."""
+    return parse_probe_json(await _probe_info(input_path, ffprobe_bin))
 
 
 # ---------------------------------------------------------------------------
@@ -1353,6 +1360,7 @@ def write_ass_subtitles(
         style = replace(style, font_name=family, font_size=round(cap / cap_height_px(1, family)),
                         bold=True, leading=0.)
     occupied = list(avoid or ())
+    pictures = [zone for zone in occupied if isinstance(zone, _PictureZone)]
     conflicts: list[tuple[float, float]] = []
     previous = None
     out = [_ass_header(style, width, height, position)]
@@ -1363,6 +1371,7 @@ def write_ass_subtitles(
     tall = height >= width * 1.6
     safe_lo = height * (0.15 if tall else 0.06)
     safe_hi = height * (0.745 if tall else 0.93)
+    picture_inset = height * (.105 if tall else .032)
     title_end = min(title_duration, 3.2) if title and title_duration > 0 else (3.2 if title else 0.0)
 
     def fmt_token(t: str) -> str:
@@ -1401,10 +1410,20 @@ def write_ass_subtitles(
                 base = round(base * 1.10)
             size = fit_font_size(line_texts, base, room * .97 - 2 * pad_x, min_scale=.01,
                                  outline=style.outline_width, font=style.font_name)
-            # Even the largest custom two-line style must fit the emergency strip.
+            # A centred picture has symmetric text lanes. Keep all lines (including
+            # animated boxes) in the chosen lane for the entire cue.
+            picture = next((p for p in pictures if p.start < cue.end and p.end > cue.start), None)
+            lo, hi = safe_lo, safe_hi
+            max_block = height * (.155 if tall else .26) - 16
+            if picture:
+                if position == "top":
+                    lo, hi = picture_inset, picture.top - 14
+                else:
+                    lo, hi = picture.bottom + 14, height - picture_inset
+                max_block = hi - lo - 2
             step = _line_step(style.font_name, 1, style.uppercase, style.leading)
             needed = (len(lines) - 1) * step + cap_height_px(1, style.font_name) + .7
-            size = min(size, int((safe_hi - _picture_height(width, height) - 16 - 14 * style.rise) / needed))
+            size = min(size, int((max_block - 14 * style.rise) / needed))
             size = max(1, size)
             fs = f"\\fs{size}" if size != style.font_size else ""
             high_key = any(a < cue.end and b > cue.start for a, b in (bright or ()))
@@ -1418,7 +1437,12 @@ def write_ass_subtitles(
             top = ys[0] - cap / 2 - margin
             block = ys[-1] + cap / 2 + margin + (14 if style.rise else 0) - top
             last = previous[1] - block if previous and cue.start - previous[0] < .8 else None
-            dest = _free_top(top, block, cue.start, cue.end, avoid or [], safe_lo, safe_hi, last)
+            if picture:
+                top_target = hi - block if position == "top" else lo
+                last = None
+            else:
+                top_target = top
+            dest = _free_top(top_target, block, cue.start, cue.end, avoid or [], lo, hi, last)
             if dest is None:
                 conflicts.append((cue.start, cue.end))
                 continue
@@ -1475,6 +1499,9 @@ def write_ass_subtitles(
                                           rise_ms=min(entrance_ms, ms) if style.rise else 0))
 
     if title:
+        if any(p.start < title_end for p in pictures):
+            lay = replace(lay, title_top=picture_inset)
+            safe_hi = height - picture_inset
         out += _title_events(title, width, lay, title_end, style, occupied, safe_hi)
     path.write_text("".join(out), encoding="utf-8")
     return conflicts
@@ -2224,6 +2251,51 @@ def _filter_path(path: str) -> str:
 DEFAULT_SUBJECT_POS = (0.5, 0.35)  # no face found: punch in slightly above centre
 
 
+def _has_round_border(data: bytes) -> bool:
+    """Look for flat corners meeting moving picture at the inscribed circle."""
+    import numpy as np
+
+    if not data or len(data) % (128 * 128):
+        return False
+    y, x = np.ogrid[:128, :128]
+    radius = np.hypot(x - 63.5, y - 63.5) / 64
+    frames = np.frombuffer(data, dtype=np.uint8).reshape(-1, 128, 128)
+    hits = 0
+    for frame in frames:
+        outside = frame[radius > 1.045]
+        delta = np.abs(frame - np.median(outside))
+        if (np.mean(delta[radius > 1.045] < 12) > .97
+                and np.mean(delta[(radius > .94) & (radius < .98)] > 22) > .62):
+            hits += 1
+    return hits * 2 > len(frames)
+
+
+async def note_crop(path: Path, probe: VideoProbe, ffmpeg: str, video_note: bool) -> tuple[int, int, int] | None:
+    """Telegram knows the type. Saved MP4s may only have the visible circular edge."""
+    w, h = probe.width, probe.height
+    if min(w, h) < 16:
+        return None
+    if video_note:
+        side = min(w, h) // 2 * 2
+        return (w - side) // 4 * 2, (h - side) // 4 * 2, side
+    candidates = [h] if abs(w - h) <= 2 else []
+    # Older exports put the square at the top of a fixed caption matte.
+    # Match the aspect ratio even when Telegram has resized the export.
+    if any(abs(h - w * ratio) <= 2 for ratio in (1, 5 / 4, 16 / 9)):
+        candidates.append(_even(h * (.59 if h >= 1.6 * w else .67)))
+    for strip in candidates:
+        side = min(strip, w) // 2 * 2
+        x, y = (w - side) // 4 * 2, (strip - side) // 4 * 2
+        rc, samples, _ = await _run_binary([
+            ffmpeg, "-v", "error", "-i", str(path), "-an", "-frames:v", "3",
+            "-vf", f"fps=3:round=up,crop={side}:{side}:{x}:{y},scale=128:128",
+            "-f", "rawvideo", "-pix_fmt", "gray", "-",
+        ])
+        if not rc and _has_round_border(samples):
+            return x, y, side
+    return None
+
+
 def _fit_chain(
     probe: VideoProbe,
     w: int,
@@ -2273,6 +2345,14 @@ def _fit_chain(
 FaceZone = tuple[float, float, float, float]  # (output start, output end, top px, bottom px)
 
 
+class _PictureZone(NamedTuple):
+    """A protected full picture with space for captions outside it."""
+    start: float
+    end: float
+    top: float
+    bottom: float
+
+
 def frame_pieces(pieces: list[Piece], track: list[FaceSample], lights: list[tuple[float, float]],
                  probe: VideoProbe, w: int, h: int) -> list[Piece]:
     """Keep the crop stable but preserve every sampled face for timed text exclusion."""
@@ -2307,8 +2387,12 @@ def _fit_scale(probe: VideoProbe, w: int, h: int, contain: bool = False) -> floa
     return fit(w / probe.width, h / probe.height)
 
 
-def _picture_height(w: int, h: int) -> int:
-    return _even(h * (.59 if h >= w * 1.6 else .67))
+def _picture_height(w: int, h: int, circle: bool) -> int:
+    # Even offsets on subsampled video, leaving room for two caption lines.
+    ph = h * (.62 if w < h < 1.6 * w else .58)
+    if circle:
+        ph = min(.9 * w, ph)
+    return h - 4 * round((h - ph) / 4)
 
 
 def face_zones(pieces: list[Piece], probe: VideoProbe, w: int, h: int) -> list[FaceZone]:
@@ -2319,8 +2403,9 @@ def face_zones(pieces: list[Piece], probe: VideoProbe, w: int, h: int) -> list[F
     t = 0.
     for p in pieces:
         dur = p.end - p.start
-        if p.matte:
-            zones.append((t, t + dur, 0, _picture_height(w, h)))
+        if probe.note_crop or p.matte:
+            edge = (h - _picture_height(w, h, bool(probe.note_crop))) / 2
+            zones.append(_PictureZone(t, t + dur, edge, h - edge))
         elif p.center is not None and p.face_h:
             _, (_, oy) = _fit_chain(probe, w, h, "[i]", "[o]", "f", p.center, contain=p.contain)
             scale = _fit_scale(probe, w, h, p.contain) * probe.height
@@ -2705,6 +2790,51 @@ def _original_audio(parts: list[str], pieces: list[Piece], duration: float) -> s
     return "[aout]"
 
 
+def _note_diameter(w: int, h: int, text: bool) -> int:
+    return _picture_height(w, h, True) if text else 4 * round(min(w, h) * .92 / 4)
+
+
+def _framed_chain(src: str, dst: str, tag: str, w: int, h: int, *, circle: bool, text: bool = True) -> str:
+    """Centre the whole picture on a soft, dark copy. Build the circle mask only once."""
+    ph = _note_diameter(w, h, text) if circle else _picture_height(w, h, False)
+    bw, bh = _even(w / 5), _even(h / 5)
+    chain = (
+        f"{src}split[bg{tag}][fg{tag}];"
+        f"[bg{tag}]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},"
+        f"boxblur=16:3,eq=saturation=0.72,lutyuv=y='val*0.45+7',scale={w}:{h},setsar=1[back{tag}];"
+    )
+    if circle:
+        # A few pixels of overscan hide the encoded white rim of saved Telegram notes.
+        side = _even(ph * 1.012)
+        chain += (
+            f"[fg{tag}]scale={side}:{side}:flags=lanczos,crop={ph}:{ph},setsar=1[disc{tag}];"
+            f"nullsrc=s={ph}x{ph}:r=1,trim=end_frame=1,format=gray,"
+            f"geq=lum='clip(({ph / 2}-hypot(X-(W-1)/2,Y-(H-1)/2))*255,0,255)'[mask{tag}];"
+            f"[disc{tag}][mask{tag}]alphamerge[pic{tag}];"
+        )
+    else:
+        chain += (f"[fg{tag}]scale={w}:{ph}:force_original_aspect_ratio=decrease:"
+                  f"force_divisible_by=2:flags=lanczos,setsar=1[pic{tag}];")
+    return chain + f"[back{tag}][pic{tag}]overlay=(W-w)/2:(H-h)/2,setsar=1{dst}"
+
+
+def _ass_filter(ass_name: str, fonts_dir: str | None) -> str:
+    value = f"ass=filename='{_filter_path(ass_name)}'"
+    return value + (f":fontsdir='{_filter_path(fonts_dir)}'" if fonts_dir else "")
+
+
+def _review_faces(frame: Any) -> list[FaceSample]:
+    import numpy as np
+
+    h, w = frame.shape
+    try:
+        pixels = np.zeros((FACE_INPUT, FACE_INPUT, 3), dtype=np.uint8)
+        pixels[:h, :w] = frame[:, :, None]
+        return _detect_faces_in_frames(pixels.tobytes(), w, h, 1)
+    except Exception as exc:
+        raise LayoutError("Cannot verify face clearance") from exc
+
+
 def build_filtergraph(
     *,
     probe: VideoProbe,
@@ -2727,12 +2857,13 @@ def build_filtergraph(
 
     for i, p in enumerate(pieces):
         parts.append(f"[0:v]trim=start={p.start:.9f}:end={p.end:.9f},setpts=PTS-STARTPTS[t{i}]")
+        if probe.note_crop:
+            # Every cut has the same source geometry. Composite once after concat.
+            concat_inputs.append(f"[t{i}]")
+            continue
         fit_out = f"[z{i}]" if p.zoom and not p.matte else f"[v{i}]"
         if p.matte:
-            # Extreme close-up: reserve a real caption strip without covering the picture.
-            ph = _picture_height(w, h)
-            fit = (f"[t{i}]scale={w}:{ph}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
-                   f"pad={w}:{h}:(ow-iw)/2:({ph}-ih)/2:color=0x101318,setsar=1{fit_out}")
+            fit = _framed_chain(f"[t{i}]", fit_out, str(i), w, h, circle=False)
         else:
             fit, (ox, oy) = _fit_chain(probe, w, h, f"[t{i}]", fit_out, str(i), p.center, contain=p.contain)
         parts.append(fit)
@@ -2754,7 +2885,13 @@ def build_filtergraph(
     n = len(pieces)
     # A joint concat pads each short audio segment to the last video frame.
     # Keep the audio clock tied to the same cut intervals as remap_words.
-    parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0[vc]")
+    joined = f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0"
+    if probe.note_crop:
+        x, y, side = probe.note_crop
+        parts.append(f"{joined},crop={side}:{side}:{x}:{y}[note]")
+        parts.append(_framed_chain("[note]", "[vc]", "n", w, h, circle=True, text=bool(ass_name)))
+    else:
+        parts.append(joined + "[vc]")
     if process_audio:
         parts.extend(audio_parts)
         parts.append(f"{''.join(audio_labels)}concat=n={n}:v=0:a=1[ac]")
@@ -2773,10 +2910,7 @@ def build_filtergraph(
         # concat emits microsecond PTS. Give libass rounded millisecond timestamps
         # so 399.999... ms cannot defer a 400 ms color change by an entire frame.
         video_chain.append("settb=1/1000")
-        ass_opt = f"ass=filename='{_filter_path(ass_name)}'"
-        if fonts_dir:
-            ass_opt += f":fontsdir='{_filter_path(fonts_dir)}'"
-        video_chain.append(ass_opt)
+        video_chain.append(_ass_filter(ass_name, fonts_dir))
     video_chain.append("format=yuv420p")
     parts.append("[vc]" + ",".join(video_chain) + "[vout]")
 
@@ -2862,6 +2996,7 @@ class VideoEditor:
         options: EditOptions,
         progress: ProgressCallback | None = None,
         caption_plan: CaptionPlan | None = None,
+        video_note: bool = False,
     ) -> EditResult:
         """Process a video end-to-end inside `job_dir`, bounded by a duration-scaled timeout."""
         probe = await probe_video(input_path, self.settings.ffprobe_bin)
@@ -2873,6 +3008,7 @@ class VideoEditor:
                 options=options.normalized(),
                 progress=progress,
                 caption_plan=caption_plan,
+                video_note=video_note,
             ),
             timeout=self.settings.timeout_for(probe.duration_sec),
         )
@@ -3199,6 +3335,7 @@ class VideoEditor:
         options: EditOptions,
         progress: ProgressCallback | None,
         caption_plan: CaptionPlan | None = None,
+        video_note: bool = False,
     ) -> EditResult:
         probe = await probe_video(input_path, self.settings.ffprobe_bin)
         if probe.duration_sec <= 0:
@@ -3208,6 +3345,9 @@ class VideoEditor:
                 f"Video duration {probe.duration_sec:.1f}s exceeds limit of {self.settings.max_duration_sec}s."
             )
 
+        crop = await note_crop(input_path, probe, self.settings.ffmpeg_bin, video_note)
+        if crop:
+            probe = replace(probe, note_crop=crop)
         if caption_plan is not None:
             return await self._finish_edit(
                 job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, options=options,
@@ -3385,9 +3525,9 @@ class VideoEditor:
 
         edited_duration = sum(e - s for s, e in keep)
 
-        pieces = plan_pieces(keep, source_words, zoom=options.zoom, fps=probe.fps, emphasis=emphasis,
+        pieces = plan_pieces(keep, source_words, zoom=options.zoom and not crop, fps=probe.fps, emphasis=emphasis,
                              min_shot_sec={"viral": 1.7, "premium": 3.6, "vlog": 2.1}.get(style.key, 2.4))
-        if self._framing_matters(probe, options):
+        if not crop and self._framing_matters(probe, options):
             lights: list[tuple[float, float]] = []
             track = await detect_face_track(input_path, probe, self.settings.ffmpeg_bin, lights)
             if probe.width and probe.height:
@@ -3427,38 +3567,62 @@ class VideoEditor:
             srt_path = job_dir / f"subtitles_{job_id}.srt"
             write_srt(build_cues(plan.words, CaptionStyleForSrt, edited_duration), srt_path)
 
-        # Captions are written after face tracking, so they can step off the speaker's face.
-        ass_name: str | None = None
-        if (cues and style.mode != "none") or title:
-            ass_name = "captions.ass"
-            times = []
-            t = 0.
-            for piece in pieces:
-                times.append((t, t + piece.end - piece.start))
-                t = times[-1][1]
-            for attempt in range(3):
-                conflicts = write_ass_subtitles(
-                    cues, style, job_dir / ass_name, width=w, height=h, position=options.position,
-                    title=title, title_duration=min(3.2, edited_duration), emphasis=emphasis,
-                    avoid=face_zones(pieces, probe, w, h),
-                    bright=[span for span, p in zip(times, pieces) if p.bright and not p.matte],
-                )
-                if not conflicts:
-                    break
-                # Only letterbox shots with no legal text position. A cross-cut caption
-                # can connect two incompatible layouts, so the final pass reserves all.
-                pieces = [replace(p, zoom=False, matte=True) if attempt or any(
-                    a < end and b > start for a, b in conflicts) else p
-                    for p, (start, end) in zip(pieces, times)]
-            else:
-                raise RuntimeError("Caption exceeds the reserved text strip")
-            plan = replace(plan, pieces=pieces)
-        output_path, render_notes = await self._render(
-            job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
-            options=options, ass_name=ass_name, duration=edited_duration,
-            noise_floor_db=plan.noise_floor_db, progress=progress,
-            require_captions=correction and style.mode != "none",
-        )
+        async def repair_progress(_stage: str, frac: float) -> None:
+            await self._report(progress, "repair", frac)
+
+        # Reuse the source, timed speech and cuts. Never transcribe the upload twice
+        # or render on top of the already compressed, captioned first attempt.
+        for retry in range(2):
+            render_progress = repair_progress if retry else progress
+            # Captions are written after face tracking, so they can step off the speaker's face.
+            ass_name: str | None = None
+            if (cues and style.mode != "none") or title:
+                ass_name = "captions.ass"
+                times = []
+                t = 0.
+                for piece in pieces:
+                    times.append((t, t + piece.end - piece.start))
+                    t = times[-1][1]
+                for attempt in range(3):
+                    conflicts = write_ass_subtitles(
+                        cues, style, job_dir / ass_name, width=w, height=h, position=options.position,
+                        title=title, title_duration=min(3.2, edited_duration), emphasis=emphasis,
+                        avoid=face_zones(pieces, probe, w, h),
+                        bright=[span for span, p in zip(times, pieces) if p.bright and not p.matte],
+                    )
+                    if not conflicts:
+                        break
+                    # Only letterbox shots with no legal text position. A cross-cut caption
+                    # can connect two incompatible layouts, so the final pass reserves all.
+                    pieces = [replace(p, zoom=False, matte=True) if attempt or any(
+                        a < end and b > start for a, b in conflicts) else p
+                        for p, (start, end) in zip(pieces, times)]
+                else:
+                    raise RuntimeError("Caption exceeds the reserved text strip")
+            output_path, render_notes = await self._render(
+                job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
+                options=options, ass_name=ass_name, duration=edited_duration,
+                noise_floor_db=plan.noise_floor_db, progress=render_progress,
+                require_captions=bool(retry) or (correction and style.mode != "none"),
+            )
+            await self._report(progress, "recheck" if retry else "check", 0.)
+            try:
+                if "note.no_burned_captions" in render_notes:
+                    raise LayoutError("Requested captions missing from render")
+                w, h = await self._verify_render(output_path, probe, pieces, options, ass_name, edited_duration)
+                break
+            except RenderError as exc:
+                logger.warning("job_id=%d output check %d failed: %s", job_id, retry + 1, exc)
+                if retry:
+                    raise
+                layout = isinstance(exc, LayoutError)
+                pieces = [replace(p, zoom=False, matte=p.matte or (layout and not probe.note_crop))
+                          for p in pieces]
+                options = replace(options, zoom=False, color=False)
+                if layout:
+                    options = replace(options, motion="off", size="small")
+                    style = options.caption_style
+        plan = replace(plan, pieces=pieces)
         notes += render_notes
         editable = bool(cues) and (
             options.srt or (style.mode != "none" and "note.no_burned_captions" not in notes)
@@ -3483,6 +3647,33 @@ class VideoEditor:
             removed_sentences=plan.removed_sentences,
             caption_plan=replace(plan, words=[word for cue in cues for word in cue.words]) if editable else None,
         )
+
+    async def _verify_render(
+        self, path: Path, probe: VideoProbe, pieces: list[Piece], options: EditOptions,
+        ass_name: str | None, duration: float,
+    ) -> tuple[int, int]:
+        if not path.is_file() or not 0 < path.stat().st_size <= self.settings.max_output_mb * 1024 * 1024:
+            raise RenderError("Empty, missing or oversized output")
+        try:
+            info = await _probe_info(path, self.settings.ffprobe_bin)
+            size = check_streams(info, options.frame_size, duration, probe.has_audio, probe.fps)
+        except RenderError:
+            raise
+        except (RuntimeError, ValueError, TypeError) as exc:
+            raise RenderError("Invalid output metadata") from exc
+        w, h = options.frame_size
+        subtitles = _ass_filter(ass_name, self._fonts_dir_rel(path.parent)) if ass_name else None
+        samples = Samples()
+        if probe.note_crop:
+            samples.diameter = _note_diameter(w, h, bool(subtitles)) * 360 / w
+        elif subtitles and all(p.matte for p in pieces):
+            samples.protected_height = _picture_height(w, h, False) * 360 / w
+        elif subtitles:
+            samples.faces = _review_faces
+        await inspect_frames(path.resolve(), self.settings.ffmpeg_bin, (w, h), probe.has_audio,
+                             subtitles, samples, self.settings.ffmpeg_threads)
+        logger.info("Output verified: %dx%d, %d visual samples, %d text checks", *size, samples.count, samples.checked)
+        return size
 
     async def _measure_loudness(
         self, input_path: Path, pieces: list[Piece], options: EditOptions, noise_floor_db: float | None

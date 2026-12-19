@@ -20,6 +20,20 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
   when the original aspect ratio already fits and zoom is off. Fast movement or occlusion can
   still cause missed detections.
 
+**Video notes and final checks**
+
+- Telegram video notes stay centred over a blurred background across cuts. Their subtitles
+  sit outside the circle. A local border check also recognises saved square notes and the
+  top-aligned layout from earlier exports.
+- After compression, the bot verifies file size, display dimensions and stream timing.
+  It decodes the video and audio and samples the picture roughly four times per second.
+  It checks the circle position, compares the encoded image with a reference subtitle
+  layer, and checks text against detected faces or the protected picture area.
+- If verification fails, the bot renders once more from the source using the saved
+  words and cuts. Layout problems trigger simpler typography and separate caption space.
+  Both checks run locally. A second rejected export is withheld. Brief obstructions,
+  low contrast and missed face detections can still affect the visual checks.
+
 **Choosing a look**
 
 1. Send a video or open `/settings`. New users start in **Auto**. The bot chooses from eight
@@ -165,6 +179,7 @@ editorbot/
 ├── bot.py            # aiogram v3 Telegram bot, validation, inline style picker, startup/shutdown
 ├── worker.py         # Single sequential background worker consuming SQLite jobs
 ├── editor.py         # VAD/energy cutting, retake removal, word-synced ASS captions, FFmpeg render
+├── render_check.py   # Local checks on encoded streams and rendered frames
 ├── styles.py         # Cut profiles, caption styles, formats, EditOptions and presets
 ├── db.py             # Async SQLite queue, rate-limiting, usage events, crash recovery
 ├── retention.py      # reminders, /invite, /notify, /broadcast

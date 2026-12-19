@@ -181,7 +181,7 @@ class LayoutTests(unittest.TestCase):
                         self.assertTrue(rows)
                         for row in rows:
                             y = int(re.search(r"\\(?:pos|move)\(\d+,(\d+)", row)[1])
-                            self.assertGreater(y, zones[0][-1])
+                            self.assertLess(y, zones[0][2])  # top now has its own reserved space
 
     def test_matte_preserves_all_captions(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -197,7 +197,8 @@ class LayoutTests(unittest.TestCase):
                 None,
                 None,
             )
-            with patch.object(ed, "_render", AsyncMock(return_value=(Path("out"), []))) as render:
+            with (patch.object(ed, "_render", AsyncMock(return_value=(Path("out"), []))) as render,
+                  patch.object(ed, "_verify_render", AsyncMock(return_value=(1080, 1920)))):
                 asyncio.run(
                     ed._finish_edit(
                         job_id=1,
