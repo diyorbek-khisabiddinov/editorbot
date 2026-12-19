@@ -135,6 +135,18 @@ Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom,khiss
   (too big, too long, limits), styles, caption styles, formats and languages used.
   `/stats 1` or `/stats 30` changes the period (default 7 days).
 - `/fails` — the last 10 failed videos: type, length, size, step and the real error.
+- `/dashboard` — available in private chat only to the numeric Telegram ID already pinned
+  to `khissab` and still in the admin list. Save the returned `editorbot.json`, open the
+  private site linked in the caption with the owner's ChatGPT account and choose
+  **Hisobot yuklash**. Repeat to refresh. The site stores the most recent upload for
+  that account across devices. Delete it from the same dialog. Delete downloaded copies
+  separately. The file contains Telegram IDs, usernames, names, job statistics and daily
+  activity counts. Keep it private.
+  The export uses a separate read-only connection on demand. It excludes preview jobs,
+  personal messages, caption text, media handles, raw errors and credentials. Days are
+  in UTC+5. Historic activity is limited by event retention and the bot's first/last
+  seen records. Exports larger than 12 MiB are rejected.
+
 - `/users` — who uses the bot: @username (or Telegram name), id, videos sent and done, first
   and last time seen, the most recently active first (20 by default). `/users 50` shows more
   (up to 200, split over several messages), `/users top` sorts by videos, `/users new` by

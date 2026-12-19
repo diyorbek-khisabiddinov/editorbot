@@ -31,6 +31,7 @@ from aiogram.types import (
 )
 
 from config import Settings, load_settings, setup_logging
+from dashboard import dashboard_router
 from db import CAPTION_TTL_SEC, EnqueueCheck, JobDatabase
 from editor import PREVIEW_SEC, CaptionPlan, VideoEditor, cleanup_stale_tmp, probe_audio_filters
 from i18n import (
@@ -1472,6 +1473,7 @@ async def _run(early_logs: list[str]) -> int:
     dp.include_router(
         create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids, ai=ai)
     )
+    dp.include_router(dashboard_router(db, settings.admin_ids))
     dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai, menu=menu))
     if settings.links.enabled:
         # After the main router: commands and videos go there first; a link is never an edit job.
