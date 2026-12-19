@@ -108,7 +108,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
                 await resumed.tick()
                 export.assert_not_called()
             self.assertEqual(post.call_count, 1)
-            resumed.last_sent = 0
+            resumed.last_sent = None  # as if never sent: the unchanged database goes again
             post.return_value.status_code = 403
             await resumed.tick()
             self.assertFalse(sync.file.exists())
