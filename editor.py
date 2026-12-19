@@ -143,8 +143,6 @@ class EditResult:
     post_caption: str | None = None
     notes: list[str] = field(default_factory=list)
     removed_sentences: int = 0
-    cover_path: Path | None = None  # full-size cover picture (sent as a photo when asked)
-    thumb_path: Path | None = None  # small preview Telegram shows before the video plays
     caption_plan: CaptionPlan | None = None
 
 
@@ -1185,7 +1183,7 @@ def write_ass_subtitles(
     """Write an ASS file: karaoke word highlight (colour or pill), single-word pop, or phrases.
 
     `avoid`: where the speaker's face is (see `face_zones`); captions move off it.
-    Highlighting is controlled by speech timing, independently of cover emphasis.
+    Speech timing controls word highlighting.
 
     Every caption line is its own event placed at an exact point (``\\an5\\pos``): lines get
     tight, even spacing, and boxes drawn behind a word or a line land exactly under it.
@@ -1289,154 +1287,6 @@ def _title_events(title: str, width: int, lay: CaptionLayout, duration: float) -
         events.append(_dialogue(0.0, duration, f"{{\\an5\\pos({cx:.0f},{cy - size * 0.02:.0f}){fs}{anim}}}"
                                 + _escape_ass_text(text), style="Title", layer=3))
     return events
-
-
-# ---------------------------------------------------------------------------
-# Cover (oblojka): one good frame + the hook in big letters
-# ---------------------------------------------------------------------------
-# Instagram shows a Reel on the profile grid cut to 3:4 from the middle, so the text stays
-# inside the middle 3:4 of the 9:16 frame, below the face (which sits ~40% from the top).
-
-COVER_FONT = "Montserrat Black"
-COVER_FONT_SIZE = 140
-COVER_MAX_LINES = 3
-THUMB_SIZE = (180, 320)  # Telegram's video thumbnail: at most 320 px a side, under 200 kB
-
-
-def pick_cover_time(pieces: list[Piece], duration: float) -> tuple[float, tuple[float, float] | None]:
-    """Source time to take the cover frame from, and the face there.
-
-    The longest kept piece is where the speaker talks steadily (no cut, no retake), and a
-    third of the way into it the face is settled. Very early frames often have the hand still
-    on the phone, so the first second is avoided when the video allows it.
-    """
-    if not pieces:
-        return min(1.0, max(duration * 0.3, 0.0)), None
-    early = [p for p in pieces if p.start < max(duration, 1.0) * 0.7] or pieces
-    best = max(early, key=lambda p: p.end - p.start)
-    length = best.end - best.start
-    t = best.start + length * 0.35
-    if t < 1.0 and best.end > 1.6:
-        t = 1.0
-    return min(t, max(best.end - 0.05, best.start)), best.center
-
-
-def cover_title_lines(title: str) -> list[str]:
-    tokens = title.upper().split()
-    if not tokens:
-        return []
-    wrapped = _split_lines(tokens, 12, COVER_MAX_LINES)
-    return [" ".join(tokens[i] for i in line) for line in wrapped]
-
-
-def _cover_accent_word(lines: list[str], emphasis: set[str] | None = None) -> tuple[int, int] | None:
-    """(line, word) of the word painted in the accent colour: a key word the AI chose, else the longest."""
-    if emphasis:
-        for li, line in enumerate(lines):
-            for wi, word in enumerate(line.split()):
-                if _clean_token(word).lower() in emphasis:
-                    return li, wi
-    best: tuple[int, int] | None = None
-    best_len = 0
-    for li, line in enumerate(lines):
-        for wi, word in enumerate(line.split()):
-            n = len(_clean_token(word))
-            if n > best_len:
-                best, best_len = (li, wi), n
-    return best if best_len >= 3 else None
-
-
-def write_cover_ass(
-    title: str | None, path: Path, *, width: int, height: int, accent: str, emphasis: set[str] | None = None
-) -> bool:
-    """Subtitle file for the cover picture. Returns False when there is no text to draw."""
-    lines = cover_title_lines(title or "")
-    if not lines:
-        return False
-    side = width * 0.085
-    size = fit_font_size(lines, COVER_FONT_SIZE, width - 2 * side, outline=9, min_scale=0.45, font=COVER_FONT)
-    cap = cap_height_px(size, COVER_FONT)
-    step = cap * 1.75
-    centre_y = height * 0.665
-    top_y = centre_y - step * (len(lines) - 1) / 2
-    accent_at = _cover_accent_word(lines, emphasis)
-    header = (
-        "[Script Info]\nScriptType: v4.00+\n"
-        f"PlayResX: {width}\nPlayResY: {height}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
-        "[V4+ Styles]\n"
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
-        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
-        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Cover,{COVER_FONT},{size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,"
-        "0,0,0,0,100,100,0,0,1,9,7,5,0,0,0,1\n"
-        "Style: Box,Arial,20,&H00000000,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n"
-        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-    )
-    events: list[str] = []
-    # Darken the lower part softly so white letters read on any background.
-    shade_top = top_y - step * 1.3
-    events.append(_dialogue(
-        0.0, 60.0,
-        f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H000000&\\1a&H60&\\blur90\\p1}}"
-        f"m -200 {shade_top:.0f} l {width + 200} {shade_top:.0f} l {width + 200} {height + 200} "
-        f"l -200 {height + 200}{{\\p0}}",
-        style="Box", layer=0,
-    ))
-    for li, line in enumerate(lines):
-        words = line.split()
-        parts = []
-        for wi, word in enumerate(words):
-            text = _escape_ass_text(word)
-            if accent_at == (li, wi):
-                text = f"{{\\1c{_ass_color_tag(accent)}}}{text}{{\\1c&HFFFFFF&}}"
-            parts.append(text)
-        y = top_y + li * step
-        events.append(_dialogue(0.0, 60.0, f"{{\\an5\\pos({width / 2:.0f},{y:.0f})}}" + " ".join(parts),
-                                style="Cover", layer=1))
-    path.write_text(header + "".join(events), encoding="utf-8")
-    return True
-
-
-def build_cover_command(
-    ffmpeg_bin: str,
-    input_path: Path,
-    probe: VideoProbe,
-    *,
-    at: float,
-    center: tuple[float, float] | None,
-    width: int,
-    height: int,
-    color: bool,
-    ass_name: str | None,
-    fonts_dir: str | None,
-    cover_name: str,
-    thumb_name: str,
-) -> list[str]:
-    """One FFmpeg run: the sharpest of ~8 frames near `at`, framed like the video, plus text.
-
-    Writes the full-size cover (JPEG) and Telegram's small thumbnail in the same pass.
-    Only two seconds of the source are decoded.
-    """
-    window = 2.0
-    start = max(0.0, min(at - window / 2, probe.duration_sec - window))
-    fit, _ = _fit_chain(probe, width, height, "[p0]", "[f0]", "c", center)
-    chain = ["eq=contrast=1.06:saturation=1.18:brightness=0.01:gamma=0.98", "unsharp=5:5:0.4:5:5:0.0"] if color else []
-    if ass_name:
-        opt = f"ass=filename='{_filter_path(ass_name)}'"
-        if fonts_dir:
-            opt += f":fontsdir='{_filter_path(fonts_dir)}'"
-        chain.append(opt)
-    chain.append("split=2[cv][sm]")
-    graph = (
-        f"[0:v]fps=4,thumbnail=8[p0];{fit};[f0]{','.join(chain)};"
-        f"[sm]scale={THUMB_SIZE[0]}:{THUMB_SIZE[1]}:flags=lanczos[th]"
-    )
-    return [
-        ffmpeg_bin, "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{window:.3f}", "-i", str(input_path),
-        "-filter_complex", graph,
-        "-map", "[cv]", "-frames:v", "1", "-q:v", "3", cover_name,
-        "-map", "[th]", "-frames:v", "1", "-q:v", "5", thumb_name,
-    ]
 
 
 def write_srt(cues: list[SubtitleCue], path: Path) -> None:
@@ -3022,11 +2872,6 @@ class VideoEditor:
         editable = bool(cues) and (
             options.srt or (style.mode != "none" and "note.no_burned_captions" not in notes)
         )
-        cover_path, thumb_path = await self._make_cover(
-            job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
-            options=options, title=title, duration=probe.duration_sec, emphasis=emphasis,
-        )
-
         logger.info(
             "job_id=%d rendered: %.1fs -> %.1fs pieces=%d cuts=%d retakes=%d cues=%d lang=%s correction=%s",
             job_id, probe.duration_sec, edited_duration, len(pieces), plan.cut_count,
@@ -3046,47 +2891,7 @@ class VideoEditor:
             notes=notes,
             removed_sentences=plan.removed_sentences,
             caption_plan=replace(plan, words=[word for cue in cues for word in cue.words]) if editable else None,
-            cover_path=cover_path if options.cover else None,
-            thumb_path=thumb_path,
         )
-
-    async def _make_cover(
-        self,
-        *,
-        job_id: int,
-        input_path: Path,
-        job_dir: Path,
-        probe: VideoProbe,
-        pieces: list[Piece],
-        options: EditOptions,
-        title: str | None,
-        duration: float,
-        emphasis: set[str] | None = None,
-    ) -> tuple[Path | None, Path | None]:
-        """Cover picture + Telegram thumbnail. Never fails the job: no cover is fine."""
-        try:
-            w, h = options.frame_size
-            at, center = pick_cover_time(pieces, duration)
-            ass_name = "cover.ass" if write_cover_ass(
-                title, job_dir / "cover.ass", width=w, height=h, accent=options.caption_style.highlight_color,
-                emphasis=emphasis,
-            ) else None
-            cmd = build_cover_command(
-                self.settings.ffmpeg_bin, input_path.resolve(), probe, at=at, center=center, width=w, height=h,
-                color=options.color, ass_name=ass_name, fonts_dir=self._fonts_dir_rel(job_dir),
-                cover_name="cover.jpg", thumb_name="thumb.jpg",
-            )
-            rc, _out, err = await asyncio.wait_for(_run_subprocess(cmd, cwd=job_dir), timeout=90)
-            cover, thumb = job_dir / "cover.jpg", job_dir / "thumb.jpg"
-            if rc != 0 or not cover.exists():
-                logger.warning("job_id=%d cover failed: %s", job_id, err.strip()[-300:])
-                return None, None
-            if not thumb.exists() or thumb.stat().st_size >= 200_000:
-                thumb = None
-            return cover, thumb
-        except Exception:  # noqa: BLE001 - a missing cover must never cost the user the video
-            logger.exception("job_id=%d cover step failed", job_id)
-            return None, None
 
     async def _measure_loudness(
         self, input_path: Path, pieces: list[Piece], options: EditOptions, noise_floor_db: float | None

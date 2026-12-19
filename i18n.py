@@ -52,6 +52,18 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "✅ Thanks! Subscription confirmed. You can send a video now.",
     ),
     # --- /start -------------------------------------------------------------
+    "edits.limits": (
+        "1 soatda {hourly} ta, 24 soatda ko‘pi bilan {daily} ta video",
+        "{hourly} видео в час, до {daily} за 24 часа",
+        "сағатына {hourly} бейне, 24 сағатта ең көбі {daily} бейне",
+        "{hourly} video per hour, up to {daily} in 24 hours",
+    ),
+    "edits.unlimited": (
+        "montajlar soni cheksiz",
+        "количество монтажей не ограничено",
+        "монтаж саны шектеусіз",
+        "unlimited edits",
+    ),
     "start": (
         "👋 <b>Reels va Stories uchun avto-montaj</b>\n\n"
         "Video yuboring — men uni o'zim montaj qilaman:\n"
@@ -64,7 +76,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "2️⃣ Uslubni tanlang\n"
         "3️⃣ «▶️ Boshlash»ni bosing\n\n"
         "{ai_line}\n\n"
-        "📏 Video davomiyligi: {max_dur} gacha · soatiga {hourly} ta video.\n\n"
+        "📏 Video davomiyligi: {max_dur} gacha · {limits}.\n\n"
         "/settings — standart sozlamalar\n"
         "/language — bot tili\n"
         "/cancel — navbatdagi videoni bekor qilish",
@@ -79,7 +91,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "2️⃣ Выберите стиль\n"
         "3️⃣ Нажмите «▶️ Начать»\n\n"
         "{ai_line}\n\n"
-        "📏 Длительность видео: до {max_dur} · {hourly} видео в час.\n\n"
+        "📏 Длительность видео: до {max_dur} · {limits}.\n\n"
         "/settings — настройки по умолчанию\n"
         "/language — язык бота\n"
         "/cancel — отменить видео в очереди",
@@ -94,7 +106,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "2️⃣ Стильді таңдаңыз\n"
         "3️⃣ «▶️ Бастау» батырмасын басыңыз\n\n"
         "{ai_line}\n\n"
-        "📏 Бейне ұзақтығы: {max_dur} дейін · сағатына {hourly} бейне.\n\n"
+        "📏 Бейне ұзақтығы: {max_dur} дейін · {limits}.\n\n"
         "/settings — әдепкі баптаулар\n"
         "/language — бот тілі\n"
         "/cancel — кезектегі бейнені болдырмау",
@@ -109,7 +121,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "2️⃣ Pick a style\n"
         "3️⃣ Tap “▶️ Start”\n\n"
         "{ai_line}\n\n"
-        "📏 Video length: up to {max_dur} · {hourly} videos per hour.\n\n"
+        "📏 Video length: up to {max_dur} · {limits}.\n\n"
         "/settings — default settings\n"
         "/language — bot language\n"
         "/cancel — cancel a queued video",
@@ -345,7 +357,6 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "tg.color": ("🌈 Yorqin ranglar", "🌈 Яркие цвета", "🌈 Жарқын түстер", "🌈 Vivid colors"),
     "tg.srt": ("📄 SRT fayl", "📄 Файл SRT", "📄 SRT файлы", "📄 SRT file"),
     "tg.hook": ("🪝 Sarlavha + post matni", "🪝 Заголовок + текст поста", "🪝 Тақырып + пост мәтіні", "🪝 Hook + post text"),
-    "tg.cover": ("🖼 Oblojka", "🖼 Обложка", "🖼 Мұқаба", "🖼 Cover"),
     "tgd.smart_cut": (
         "qayta aytilgan va xato gaplarni olib tashlaydi",
         "убирает повторы и неудачные дубли",
@@ -381,12 +392,6 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "цепляющий заголовок в начале и готовый текст поста (AI)",
         "басында назар аударатын тақырып және дайын пост мәтіні (AI)",
         "catchy title at the start and a ready post caption (AI)",
-    ),
-    "tgd.cover": (
-        "videoga oblojka rasmi: eng yaxshi kadr + sarlavha",
-        "обложка для видео: лучший кадр + заголовок",
-        "бейнеге мұқаба: ең жақсы кадр + тақырып",
-        "a cover image: the best frame + the title",
     ),
     # presets
     "pr.reels_dynamic": ("🔥 Dinamik", "🔥 Динамичный", "🔥 Серпінді", "🔥 Dynamic"),
@@ -473,7 +478,13 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "🚫 Soatiga {limit} ta video yaratish mumkin. Keyingisini {wait} daqiqadan so'ng yuboring.",
         "🚫 Можно создавать {limit} видео в час. Следующее можно отправить через {wait} мин.",
         "🚫 Сағатына {limit} бейне жасауға болады. Келесісін {wait} минуттан соң жіберіңіз.",
-        "🚫 You can create {limit} video(s) per hour. You can send the next one in {wait} min.",
+        "🚫 You can create {limit} video per hour. You can send the next one in {wait} min.",
+    ),
+    "rej.daily": (
+        "🚫 24 soatda ko‘pi bilan {limit} ta video ishlash mumkin. {hours} soat {minutes} daqiqadan keyin qayta urinib ko‘ring.",
+        "🚫 Лимит за 24 часа — {limit} видео. Попробуйте через {hours} ч {minutes} мин.",
+        "🚫 24 сағатта ең көбі {limit} бейне жасауға болады. {hours} сағ {minutes} минуттан кейін қайталап көріңіз.",
+        "🚫 You can edit up to {limit} videos in 24 hours. Try again in {hours} h {minutes} min.",
     ),
     "rej.queue_full": (
         "🚦 Server navbati to'la. Bir necha daqiqadan so'ng urinib ko'ring.",
@@ -547,12 +558,6 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "📝 <b>Готовый текст для поста</b> — скопируйте текст ниже одним нажатием:",
         "📝 <b>Постқа дайын мәтін</b> — көшіру үшін төмендегі мәтінді басыңыз:",
         "📝 <b>Ready post caption</b> — tap the block below to copy it:",
-    ),
-    "done.cover": (
-        "🖼 <b>Oblojka</b> — Reels/TikTok'ga yuklashda shu rasmni tanlang",
-        "🖼 <b>Обложка</b> — выберите эту картинку при публикации в Reels/TikTok",
-        "🖼 <b>Мұқаба</b> — Reels/TikTok-қа жүктегенде осы суретті таңдаңыз",
-        "🖼 <b>Cover</b> — pick this image when you post to Reels/TikTok",
     ),
     "done.status": (
         "✅ <b>#{job_id}</b> tayyor · {summary}",
@@ -891,18 +896,6 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "🎉 The friend you invited edited their first video! You got <b>+{bonus} bonus videos</b> "
         "(total {total}). They are used automatically when your hourly limit is reached.",
     ),
-    "inv.hint": (
-        "👥 Kutmasdan davom etish uchun do'stingizni taklif qiling — har biri uchun +{bonus} video: /invite",
-        "👥 Чтобы не ждать, пригласите друга — за каждого +{bonus} видео: /invite",
-        "👥 Күтпеу үшін досыңызды шақырыңыз — әрқайсысы үшін +{bonus} бейне: /invite",
-        "👥 To skip the wait, invite a friend — +{bonus} videos for each: /invite",
-    ),
-    "bonus.used": (
-        "🎁 Bonus video ishlatildi · qoldi: {left}",
-        "🎁 Использовано бонусное видео · осталось: {left}",
-        "🎁 Бонус бейне қолданылды · қалды: {left}",
-        "🎁 A bonus video was used · left: {left}",
-    ),
     "subedit.open": (
         "✏️ Subtitrni tuzatish", "✏️ Исправить субтитры", "✏️ Субтитрді түзету", "✏️ Edit subtitles",
     ),
@@ -957,7 +950,7 @@ _FIELD_PREFIX = {
     "language": "sp",
 }
 
-TOGGLES: tuple[str, ...] = ("smart_cut", "fillers", "zoom", "color", "srt", "hook", "cover")
+TOGGLES: tuple[str, ...] = ("smart_cut", "fillers", "zoom", "color", "srt", "hook")
 
 
 def fmt_dur(sec: float) -> str:

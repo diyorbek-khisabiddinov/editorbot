@@ -375,7 +375,7 @@ class WorkerTransferTests(unittest.TestCase):
             out = Path(tmp) / "out.mp4"
             out.write_bytes(b"0" * 1024)
             with mock.patch("worker.asyncio.sleep", _no_sleep):
-                asyncio.run(worker._send_video(self._job(), {"chat_id": 1}, {}, out))
+                asyncio.run(worker._send_video(self._job(), {"chat_id": 1}, out))
         self.assertEqual(len(tries), 2)
         self.assertGreater(tries[1]["request_timeout"], tries[0]["request_timeout"])
 
@@ -389,7 +389,7 @@ class WorkerTransferTests(unittest.TestCase):
             out = Path(tmp) / "out.mp4"
             out.write_bytes(b"0")
             with mock.patch("worker.asyncio.sleep", _no_sleep), self.assertRaises(TelegramNetworkError):
-                asyncio.run(worker._send_video(self._job(), {"chat_id": 1}, {}, out))
+                asyncio.run(worker._send_video(self._job(), {"chat_id": 1}, out))
 
     def test_local_server_file_is_read_from_disk(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

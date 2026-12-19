@@ -9,6 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 
@@ -103,7 +104,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(rs, RetentionSettings())
         self.assertTrue(rs.reminders)
         self.assertEqual((rs.idle_days, rs.gap_days, rs.max_unanswered, rs.hours, rs.referral_bonus),
-                         (7.0, 14.0, 3, (10, 20), 3))
+                         (7.0, 14.0, 3, (10, 20), 0))
 
     def test_env(self) -> None:
         rs = parse_retention_settings({
@@ -113,7 +114,7 @@ class SettingsTests(unittest.TestCase):
         })
         self.assertFalse(rs.reminders)
         self.assertEqual((rs.idle_days, rs.gap_days, rs.max_unanswered, rs.hours, rs.referral_bonus),
-                         (10.0, 30.0, 1, (9, 21), 5))
+                         (10.0, 30.0, 1, (9, 21), 0))
         self.assertFalse(rs.after_video_buttons)
         self.assertEqual(rs.batch, 30)
         for bad in ("21-9", "25-26", "x", "10"):
@@ -123,7 +124,6 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(parse_retention_settings({"REMINDER_UTC_OFFSET": "UTC+5:00"}).utc_offset, None)
         self.assertEqual(parse_retention_settings({"REMINDER_UTC_OFFSET": "+5.5"}).utc_offset, 5.5)
         self.assertIsNone(parse_retention_settings({"REMINDER_UTC_OFFSET": "99"}).utc_offset)
-        self.assertEqual(parse_retention_settings({"REFERRAL_MAX_BONUS": "5"}).max_bonus, 5)
 
     def test_hours_window_with_utc_offset(self) -> None:
         noon_utc = 1797681600.0  # 2026-12-19 12:00 UTC
@@ -140,9 +140,11 @@ class SettingsTests(unittest.TestCase):
 
         old = dict(os.environ)
         try:
-            os.environ["REFERRAL_BONUS"] = "0"
+            os.environ["REFERRAL_BONUS"] = "3"
+            os.environ["USER_HOURLY_LIMIT"] = "10"
             settings = load_settings(env_file=None, require_token=False)
             self.assertEqual(settings.retention.referral_bonus, 0)
+            self.assertEqual((settings.user_hourly_limit, settings.user_daily_limit), (1, 2))
         finally:
             os.environ.clear()
             os.environ.update(old)
@@ -159,11 +161,9 @@ class SettingsTests(unittest.TestCase):
             for key in ("rm.first", "rm.idle", "rm.off", "rm.on", "rm.btn_off", "btn.reedit", "btn.invite",
                         "inv.share", "inv.btn_share", "cmd.invite"):
                 self.assertTrue(t(lang, key))
-            self.assertIn("3", t(lang, "inv.hint", bonus=3))
             self.assertIn("https://t.me/x", t(lang, "inv.text", bonus=3, link="https://t.me/x", joined=1,
                                               done=0, left=2))
             self.assertIn("5", t(lang, "inv.reward", bonus=3, total=5))
-            self.assertIn("2", t(lang, "bonus.used", left=2))
             tip = retention.pick_tip(lang, 1, 0, 3, NOW)
             self.assertTrue(tip)
         markup = after_video_keyboard("uz", 123456789)
@@ -357,31 +357,39 @@ class ReferralTests(RetentionTestCase):
 
         run(go())
 
-    def test_bonus_passes_the_hourly_limit(self) -> None:
+    def test_rolling_limits_apply_even_with_old_bonuses(self) -> None:
         async def go() -> None:
             db = await self.open()
-            await self.user(db, 100, time.time() - DAY)
-            await self.job(db, 100, time.time() - 600)  # used this hour's video
-            kw = dict(max_queue_size=25, user_max_active_jobs=1, user_hourly_limit=1)
-            check = await db.check_enqueue_allowed(100, bonus_ok=True, **kw)
-            self.assertFalse(check.allowed)
-            self.assertEqual(check.reason, "hourly_limit")
+            await self.user(db, 100, NOW - DAY)
             conn = sqlite3.connect(self.path)
             conn.execute("UPDATE users SET bonus_videos = 2 WHERE user_id = 100;")
             conn.commit()
             conn.close()
-            self.assertFalse((await db.check_enqueue_allowed(100, bonus_ok=False, **kw)).allowed)
-            check = await db.check_enqueue_allowed(100, bonus_ok=True, **kw)
-            self.assertTrue(check.allowed)
-            self.assertTrue(check.use_bonus)
-            self.assertEqual(await db.use_bonus_video(100), 1)
-            self.assertEqual(await db.use_bonus_video(100), 0)
-            self.assertIsNone(await db.use_bonus_video(100))
-            # Within the limit no bonus is spent.
-            await self.user(db, 200, time.time())
-            check = await db.check_enqueue_allowed(200, bonus_ok=True, **kw)
-            self.assertTrue(check.allowed)
-            self.assertFalse(check.use_bonus)
+            limits = dict(max_queue_size=25, user_max_active_jobs=1, user_hourly_limit=1, user_daily_limit=2)
+
+            await self.job(db, 100, NOW)
+            with patch("db.time.time", return_value=NOW + 600):
+                check = await db.check_enqueue_allowed(100, **limits)
+                self.assertEqual((check.reason, check.retry_after_sec), ("hourly_limit", 3000))
+                self.assertTrue((await db.check_enqueue_allowed(200, **limits)).allowed)
+            with patch("db.time.time", return_value=NOW + 3600):
+                self.assertTrue((await db.check_enqueue_allowed(100, **limits)).allowed)
+            await self.job(db, 100, NOW + 3600)
+            await self.job(db, 100, NOW + 7200, status="failed")
+            for elapsed in (3601, 7200, DAY - 1):
+                with patch("db.time.time", return_value=NOW + elapsed):
+                    check = await db.check_enqueue_allowed(100, **limits)
+                    self.assertEqual((check.reason, check.retry_after_sec), ("daily_limit", DAY - elapsed))
+            with patch("db.time.time", return_value=NOW + DAY):
+                self.assertTrue((await db.check_enqueue_allowed(100, **limits)).allowed)
+            self.assertEqual(await db.get_bonus_videos(100), 2)
+
+            # The daily slot frees up first, but the last edit still blocks the next hour.
+            await self.job(db, 200, NOW)
+            await self.job(db, 200, NOW + DAY - 600)
+            with patch("db.time.time", return_value=NOW + DAY - 300):
+                check = await db.check_enqueue_allowed(200, **limits)
+                self.assertEqual((check.reason, check.retry_after_sec), ("hourly_limit", 3300))
             await db.close()
 
         run(go())
@@ -597,16 +605,86 @@ class RouterTests(RetentionTestCase):
 
         run(go())
 
-    def test_hourly_rejection_mentions_invites(self) -> None:
-        import bot as botmod
+    def test_only_khissab_has_unlimited_edits(self) -> None:
+        from bot import create_router
         from config import Settings
-        from db import EnqueueCheck
 
-        check = EnqueueCheck(allowed=False, reason="hourly_limit", retry_after_sec=600)
-        text = botmod._format_rejection(check, Settings(bot_token="x"), "uz")
-        self.assertIn("/invite", text)
-        off = Settings(bot_token="x", retention=RetentionSettings(referral_bonus=0))
-        self.assertNotIn("/invite", botmod._format_rejection(check, off, "uz"))
+        async def go() -> None:
+            db = await self.open()
+            try:
+                settings = Settings(bot_token="x", admin_ids={1, 2}, max_queue_size=4)
+                pending = {}
+                router = create_router(db=db, settings=settings, pending=pending)
+                upload = handler(router, "message", "handle_video")
+                start = handler(router, "message", "cmd_start")
+                submit = handler(router, "callback_query", "handle_go")
+                msg = FakeMessage(1, "/start")
+                msg.from_user.username = "Khissab"
+                await db.set_ui_lang(1, "uz")
+                await start(msg)
+                self.assertIn("cheksiz", msg.answers[-1][0])
+                await db.pin_admin("khissab", 1)
+                msg.video = SimpleNamespace(file_id="f", file_unique_id="u", file_size=100, duration=10)
+                msg.caption = "reels_dynamic"
+                for _ in range(3):
+                    await upload(msg)
+                self.assertEqual((await db.get_stats())["pending"], 3)
+
+                msg.caption = None
+                await upload(msg)
+                callback = SimpleNamespace(
+                    data="go:" + next(iter(pending)), from_user=msg.from_user, answer=AsyncMock(),
+                    message=SimpleNamespace(message_id=42, edit_text=AsyncMock()),
+                )
+                await submit(callback)
+                self.assertEqual((await db.get_stats())["pending"], 4)
+                await upload(msg)
+                self.assertEqual(msg.answers[-1][0], t("uz", "rej.queue_full"))
+
+                await db.cancel_pending_jobs(1)
+                other = FakeMessage(2, "/start")
+                other.from_user.username = "khissab"
+                await db.set_ui_lang(2, "uz")
+                await start(other)
+                self.assertIn("24 soatda", other.answers[-1][0])
+                other.video, other.caption = msg.video, "reels_dynamic"
+                await upload(other)
+                await upload(other)
+                self.assertIn("Soatiga 1", other.answers[-1][0])
+            finally:
+                await db.close()
+
+        run(go())
+
+    def test_simultaneous_preset_uploads_by_admin(self) -> None:
+        from bot import create_router
+        from config import Settings
+
+        async def go() -> None:
+            db = await self.open()
+            try:
+                settings = Settings(bot_token="x", admin_ids={1})
+                router = create_router(db=db, settings=settings, pending={})
+                handle = handler(router, "message", "handle_video")
+                user = SimpleNamespace(id=1, username="khissabcom", language_code="uz")
+                status = SimpleNamespace(message_id=42, edit_text=AsyncMock())
+                message = SimpleNamespace(
+                    from_user=user, chat=SimpleNamespace(id=1), caption="reels_dynamic",
+                    video=SimpleNamespace(file_id="f", file_unique_id="u", file_size=100, duration=10),
+                    reply=AsyncMock(return_value=status),
+                )
+                await asyncio.gather(handle(message), handle(message))
+                self.assertEqual((await db.get_stats())["pending"], 1)
+                await handle(message)
+                self.assertIn("Soatiga 1", message.reply.await_args.args[0])
+                self.assertNotIn("/invite", message.reply.await_args.args[0])
+                await db.cancel_pending_jobs(1)
+                await handle(message)
+                self.assertEqual((await db.get_stats())["pending"], 1)
+            finally:
+                await db.close()
+
+        run(go())
 
     def test_opt_out_passes_the_subscription_gate(self) -> None:
         import bot as botmod

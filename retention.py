@@ -1,4 +1,4 @@
-"""Bringing people back: rare reminders, friend invites with bonus videos, admin broadcasts.
+"""Bringing people back: rare reminders, friend invites, admin broadcasts.
 
 Telegram only lets a bot write to people who started it, and people who get messages they did
 not want block the bot. So everything here is rare and easy to stop:
@@ -8,9 +8,7 @@ not want block the bot. So everything here is rare and easy to stop:
   REMINDER_GAP_DAYS, never more than REMINDER_MAX in a row without an answer, only between
   REMINDER_HOURS (this PC's clock, or UTC+REMINDER_UTC_OFFSET when set). Every reminder has a "turn off" button; /notify switches
   them on and off. A user who blocked the bot is skipped until they write again.
-- Invites (REFERRAL_BONUS=3): /invite gives a personal link. When the friend's first video is
-  finished, the inviter gets bonus videos, spent only when the hourly limit stops them. One
-  person holds at most REFERRAL_MAX_BONUS of them, so fake accounts can't farm an endless supply.
+- Invites: /invite gives a personal link. Invites do not affect editing limits.
 - Admins: /broadcast sends one message to everyone (after a preview and a confirm button),
   skipping people who turned reminders off or blocked the bot.
 """
@@ -59,7 +57,7 @@ class RetentionSettings:
     hours: tuple[int, int] = (10, 20)  # send only from..to (hours)
     utc_offset: float | None = None  # hours' clock: UTC+offset; None = this PC's own clock
     batch: int = 30  # reminders per hourly run at most
-    referral_bonus: int = 3  # bonus videos per invited friend; 0 = invites without a bonus
+    referral_bonus: int = 0  # Strict per-user edit limits disable bonus videos.
     max_bonus: int = 30  # one person holds at most this many bonus videos
     after_video_buttons: bool = True  # "🔁 Another style" / "👥 Share" under a finished video
 
@@ -106,8 +104,6 @@ def parse_retention_settings(env: Mapping[str, str]) -> RetentionSettings:
         hours=_hours(env.get("REMINDER_HOURS"), (10, 20)),
         utc_offset=_offset(env.get("REMINDER_UTC_OFFSET")),
         batch=max(1, min(500, int(_num(env, "REMINDER_BATCH", 30)))),
-        referral_bonus=max(0, min(100, int(_num(env, "REFERRAL_BONUS", 3)))),
-        max_bonus=max(1, min(1000, int(_num(env, "REFERRAL_MAX_BONUS", 30)))),
         after_video_buttons=_flag(env.get("AFTER_VIDEO_BUTTONS"), True),
     )
 

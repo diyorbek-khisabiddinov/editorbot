@@ -58,6 +58,7 @@ REJECT_TITLES = {
     "too_long": "juda uzun",
     "active_limit": "oldingisi tugamagan",
     "hourly_limit": "soatlik limit",
+    "daily_limit": "kunlik limit",
     "queue_full": "navbat to'la",
 }
 MSG_TITLES = {

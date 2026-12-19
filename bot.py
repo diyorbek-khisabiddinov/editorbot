@@ -44,7 +44,7 @@ from i18n import (
     summary,
     t,
 )
-from admins import AdminRegistry
+from admins import AdminRegistry, normalize_username
 from menu import ADMIN_COMMANDS, CommandMenu, menu_commands
 from ai_router import AiRouter
 from net_tls import setup_tls
@@ -253,10 +253,10 @@ def _format_rejection(check: EnqueueCheck, settings: Settings, lang: str) -> str
         return t(lang, "rej.active")
     if check.reason == "hourly_limit":
         minutes = max(1, math.ceil(check.retry_after_sec / 60))
-        text = t(lang, "rej.hourly", limit=settings.user_hourly_limit, wait=minutes)
-        if settings.retention.referral_bonus > 0:
-            text += "\n\n" + t(lang, "inv.hint", bonus=settings.retention.referral_bonus)
-        return text
+        return t(lang, "rej.hourly", limit=settings.user_hourly_limit, wait=minutes)
+    if check.reason == "daily_limit":
+        hours, minutes = divmod(math.ceil(check.retry_after_sec / 60), 60)
+        return t(lang, "rej.daily", limit=settings.user_daily_limit, hours=hours, minutes=minutes)
     if check.reason == "queue_full":
         return t(lang, "rej.queue_full")
     return t(lang, "rej.other")
@@ -495,31 +495,64 @@ def create_router(
         raw = await db.get_user_prefs(user_id)
         return EditOptions.from_json(raw) if raw else get_preset("reels_dynamic").options
 
-    async def _enqueue(
-        item: PendingSelection, status_message_id: int, plan: CaptionPlan | None = None,
-    ) -> tuple[int, int]:
-        assert item.file_id is not None
-        return await db.enqueue_job(
-            user_id=item.user_id,
-            chat_id=item.chat_id,
-            file_id=item.file_id,
-            file_unique_id=item.file_unique_id,
-            file_size_bytes=item.file_size_bytes,
-            duration_sec=item.duration_sec,
-            style=matching_preset(item.options) or "custom",
-            status_message_id=status_message_id,
-            options_json=item.options.to_json(),
-            media_kind=item.media_kind,
-            caption_plan_json=plan.to_json() if plan else None,
-        )
+    async def _unlimited_edits(user: User) -> bool:
+        # Use the existing account binding if the Telegram username has changed hands.
+        matches_name = normalize_username(getattr(user, "username", None)) == "khissab"
+        if not matches_name and user.id not in settings.admin_ids:
+            return False
+        owner = (await db.get_pinned_admins()).get("khissab")
+        return user.id == owner if owner is not None else matches_name
 
-    def _welcome(lang: str) -> str:
+    async def _check_limits(user: User, lang: str) -> str | None:
+        check = await db.check_enqueue_allowed(
+            user.id,
+            unlimited=await _unlimited_edits(user),
+            max_queue_size=settings.max_queue_size,
+            user_max_active_jobs=settings.user_max_active_jobs,
+            user_hourly_limit=settings.user_hourly_limit,
+            user_daily_limit=settings.user_daily_limit,
+        )
+        if check.allowed:
+            return None
+        await _log(user.id, "reject", check.reason)
+        return _format_rejection(check, settings, lang)
+
+    # Telegram can deliver two submissions concurrently. Serialize the final check and insert.
+    enqueue_lock = asyncio.Lock()
+
+    async def _enqueue(
+        user: User, item: PendingSelection, status_message_id: int, plan: CaptionPlan | None = None,
+    ) -> tuple[int, int] | str:
+        assert item.file_id is not None
+        async with enqueue_lock:
+            rejection = await _check_limits(user, item.lang)
+            if rejection:
+                return rejection
+            return await db.enqueue_job(
+                user_id=item.user_id,
+                chat_id=item.chat_id,
+                file_id=item.file_id,
+                file_unique_id=item.file_unique_id,
+                file_size_bytes=item.file_size_bytes,
+                duration_sec=item.duration_sec,
+                style=matching_preset(item.options) or "custom",
+                status_message_id=status_message_id,
+                options_json=item.options.to_json(),
+                media_kind=item.media_kind,
+                caption_plan_json=plan.to_json() if plan else None,
+            )
+
+    async def _welcome(user: User, lang: str) -> str:
+        if await _unlimited_edits(user):
+            limits = t(lang, "edits.unlimited")
+        else:
+            limits = t(lang, "edits.limits", hourly=settings.user_hourly_limit, daily=settings.user_daily_limit)
         return t(
             lang,
             "start",
             ai_line=t(lang, "ai.on" if has_ai else "ai.off"),
             max_dur=fmt_dur(settings.max_duration_sec),
-            hourly=settings.user_hourly_limit,
+            limits=limits,
         )
 
     async def _ask_language(message: Message) -> None:
@@ -527,19 +560,6 @@ def create_router(
         await message.answer(
             LANGUAGE_PROMPT, reply_markup=InlineKeyboardMarkup(inline_keyboard=language_keyboard("L:", current))
         )
-
-    async def _spend_bonus(check: EnqueueCheck, user_id: int, lang: str) -> str:
-        """Spend a bonus video when the hourly limit was passed with one. Returns a line to show."""
-        if not check.use_bonus:
-            return ""
-        left = await db.use_bonus_video(user_id)
-        if left is None:
-            return ""
-        await _log(user_id, "bonus_used")
-        return "\n\n" + t(lang, "bonus.used", left=left)
-
-    def _bonus_ok() -> bool:
-        return settings.retention.referral_bonus > 0
 
     @router.message(Command("start", "help"))
     async def cmd_start(message: Message) -> None:
@@ -557,7 +577,8 @@ def create_router(
         if await db.get_ui_lang(message.from_user.id) is None:
             await _ask_language(message)
             return
-        await message.answer(_welcome(await _lang(message.from_user)), parse_mode="HTML")
+        lang = await _lang(message.from_user)
+        await message.answer(await _welcome(message.from_user, lang), parse_mode="HTML")
 
     @router.message(Command("language", "lang"))
     async def cmd_language(message: Message) -> None:
@@ -578,7 +599,8 @@ def create_router(
         if callback.message is not None:
             with contextlib.suppress(Exception):
                 await callback.message.edit_text(t(code, "lang.saved"))  # type: ignore[union-attr]
-            await callback.message.answer(_welcome(code), parse_mode="HTML")  # type: ignore[union-attr]
+            welcome = await _welcome(callback.from_user, code)
+            await callback.message.answer(welcome, parse_mode="HTML")  # type: ignore[union-attr]
 
     @router.message(Command("settings"))
     async def cmd_settings(message: Message) -> None:
@@ -711,18 +733,9 @@ def create_router(
             await reply(t(lang, "too_long", dur=fmt_dur(duration), max_dur=fmt_dur(settings.max_duration_sec)))
             return
 
-        check = await db.check_enqueue_allowed(
-            user_id,
-            max_queue_size=settings.max_queue_size,
-            user_max_active_jobs=settings.user_max_active_jobs,
-            user_hourly_limit=settings.user_hourly_limit,
-            unlimited=settings.is_unlimited(user_id, user.username)
-            or user_id in settings.admin_ids,
-            bonus_ok=_bonus_ok(),
-        )
-        if not check.allowed:
-            await _log(user_id, "reject", check.reason)
-            await reply(_format_rejection(check, settings, lang))
+        rejection = await _check_limits(user, lang)
+        if rejection:
+            await reply(rejection)
             return
 
         options = await _user_options(user_id)
@@ -747,11 +760,13 @@ def create_router(
                 audio_mode=options.audio_mode,
             )
             status = await reply(t(lang, "queuing"))
-            job_id, position = await _enqueue(item, status.message_id)
-            bonus_line = await _spend_bonus(check, user_id, lang)
+            result = await _enqueue(user, item, status.message_id)
+            if isinstance(result, str):
+                await status.edit_text(result)
+                return
+            job_id, position = result
             await status.edit_text(
-                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang))
-                + bonus_line,
+                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)),
                 parse_mode="HTML",
             )
             return
@@ -847,7 +862,6 @@ def create_router(
                 audio_mode=opts.audio_mode,
                 srt=opts.srt,
                 hook=opts.hook,
-                cover=opts.cover,
             )
             toast = t(lang, f"pr.{arg}")
         elif kind == "m":
@@ -914,32 +928,22 @@ def create_router(
     ) -> None:
         assert callback.message is not None
         lang = item.lang
-        check = await db.check_enqueue_allowed(
-            item.user_id,
-            max_queue_size=settings.max_queue_size,
-            user_max_active_jobs=settings.user_max_active_jobs,
-            user_hourly_limit=settings.user_hourly_limit,
-            unlimited=settings.is_unlimited(item.user_id, callback.from_user.username)
-            or item.user_id in settings.admin_ids,
-            bonus_ok=_bonus_ok(),
-        )
-        if not check.allowed:
-            await _log(item.user_id, "reject", check.reason)
-            await callback.answer(_format_rejection(check, settings, lang), show_alert=True)
-            return
-
         if token is not None and pending.pop(token, None) is None:
             await callback.answer(t(lang, "err.expired"), show_alert=True)
             return
-        job_id, position = await _enqueue(item, callback.message.message_id, plan)
+        result = await _enqueue(callback.from_user, item, callback.message.message_id, plan)
+        if isinstance(result, str):
+            if token is not None:
+                pending[token] = item
+            await callback.answer(result, show_alert=True)
+            return
+        job_id, position = result
         if plan is not None:
             drafts.pop((item.chat_id, item.user_id), None)
-        bonus_line = await _spend_bonus(check, item.user_id, lang)
         await callback.answer(t(lang, "queued.toast"))
         with contextlib.suppress(Exception):
             await callback.message.edit_text(  # type: ignore[union-attr]
-                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang))
-                + bonus_line,
+                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)),
                 parse_mode="HTML",
             )
 

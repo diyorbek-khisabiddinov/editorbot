@@ -16,7 +16,7 @@ Bot **24/7** ishlaydigan lokal kompyuterda (`8 GB RAM`, `7-avlod CPU`, `512 GB S
 1. **Davomiylik limiti:** Maksimal video uzunligi **60 yoki 120 soniya** (konfiguratsiyada sozlanadigan `MAX_DURATION_SEC`). Undan uzun videolarni darhol rad etish va resurs sarflamaslik.
 2. **Fayl hajmi limiti:** Masalan, maksimal `100–200 MB` (konfiguratsiyada sozlanadi).
 3. **Bitta ketma-ket Worker:** Parallel ravishda bir nechta og'ir montaj jarayonini yurgizmaslik. Barcha vazifalar **SQLite navbatiga** (`pending`, `processing`, `done`, `failed`) tushadi va bitta `worker` ketma-ket bajaradi.
-4. **Foydalanuvchi rate-limit:** Bir foydalanuvchi uchun bir vaqtda faqat 1 ta faol/navbatdagi vazifa yoki soatlik/kunlik limit (masalan, soatiga 3–5 ta video) — navbat tiqilib qolmasligi uchun.
+4. **Montaj limiti:** @khissab uchun montajlar soni cheksiz. Boshqa har bir foydalanuvchi oxirgi 60 daqiqada 1 ta, oxirgi 24 soatda esa ko‘pi bilan 2 ta video ishlashi mumkin. Bekor qilingan va xato bilan tugagan vazifalar hisoblanmaydi.
 5. **Navbat uzunligi cheklovi:** Navbatda, masalan, 25–30 ta vazifa bo'lsa, foydalanuvchiga vaqtincha kutish haqida xabar berish.
 6. **Timeout va tozalash:** Har bir vazifaga vaqt chegarasi (`JOB_TIMEOUT_SEC`). Har bir vazifa uchun `tmp/job_<id>/` papka ochiladi va ish tugashi bilan (`finally` blokida) o'chiriladi. Bot ishga tushganda eski `tmp/` qoldiqlari tozalanadi.
 

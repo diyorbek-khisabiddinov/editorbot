@@ -45,11 +45,7 @@ switching styles. Existing users who disabled Clean audio start in Original.
   marks forehead-to-chin, and a caption that would cover it moves just under the chin or above the head,
   still inside the safe zone. Short phrases get slightly bigger letters, long ones shrink only as needed.
 - Every subtitle style highlights the current word in your chosen color. The highlight clears
-  during pauses, even while the phrase remains visible. AI keyword selection applies to the cover.
-- Cover (oblojka): the sharpest of ~8 frames from the steadiest part of the video, framed and graded like
-  the video, with the hook in big letters (one word in the accent colour) inside the middle 3:4 that
-  Instagram's profile grid shows. Sent as a photo after the video; also used as the video's preview.
-  Costs one short FFmpeg run (2 seconds of the source decoded). Turn off with the "Cover" setting.
+  during pauses, even while the phrase remains visible.
 - Ready post text (hook line, 1-2 sentences, call to action, 5-8 hashtags) comes as one block with
   Telegram's Copy button.
 - Long words and lines shrink to fit the frame. A phrase can appear up to 50 ms early in the
@@ -68,7 +64,7 @@ switching styles. Existing users who disabled Clean audio start in Original.
 Under a newly captioned video, tap **✏️ Subtitrni tuzatish**, select a numbered passage by
 timestamp and reply with its complete replacement (up to 20 words, 240 characters).
 Correct more passages or restore individual originals, then tap **🎬 Videoni yangilash**.
-One render counts toward the usual limits. The bot reuses the original upload, cuts, framing
+Each render counts toward the editing limits. The bot reuses the original upload, cuts, framing
 and word timestamps. It estimates timings for inserted or split words and updates the optional SRT.
 The draft expires after 30 minutes of inactivity or a restart. Submitted edits survive restarts.
 
@@ -117,6 +113,9 @@ messages are counted from the update that added this. Events older than 6 months
 - Rotation-aware (iPhone portrait), blurred backdrop for landscape input.
 - Bitrate capped to stay under Telegram's 50 MB bot upload limit; an output that still comes out too big is
   re-encoded once to fit. A failed render is retried once in a lighter mode (no zoom, no colour).
+- Only @khissab has unlimited edits. Everyone else, including other admins, can queue one edit
+  per rolling hour and two per rolling 24 hours. The global queue capacity applies to everyone.
+  Failed and cancelled jobs free their slots. The bot shows how long to wait before the next edit.
 - Persistent SQLite queue with one sequential worker, rate limits and crash recovery; a video that kills the
   bot twice (for example, out of memory) is dropped with a message to the user instead of looping forever.
   API key rotation with cooldown and full local fallback.
@@ -138,7 +137,7 @@ editorbot/
 ├── editor.py         # VAD/energy cutting, retake removal, word-synced ASS captions, FFmpeg render
 ├── styles.py         # Cut profiles, caption styles, formats, EditOptions and presets
 ├── db.py             # Async SQLite queue, rate-limiting, usage events, crash recovery
-├── retention.py      # reminders, /invite bonus, /notify, /broadcast
+├── retention.py      # reminders, /invite, /notify, /broadcast
 ├── stats.py          # /stats, /fails and /users text for admins
 ├── admins.py         # ADMIN_IDS + ADMIN_USERNAMES (pinned to the first account)
 ├── menu.py           # "/" command menu in each user's /language choice; admin commands for admins
@@ -152,7 +151,7 @@ editorbot/
 ├── setkey_bot.py     # /setkey: admins write keys into .env from Telegram (env_edit.py edits the file)
 ├── run.py            # Supervisor: restarts the bot after /update, /restart or a crash; rolls back
 ├── start.bat / start.sh  # Start the bot through run.py (Windows / Linux, macOS)
-├── fonts/            # Montserrat + Inter Display (SIL OFL) for captions, title and cover
+├── fonts/            # Montserrat + Inter Display (SIL OFL) for captions and titles
 ├── models/           # YuNet face detector (MIT, OpenCV Zoo) for face-aware framing
 ├── config.py         # .env loader, Settings dataclass, rotating file + console logging
 ├── requirements.txt  # Python dependencies
@@ -257,7 +256,7 @@ trafikni o'z sertifikati bilan qayta imzolayapti va bot AI xizmatlariga ulana ol
 - Bunday xato chiqsa, adminlarga nima qilish kerakligi yoziladi. `/version` qaysi sertifikatlar
   ishlatilayotganini ko'rsatadi. Sertifikat tekshiruvi hech qachon o'chirilmaydi.
 
-## Odamlarni qaytarish (eslatma, taklif, bonus)
+## Odamlarni qaytarish (eslatma, taklif)
 
 - **Eslatma**: `/start` bosib video yubormagan odamga bir marta (24 soatdan keyin), videolar
   qilib keyin jim bo'lgan odamga 7 kundan keyin qisqa eslatma va bitta foydali maslahat.
@@ -266,16 +265,12 @@ trafikni o'z sertifikati bilan qayta imzolayapti va bot AI xizmatlariga ulana ol
   boshqa vaqt mintaqasidagi serverda `REMINDER_UTC_OFFSET=5`). Har eslatmada
   "🔕 Eslatmalarni o'chirish" tugmasi bor, `/notify` bilan ham o'chadi va yoqiladi.
   Botni bloklaganlar belgilanadi va ularga boshqa yozilmaydi.
-- **Taklif**: `/invite` shaxsiy link beradi (`t.me/<bot>?start=r<id>`). Do'st shu link
-  bilan kelib birinchi videosi tayyor bo'lsa, taklif qilgan odam 3 ta bonus video oladi
-  (soatlik limitga qaramaydi). Bir odamda ko'pi bilan 30 ta bonus turadi, o'zini o'zi taklif
-  qilish va eski foydalanuvchini "taklif qilish" hisoblanmaydi. Soatlik limitga yetgan odamga
-  shu imkoniyat aytiladi.
+- **Taklif**: `/invite` do'stlarga yuborish uchun shaxsiy havola beradi.
 - **Video ostida tugmalar**: "🔁 Boshqa uslubda" (shu videoni qayta yuklamasdan boshqa
   uslub tanlash) va "👥 Do'stga ulashish".
 - **`/broadcast`** (adminlar uchun): yangilik haqida hammaga xabar.
 - `/stats` da "🔁 Qaytish" bo'limi: qaytayotganlar, eslatmadan keyin qaytganlar, taklif
-  bilan kelganlar, bonus ishlatilgani, eslatmani o'chirgan va bloklaganlar.
+  bilan kelganlar, eslatmani o'chirgan va bloklaganlar.
 
 Hammasi `.env` dagi "Bringing people back" bo'limida sozlanadi.
 

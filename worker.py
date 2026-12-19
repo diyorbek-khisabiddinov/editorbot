@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import html
-import inspect
 import logging
 import shutil
 import time
@@ -79,23 +78,6 @@ def post_caption_html(lang: str, caption: str) -> str:
     """The ready post text as one <pre> block: Telegram puts a Copy button on it."""
     body = caption.strip()[:POST_CAPTION_LIMIT]
     return t(lang, "done.post") + "\n<pre>" + html.escape(body, quote=False) + "</pre>"
-
-
-def _preview_kwargs(send_video, thumb: Path | None, cover: Path | None) -> dict:
-    """Thumbnail (and, on Bot API versions that have it, the cover) for send_video.
-
-    Older aiogram builds have no `cover` parameter, so it is passed only when supported.
-    """
-    out: dict = {}
-    try:
-        params = inspect.signature(send_video).parameters
-    except (TypeError, ValueError):
-        params = {}
-    if thumb and thumb.exists() and "thumbnail" in params:
-        out["thumbnail"] = FSInputFile(thumb)
-    if cover and cover.exists() and "cover" in params:
-        out["cover"] = FSInputFile(cover)
-    return out
 
 
 class JobWorker:
@@ -234,23 +216,14 @@ class JobWorker:
             return
         await self.bot.download_file(tg_file.file_path, destination=destination, timeout=int(wait))
 
-    async def _send_video(self, job: Job, video_kwargs: dict, extras: dict, path: Path) -> None:
+    async def _send_video(self, job: Job, video_kwargs: dict, path: Path) -> None:
         """Upload the result. A slow network gets a size-based timeout and one more try."""
         size = path.stat().st_size if path.exists() else 0
         wait = int(self.settings.transfer_timeout(size))
         for attempt in (1, 2):
             video_kwargs["video"] = FSInputFile(path)  # a fresh file object for every try
             try:
-                try:
-                    await self.bot.send_video(**video_kwargs, **extras, request_timeout=wait)
-                except TelegramBadRequest:
-                    if not extras:
-                        raise
-                    # An odd preview picture must never cost the user the video itself.
-                    logger.warning("job_id=%d video preview refused; sending without it.", job.id, exc_info=True)
-                    extras = {}
-                    video_kwargs["video"] = FSInputFile(path)
-                    await self.bot.send_video(**video_kwargs, request_timeout=wait)
+                await self.bot.send_video(**video_kwargs, request_timeout=wait)
                 return
             except TelegramNetworkError:
                 if attempt == 2:
@@ -319,7 +292,6 @@ class JobWorker:
             plan = result.caption_plan if self.settings.retention.after_video_buttons else None
             video_kwargs = dict(
                 chat_id=job.chat_id,
-                video=FSInputFile(result.output_path),
                 caption="\n".join(lines),
                 parse_mode="HTML",
                 width=result.width,
@@ -330,20 +302,9 @@ class JobWorker:
                 if self.settings.retention.after_video_buttons
                 else None,
             )
-            extras = _preview_kwargs(self.bot.send_video, result.thumb_path, result.cover_path)
             await progress("send", 0.0)
-            await self._send_video(job, video_kwargs, extras, Path(result.output_path))
+            await self._send_video(job, video_kwargs, result.output_path)
             await self.db.mark_done(job.id, plan.to_json() if plan else None)
-            if result.cover_path and result.cover_path.exists():
-                try:
-                    await self.bot.send_photo(
-                        chat_id=job.chat_id,
-                        photo=FSInputFile(result.cover_path),
-                        caption=t(lang, "done.cover"),
-                        parse_mode="HTML",
-                    )
-                except Exception:  # noqa: BLE001 - the cover is a bonus
-                    logger.warning("job_id=%d could not send the cover.", job.id, exc_info=True)
             try:
                 if result.srt_path and result.srt_path.exists():
                     await self.bot.send_document(

@@ -99,6 +99,7 @@ class Settings:
     max_queue_size: int = 25
     user_max_active_jobs: int = 1
     user_hourly_limit: int = 1
+    user_daily_limit: int = 2
     job_timeout_sec: int = 600
     worker_poll_interval_sec: float = 1.5
 
@@ -138,17 +139,17 @@ class Settings:
     admin_usernames: frozenset[str] = frozenset({"khissabcom", "khissab"})
     # Hour (0-23, this PC's clock) for a short daily /stats summary to admins; -1 = off.
     stats_daily_hour: int = -1
-    # Users without per-user limits: Telegram usernames (without @, any case) or numeric user IDs.
+    # Users without link download limits: Telegram usernames (without @, any case) or numeric user IDs.
     unlimited_users: frozenset[str] = frozenset({"khissab"})
     # Channel users must join before the bot works for them (REQUIRED_CHANNEL; off when empty).
     subscription: SubscriptionSettings = field(default_factory=SubscriptionSettings)
     # Videos downloaded from links (Instagram, TikTok...): own small queue, see downloader.py.
     links: LinkSettings = field(default_factory=LinkSettings)
-    # Bringing people back: reminders, invites with bonus videos, buttons under a finished video.
+    # Bringing people back: reminders, invites, buttons under a finished video.
     retention: RetentionSettings = field(default_factory=RetentionSettings)
 
     def is_unlimited(self, user_id: int, username: str | None) -> bool:
-        """True for users exempt from per-user limits (matched by username or numeric ID)."""
+        """True for users exempt from link download limits (matched by username or numeric ID)."""
         return str(user_id) in self.unlimited_users or (
             bool(username) and username.lower() in self.unlimited_users  # type: ignore[union-attr]
         )
@@ -372,7 +373,6 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         max_output_mb=max_output_mb,
         max_queue_size=_parse_int("MAX_QUEUE_SIZE", 25),
         user_max_active_jobs=_parse_int("USER_MAX_ACTIVE_JOBS", 1),
-        user_hourly_limit=_parse_int("USER_HOURLY_LIMIT", 1),
         job_timeout_sec=_parse_int("JOB_TIMEOUT_SEC", 600),
         worker_poll_interval_sec=_parse_float("WORKER_POLL_INTERVAL_SEC", 1.5),
         whisper_model=os.getenv("WHISPER_MODEL", "small").strip(),

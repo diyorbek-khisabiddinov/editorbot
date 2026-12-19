@@ -54,8 +54,7 @@ class EnqueueCheck:
     active_for_user: int = 0
     hourly_for_user: int = 0
     total_queued: int = 0
-    retry_after_sec: float = 0.0  # for hourly_limit: when the oldest counted job leaves the window
-    use_bonus: bool = False  # past the hourly limit, but a referral bonus video pays for this one
+    retry_after_sec: float = 0.0
 
 
 class JobDatabase:
@@ -418,18 +417,36 @@ class JobDatabase:
         max_queue_size: int,
         user_max_active_jobs: int,
         user_hourly_limit: int,
+        user_daily_limit: int = 2,
         unlimited: bool = False,
-        bonus_ok: bool = False,
     ) -> EnqueueCheck:
-        """Validate user rate limits and global queue capacity.
-
-        `unlimited` users skip the per-user limits; the global queue capacity still applies.
-        With `bonus_ok`, a user past the hourly limit who has referral bonus videos is let through
-        with `use_bonus=True`; the caller spends one with `use_bonus_video` when it queues the job.
-        """
+        """Check rolling edit limits and queue capacity for every user."""
         conn = self._require_conn()
         now = time.time()
-        one_hour_ago = now - 3600.0
+
+        # Cancelled jobs are also marked failed. Only the most recent jobs can block a slot.
+        async with conn.execute(
+            "SELECT created_at FROM jobs WHERE user_id = ? AND created_at > ? AND status != 'failed' "
+            "ORDER BY created_at DESC LIMIT ?;",
+            (user_id, now - 86400, max(user_hourly_limit, user_daily_limit)),
+        ) as cur:
+            recent = [float(row["created_at"]) async for row in cur]
+
+        hourly_for_user = sum(created > now - 3600 for created in recent)
+        hourly_wait = 0.0
+        daily_wait = 0.0
+        if hourly_for_user >= user_hourly_limit:
+            hourly_wait = recent[user_hourly_limit - 1] + 3600 - now
+        if len(recent) >= user_daily_limit:
+            daily_wait = recent[user_daily_limit - 1] + 86400 - now
+        # Both slots must be free before the user can submit the next edit.
+        if not unlimited and (hourly_wait > 0 or daily_wait > 0):
+            return EnqueueCheck(
+                allowed=False,
+                reason="daily_limit" if daily_wait >= hourly_wait else "hourly_limit",
+                hourly_for_user=hourly_for_user,
+                retry_after_sec=max(hourly_wait, daily_wait),
+            )
 
         async with conn.execute(
             "SELECT COUNT(*) AS cnt FROM jobs WHERE user_id = ? AND status IN ('pending', 'processing');",
@@ -443,30 +460,6 @@ class JobDatabase:
                 allowed=False,
                 reason="active_limit",
                 active_for_user=active_for_user,
-            )
-
-        # Failed and cancelled jobs do not use up the hourly allowance.
-        async with conn.execute(
-            "SELECT created_at FROM jobs WHERE user_id = ? AND created_at >= ? AND status != 'failed' "
-            "ORDER BY created_at;",
-            (user_id, one_hour_ago),
-        ) as cur:
-            recent = [float(r["created_at"]) async for r in cur]
-        hourly_for_user = len(recent)
-
-        use_bonus = False
-        if not unlimited and hourly_for_user >= user_hourly_limit and bonus_ok:
-            use_bonus = await self.get_bonus_videos(user_id) > 0
-
-        if not unlimited and hourly_for_user >= user_hourly_limit and not use_bonus:
-            # The next slot frees up when enough of the oldest jobs leave the one-hour window.
-            oldest_blocking = recent[hourly_for_user - user_hourly_limit] if user_hourly_limit > 0 else now
-            return EnqueueCheck(
-                allowed=False,
-                reason="hourly_limit",
-                active_for_user=active_for_user,
-                hourly_for_user=hourly_for_user,
-                retry_after_sec=max(0.0, oldest_blocking + 3600.0 - now),
             )
 
         async with conn.execute(
@@ -489,7 +482,6 @@ class JobDatabase:
             active_for_user=active_for_user,
             hourly_for_user=hourly_for_user,
             total_queued=total_queued,
-            use_bonus=use_bonus,
         )
 
     async def enqueue_job(
@@ -746,18 +738,6 @@ class JobDatabase:
         async with conn.execute("SELECT bonus_videos FROM users WHERE user_id = ?;", (user_id,)) as cur:
             row = await cur.fetchone()
         return int(row["bonus_videos"] or 0) if row else 0
-
-    async def use_bonus_video(self, user_id: int) -> int | None:
-        """Spend one bonus video. Returns how many are left, or None if there was none."""
-        conn = self._require_conn()
-        cur = await conn.execute(
-            "UPDATE users SET bonus_videos = bonus_videos - 1 WHERE user_id = ? AND bonus_videos > 0;",
-            (user_id,),
-        )
-        await conn.commit()
-        if not cur.rowcount:
-            return None
-        return await self.get_bonus_videos(user_id)
 
     async def set_referrer(self, user_id: int, referrer_id: int, *, now: float | None = None,
                            new_within_sec: float = 3600.0) -> bool:

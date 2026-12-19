@@ -295,7 +295,6 @@ class EditOptions:
     color: bool = False  # mild contrast / saturation boost
     srt: bool = False  # also send an .srt file
     hook: bool = True  # LLM title on top + ready post caption (needs API_KEYS)
-    cover: bool = True  # cover image (best frame + title) sent with the video
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, sort_keys=True)
@@ -334,7 +333,6 @@ class EditOptions:
             color=bool(self.color),
             srt=bool(self.srt),
             hook=bool(self.hook),
-            cover=bool(self.cover),
         )
 
     @property

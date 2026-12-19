@@ -70,10 +70,9 @@ class SubtitleFlowTests(unittest.IsolatedAsyncioTestCase):
         self.db = JobDatabase(self.root / "jobs.sqlite")
         await self.db.connect()
         self.addAsyncCleanup(self.db.close)
-        self.settings = replace(load_settings(env_file=None, require_token=False), tmp_dir=self.root,
-                                user_hourly_limit=10)
+        self.settings = replace(load_settings(env_file=None, require_token=False), tmp_dir=self.root)
         self.options = EditOptions(captions="minimal", cut="off", srt=True, audio_mode="original",
-                                   cover=False, hook=False, zoom=False)
+                                   hook=False, zoom=False)
         self.job_id, _ = await self.db.enqueue_job(
             user_id=42, chat_id=42, file_id="original", file_unique_id="unique", file_size_bytes=123,
             duration_sec=2, style="custom", options_json=self.options.to_json(),
@@ -114,7 +113,11 @@ class SubtitleFlowTests(unittest.IsolatedAsyncioTestCase):
         markup = self.sent[-1].reply_markup
         render = markup.inline_keyboard[-2][0].callback_data
         self.assertTrue(render.endswith(":render"))
-        await asyncio.gather(self.click(render), self.click(render))
+        await self.click(render)
+        self.assertTrue(self.sent[-1].show_alert)
+        self.assertEqual((await self.db.get_stats())["pending"], 0)
+        with patch("db.time.time", return_value=self.job.created_at + 3600):
+            await asyncio.gather(self.click(render), self.click(render))
         self.assertEqual((await self.db.get_stats())["pending"], 1)
         await self.db.close()
         await self.db.connect()
@@ -204,6 +207,10 @@ class SubtitleFlowTests(unittest.IsolatedAsyncioTestCase):
         job = await self.submit_correction(markup.inline_keyboard[0][0].callback_data)
         await worker._execute_job(job)
         self.assertEqual(self.bot.send_video.await_count, 2)
+        self.bot.send_photo.assert_not_awaited()
+        for call in self.bot.send_video.await_args_list:
+            self.assertNotIn("cover", call.kwargs)
+            self.assertNotIn("thumbnail", call.kwargs)
         self.assertEqual(stream_hash(videos[0], "0:a"), stream_hash(videos[1], "0:a"))
         self.assertNotEqual(stream_hash(videos[0], "0:v"), stream_hash(videos[1], "0:v"))
         self.assertEqual(editor._transcribe.await_count, 1)

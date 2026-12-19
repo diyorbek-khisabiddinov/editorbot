@@ -1,4 +1,4 @@
-"""Pro look: bundled fonts, safe-zone layout, word pill, hook title, cover, copyable post text."""
+"""Pro look: bundled fonts, safe-zone layout, word pill, hook title, copyable post text."""
 
 from __future__ import annotations
 
@@ -128,51 +128,6 @@ class LayoutTests(unittest.TestCase):
         self.assertIn(" b ", d)
 
 
-class CoverTests(unittest.TestCase):
-    def test_cover_frame_comes_from_the_longest_early_piece(self) -> None:
-        from editor import Piece, pick_cover_time
-
-        pieces = [Piece(0.0, 2.0), Piece(3.0, 12.0, center=(0.4, 0.3)), Piece(45.0, 58.0)]
-        t, center = pick_cover_time(pieces, 60.0)
-        self.assertTrue(3.0 < t < 12.0)
-        self.assertEqual(center, (0.4, 0.3))
-        self.assertLessEqual(pick_cover_time([], 0.5)[0], 0.5)
-
-    def test_cover_text_is_big_uppercase_and_accented(self) -> None:
-        from editor import cover_title_lines, write_cover_ass
-
-        lines = cover_title_lines("Pulni tejashning 3 ta siri")
-        self.assertLessEqual(len(lines), 3)
-        self.assertTrue(all(ln == ln.upper() for ln in lines))
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "cover.ass"
-            self.assertFalse(write_cover_ass(None, path, width=1080, height=1920, accent="&H0000E5FF"))
-            self.assertTrue(write_cover_ass("Pulni tejashning 3 ta siri", path, width=1080, height=1920,
-                                            accent="&H0000E5FF"))
-            ass = path.read_text(encoding="utf-8")
-        self.assertIn("\\1c&H00E5FF&", ass)
-        for ev in _events(ass, "Cover"):
-            _x, y = map(int, POS.search(ev).groups())
-            # Instagram's grid shows the middle 3:4 of the frame: y 240..1680.
-            self.assertTrue(240 < y < 1680)
-
-    def test_cover_command_decodes_two_seconds_and_writes_both_pictures(self) -> None:
-        from editor import VideoProbe, build_cover_command
-
-        probe = VideoProbe(duration_sec=30.0, width=1920, height=1080, has_audio=True)
-        cmd = build_cover_command("ffmpeg", Path("in.mp4"), probe, at=10.0, center=None, width=1080,
-                                  height=1920, color=True, ass_name="cover.ass", fonts_dir="fonts",
-                                  cover_name="cover.jpg", thumb_name="thumb.jpg")
-        self.assertEqual(cmd[cmd.index("-ss") + 1], "9.000")
-        self.assertEqual(cmd[cmd.index("-t") + 1], "2.000")
-        graph = cmd[cmd.index("-filter_complex") + 1]
-        self.assertIn("thumbnail=8", graph)
-        self.assertIn("boxblur", graph)  # wide source: blurred backdrop like the video
-        self.assertIn("scale=180:320", graph)
-        self.assertIn("cover.ass", graph)
-        self.assertEqual(cmd[-1], "thumb.jpg")
-
-
 class PostTextTests(unittest.TestCase):
     def test_post_text_is_one_pre_block(self) -> None:
         from worker import POST_CAPTION_LIMIT, post_caption_html
@@ -190,37 +145,18 @@ class PostTextTests(unittest.TestCase):
         self.assertIsNone(clean_caption("  "))
         self.assertIsNone(clean_caption(None))
 
-    def test_preview_passes_only_what_this_aiogram_supports(self) -> None:
-        from worker import _preview_kwargs
-
-        with tempfile.TemporaryDirectory() as tmp:
-            thumb, cover = Path(tmp) / "t.jpg", Path(tmp) / "c.jpg"
-            thumb.write_bytes(b"x")
-            cover.write_bytes(b"x")
-
-            async def old(chat_id, video, thumbnail=None):  # noqa: ANN001, ANN202
-                return None
-
-            async def new(chat_id, video, thumbnail=None, cover=None):  # noqa: ANN001, ANN202
-                return None
-
-            self.assertEqual(set(_preview_kwargs(old, thumb, cover)), {"thumbnail"})
-            self.assertEqual(set(_preview_kwargs(new, thumb, cover)), {"thumbnail", "cover"})
-            self.assertEqual(_preview_kwargs(new, None, None), {})
-            self.assertEqual(_preview_kwargs(len, thumb, cover), {})
-
 
 class OptionTests(unittest.TestCase):
-    def test_new_presets_and_cover_option_roundtrip(self) -> None:
+    def test_presets_and_legacy_preferences(self) -> None:
         from styles import CAPTION_STYLES, EditOptions, get_preset
 
         for key, cap in (("pro", "pill"), ("minimal", "minimal")):
             with self.subTest(preset=key):
                 self.assertEqual(get_preset(key).options.captions, cap)
                 self.assertIn(cap, CAPTION_STYLES)
-        opts = EditOptions(cover=False)
-        self.assertFalse(EditOptions.from_json(opts.to_json()).cover)
-        self.assertTrue(EditOptions().cover)
+        opts = EditOptions.from_json('{"cover": true, "srt": true}')
+        self.assertTrue(opts.srt)
+        self.assertNotIn("cover", opts.to_json())
         self.assertTrue(EditOptions().hook)
 
 
