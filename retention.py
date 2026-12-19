@@ -9,7 +9,7 @@ not want block the bot. So everything here is rare and easy to stop:
   REMINDER_HOURS (this PC's clock, or UTC+REMINDER_UTC_OFFSET when set). Every reminder has a "turn off" button; /notify switches
   them on and off. A user who blocked the bot is skipped until they write again.
 - Invites: /invite gives a personal link. Invites do not affect editing limits.
-- Admins: /broadcast sends one message to everyone (after a preview and a confirm button),
+- Admins: /broadcast sends a message in each user's interface language (after a preview and a confirm button),
   skipping people who turned reminders off or blocked the bot.
 """
 
@@ -23,7 +23,7 @@ import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import quote
 
 from aiogram import F, Router
@@ -31,8 +31,10 @@ from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from ai_router import AiRouter
+from ai_tasks import translate_broadcast
 from db import JobDatabase
-from i18n import guess_lang, norm_lang, t
+from i18n import LANG_NAMES, LANGS, guess_lang, norm_lang, t
 
 logger = logging.getLogger(__name__)
 
@@ -299,9 +301,33 @@ async def reward_inviter(db: JobDatabase, bot, rs: RetentionSettings, user_id: i
 class PendingBroadcast:
     admin_id: int
     created: float
-    text: str | None = None  # plain text after /broadcast
+    texts: dict[str, str] = field(default_factory=dict)  # localized message or media caption
     from_chat_id: int | None = None  # or a message to copy (the one /broadcast replied to)
     message_id: int | None = None
+
+
+_LANG_HEADER = re.compile(r"^(" + "|".join(LANGS) + r"):", re.MULTILINE | re.IGNORECASE)
+_MANUAL_HELP = "Har bir til uchun alohida matn yozing:\n/broadcast uz: Salom!\nru: Привет!\nkk: Сәлем!\nen: Hello!"
+
+
+async def broadcast_texts(text: str, ai: AiRouter | None) -> dict[str, str]:
+    """Allow reviewed translations offline as well as a single AI-translated draft."""
+    if _LANG_HEADER.match(text):
+        parts = _LANG_HEADER.split(text)
+        texts = {lang.lower(): body.strip() for lang, body in zip(parts[1::2], parts[2::2])}
+        if len(parts) != 1 + 2 * len(LANGS) or not all(texts.get(lang) for lang in LANGS):
+            raise ValueError(_MANUAL_HELP)
+        return texts
+    if ai is not None and ai.enabled("light"):
+        try:
+            translations = await translate_broadcast(ai, text)
+        except Exception:
+            logger.warning("Broadcast translation failed.", exc_info=True)
+        else:
+            if translations:
+                return translations
+    raise ValueError("Avtomatik tarjima tayyor bo‘lmadi. Qayta urining yoki barcha tillarni kiriting.\n\n"
+                     + _MANUAL_HELP)
 
 
 async def run_broadcast(db: JobDatabase, bot, item: PendingBroadcast, *, sleep=asyncio.sleep) -> dict[str, int]:  # type: ignore[no-untyped-def]
@@ -313,10 +339,11 @@ async def run_broadcast(db: JobDatabase, bot, item: PendingBroadcast, *, sleep=a
         async def send(uid: int, lang: str = lang) -> None:
             markup = off_keyboard(lang)
             if item.message_id is not None and item.from_chat_id is not None:
+                caption = {"caption": item.texts[lang]} if item.texts else {}
                 await bot.copy_message(chat_id=uid, from_chat_id=item.from_chat_id,
-                                       message_id=item.message_id, reply_markup=markup)
+                                       message_id=item.message_id, reply_markup=markup, **caption)
             else:
-                await bot.send_message(uid, item.text or "", reply_markup=markup)
+                await bot.send_message(uid, item.texts[lang], reply_markup=markup)
 
         result = await deliver(db, user_id, send, sleep=sleep)
         if result == "retry":  # waited as Telegram asked; one more try
@@ -328,7 +355,8 @@ async def run_broadcast(db: JobDatabase, bot, item: PendingBroadcast, *, sleep=a
     return counts
 
 
-def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids: set[int]) -> Router:
+def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids: set[int],
+                            ai: AiRouter | None = None) -> Router:
     """/invite, /notify, the "turn off reminders" button and the admin /broadcast."""
     router = Router()
     me: dict[str, str] = {}
@@ -401,37 +429,60 @@ def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids
 
     @router.message(Command("broadcast"))
     async def cmd_broadcast(message: Message) -> None:
-        """Admin: `/broadcast text`, or reply /broadcast to any message (photo, video, formatting)."""
+        """Prepare every language before offering the admin a confirmation button."""
         if not is_admin(message.from_user):
             return
         now = time.time()
         for key in [k for k, v in broadcasts.items() if now - v.created > 1800]:
             broadcasts.pop(key, None)
         parts = (message.text or "").split(maxsplit=1)
-        text = parts[1].strip() if len(parts) > 1 else ""
-        replied = getattr(message, "reply_to_message", None)
-        if replied is not None:
-            item = PendingBroadcast(message.from_user.id, now, from_chat_id=message.chat.id,
-                                    message_id=replied.message_id)
-        elif text:
-            item = PendingBroadcast(message.from_user.id, now, text=text[:4000])
-        else:
+        arg = parts[1].strip() if len(parts) > 1 else ""
+        replied = message.reply_to_message
+        media = replied is not None and not replied.text
+        text = arg or ((replied.text or replied.caption or "").strip() if replied else "")
+        if not text and not media:
             await message.answer(
-                "📣 <b>Hammaga xabar</b>\n\n"
-                "• <code>/broadcast matn</code> — shu matnni yuboradi\n"
-                "• Istalgan xabarga (rasm, video, formatlangan matn) javob qilib <code>/broadcast</code> "
-                "yozing — o'sha xabar nusxasi yuboriladi\n\n"
-                "Eslatmani o'chirganlar va botni bloklaganlarga bormaydi. Avval ko'rib, keyin tasdiqlaysiz.",
-                parse_mode="HTML",
+                "📣 /broadcast update — tayyor yangilanish e’loni.\n"
+                "/broadcast matn — AI matnni to‘rt tilga tarjima qiladi.\n"
+                "Matn, rasm yoki videoga javoban /broadcast yozing. Media izohi ham tarjima qilinadi.\n\n"
+                + _MANUAL_HELP + "\n\nAvval tarjimalarni ko‘rib, keyin tasdiqlaysiz."
             )
             return
+        item = PendingBroadcast(message.from_user.id, now)
+        if media:
+            item.from_chat_id = message.chat.id
+            item.message_id = replied.message_id
+        if arg == "update":
+            item.texts = {lang: t(lang, "broadcast.update") for lang in LANGS}
+        elif text:
+            try:
+                item.texts = await broadcast_texts(text, ai)
+            except ValueError as exc:
+                await message.answer(f"⚠️ {exc}")
+                return
+        limit = 1024 if media else 4000
+        preview = ""
+        if item.texts:
+            for lang in LANGS:
+                body = item.texts[lang]
+                if len(body) > limit:
+                    await message.answer(f"⚠️ {LANG_NAMES[lang]} matnini {limit} belgigacha qisqartiring.")
+                    return
+                preview += f"<b>{LANG_NAMES[lang]}</b>\n{html.escape(body)}\n\n"
+            # Long translations may not all fit alongside the confirmation buttons.
+            if len(preview) > 3800:
+                for lang in LANGS:
+                    await message.answer(f"{LANG_NAMES[lang]}\n{item.texts[lang]}")
+                preview = ""
+        if media:
+            preview += "📎 Javob berilgan media ham yuboriladi.\n\n"
+        n = len(await db.broadcast_targets())
         token = secrets.token_urlsafe(6)
         broadcasts[token] = item
-        n = len(await db.broadcast_targets())
-        preview = html.escape(item.text) if item.text else "<i>(javob qilingan xabar)</i>"
         await message.answer(
-            f"📣 Bu xabar <b>{n}</b> ta foydalanuvchiga boradi:\n\n{preview}\n\n"
-            "Har xabar ostida «🔕 Eslatmalarni o'chirish» tugmasi bo'ladi.",
+            f"📣 Xabar <b>{n}</b> ta foydalanuvchiga boradi.\n\n{preview}"
+            "Har kim o‘zi tanlagan tilda oladi. Til tanlanmagan bo‘lsa, o‘zbekcha yuboriladi.\n"
+            "Har xabar ostida «🔕 Eslatmalarni o‘chirish» tugmasi bo‘ladi.",
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text=f"✅ {n} kishiga yuborish", callback_data=f"bc:go:{token}"),

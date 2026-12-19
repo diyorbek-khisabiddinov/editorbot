@@ -859,6 +859,16 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "😔 Couldn't download the video. Please try again a bit later.",
     ),
     # --- Bringing people back (retention.py) -------------------------------------
+    "broadcast.update": (
+        "🚀 Bot yangilandi!\n\n8 ta yangi montaj uslubi qo‘shildi. Subtitrlar endi yanada aniqroq. "
+        "Video yuborib, sinab ko‘ring!",
+        "🚀 Бот обновился!\n\nДобавили 8 новых стилей монтажа, а субтитры стали точнее. "
+        "Отправьте видео и попробуйте!",
+        "🚀 Бот жаңарды!\n\nМонтаждың 8 жаңа стилі қосылды. Субтитрлер де дәлірек бола түсті. "
+        "Видео жіберіп, байқап көріңіз!",
+        "🚀 We’ve updated the bot!\n\nTry 8 new editing styles and more accurate subtitles. "
+        "Send a video to see what’s new!",
+    ),
     "rm.first": (
         "👋 Salom! Botni ochgan edingiz, lekin hali birorta video montaj qilinmadi.\n\n"
         "Gapirib turgan istalgan videoni yuboring — pauza va «eee»larni kesaman, subtitr qo'shaman "

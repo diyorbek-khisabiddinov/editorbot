@@ -1470,7 +1470,7 @@ async def _run(early_logs: list[str]) -> int:
         )
     )
     dp.include_router(
-        create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids)
+        create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids, ai=ai)
     )
     dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai, menu=menu))
     if settings.links.enabled:

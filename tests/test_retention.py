@@ -423,7 +423,7 @@ class BroadcastTests(RetentionTestCase):
             await db.mark_blocked(3)
             self.assertEqual(await db.broadcast_targets(), [1, 4])
             bot = FakeBot(blocked={4})
-            item = retention.PendingBroadcast(admin_id=1, created=NOW, text="Yangi funksiya <b>!</b>")
+            item = retention.PendingBroadcast(admin_id=1, created=NOW, texts={"uz": "Yangi funksiya <b>!</b>"})
             counts = await run_broadcast(db, bot, item, sleep=no_sleep)
             self.assertEqual(counts, {"sent": 1, "blocked": 1, "error": 0})
             self.assertEqual(bot.sent[0][1], "Yangi funksiya <b>!</b>")
@@ -473,7 +473,11 @@ class RouterTests(RetentionTestCase):
             db = await self.open()
             await self.user(db, 1, time.time())
             await self.user(db, 2, time.time())
-            router = retention.create_retention_router(db=db, rs=RetentionSettings(), admin_ids={9})
+            await db.set_ui_lang(2, "ru")
+            ai = SimpleNamespace(enabled=lambda job: True, chat_json=AsyncMock(return_value={
+                "source": "uz", "ru": "Привет всем", "kk": "Баршаңызға сәлем", "en": "Hello everyone",
+            }))
+            router = retention.create_retention_router(db=db, rs=RetentionSettings(), admin_ids={9}, ai=ai)
 
             msg = FakeMessage(1)
             await handler(router, "message", "cmd_notify")(msg)
@@ -492,14 +496,18 @@ class RouterTests(RetentionTestCase):
             stranger = FakeMessage(2, "/broadcast hi")
             await handler(router, "message", "cmd_broadcast")(stranger)
             self.assertEqual(stranger.answers, [])
+            ai.chat_json.assert_not_awaited()
             admin = FakeMessage(9, "/broadcast Salom hammaga")
             await handler(router, "message", "cmd_broadcast")(admin)
+            ai.chat_json.assert_awaited_once()
+            for body in ("Salom hammaga", "Привет всем", "Баршаңызға сәлем", "Hello everyone"):
+                self.assertIn(body, admin.answers[0][0])
             self.assertIn("<b>2</b>", admin.answers[0][0])
             buttons = admin.answers[0][1]["reply_markup"].inline_keyboard[0]
             self.assertTrue(buttons[0].callback_data.startswith("bc:go:"))
 
             # Confirm sends in the background; a second broadcast waits until the first ends.
-            admin2 = FakeMessage(9, "/broadcast Ikkinchi")
+            admin2 = FakeMessage(9, "/broadcast update")
             await handler(router, "message", "cmd_broadcast")(admin2)
             token2 = admin2.answers[0][1]["reply_markup"].inline_keyboard[0][0].callback_data
             answers: list = []
@@ -532,12 +540,78 @@ class RouterTests(RetentionTestCase):
             gate.set()
             await asyncio.wait_for(finished.wait(), 3.)
             finished.clear()
-            self.assertEqual(sorted(c[0] for c in slow.sent if c[0] != 9), [1, 2])
+            self.assertEqual(sorted(c[:2] for c in slow.sent if c[0] != 9), [(1, "Salom hammaga"), (2, "Привет всем")])
+            await db.set_ui_lang(2, "kk")  # changed after preview, before sending
             await press_cb(press(token2))  # the kept second one can go now
             self.assertEqual(answers[-1], "Yuborilyapti…")
             await asyncio.wait_for(finished.wait(), 3.)
-            self.assertEqual(sorted(c[0] for c in slow.sent if c[0] != 9), [1, 1, 2, 2])
+            ai.chat_json.assert_awaited_once()
+            self.assertEqual([c[1] for c in slow.sent if c[0] == 2], ["Привет всем", t("kk", "broadcast.update")])
+            self.assertEqual([c[1] for c in slow.sent if c[0] == 1], ["Salom hammaga", t("uz", "broadcast.update")])
             await db.close()
+
+        run(go())
+
+    def test_localized_media_and_manual_translations(self) -> None:
+        async def go() -> None:
+            db = await self.open()
+            try:
+                router = retention.create_retention_router(db=db, rs=RetentionSettings(), admin_ids={9})
+                for uid, lang in enumerate(LANGS, 1):
+                    await self.user(db, uid, NOW)
+                    await db.set_ui_lang(uid, lang)
+                texts = {"uz": "Salom!\n<3", "ru": "Привет!", "kk": "Сәлем!", "en": "Hello!"}
+                caption = "\n".join(f"{lang}: {body}" for lang, body in texts.items())
+                replied = SimpleNamespace(text=None, caption=caption, message_id=78)
+                msg = FakeMessage(9, "/broadcast", reply_to=replied)
+                await handler(router, "message", "cmd_broadcast")(msg)
+                preview, kw = msg.answers[-1]
+                self.assertIn("Salom!\n&lt;3", preview)
+                self.assertIn("Сәлем!", preview)
+                finished = asyncio.Event()
+
+                class ReportBot(FakeBot):
+                    async def send_message(self, chat_id, text, **kw):
+                        await super().send_message(chat_id, text, **kw)
+                        finished.set()
+
+                bot = ReportBot()
+                data = kw["reply_markup"].inline_keyboard[0][0].callback_data
+                cb = SimpleNamespace(data=data, from_user=msg.from_user, message=None, answer=AsyncMock(), bot=bot)
+                await handler(router, "callback_query", "handle_broadcast")(cb)
+                await asyncio.wait_for(finished.wait(), 3.)
+                self.assertIn("4 yuborildi", bot.sent[0][1])
+                self.assertEqual(len(bot.copied), 4)
+                for uid, chat, mid, options in bot.copied:
+                    lang = LANGS[uid - 1]
+                    self.assertEqual((chat, mid, options["caption"]), (9, 78, texts[lang]))
+                    self.assertEqual(options["reply_markup"].inline_keyboard[0][0].text, t(lang, "rm.btn_off"))
+            finally:
+                await db.close()
+
+        run(go())
+
+    def test_incomplete_or_oversized_translations_do_not_offer_send(self) -> None:
+        async def go() -> None:
+            db = await self.open()
+            try:
+                ai = SimpleNamespace(enabled=lambda job: True, chat_json=AsyncMock(return_value={
+                    "uz": "Salom", "ru": "Привет", "kk": " ", "en": "Hello",
+                }))
+                router = retention.create_retention_router(db=db, rs=RetentionSettings(), admin_ids={9}, ai=ai)
+                for msg in (
+                    FakeMessage(9, "/broadcast Salom"),
+                    FakeMessage(9, "/broadcast uz: Salom\nru: Привет"),
+                    FakeMessage(9, "/broadcast uz: a\nuz: b\nru: c\nkk: d\nen: e"),
+                    FakeMessage(9, "/broadcast uz: a\nru: b\nkk: c\nen: " + "x" * 1025,
+                                reply_to=SimpleNamespace(text=None, message_id=42)),
+                ):
+                    await handler(router, "message", "cmd_broadcast")(msg)
+                    self.assertIn("⚠️", msg.answers[-1][0])
+                    self.assertNotIn("reply_markup", msg.answers[-1][1])
+                ai.chat_json.assert_awaited_once()
+            finally:
+                await db.close()
 
         run(go())
 

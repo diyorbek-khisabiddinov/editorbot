@@ -141,10 +141,26 @@ Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom,khiss
   join date, `/users ali` or `/users @ali` searches by username or name, `/users 123456789`
   by id. `/stats` also shows the 5 users who sent the most videos.
 
-- `/broadcast <text>` — sends a message to everyone who started the bot, except people who
-  turned reminders off or blocked the bot. Reply `/broadcast` to any message (photo, video,
-  text) to send a copy of it. The bot first shows how many people will get it, with
-  "Yuborish" / "Bekor qilish" buttons, then reports how many got it.
+- `/broadcast update` previews the built-in announcement about the eight new editing styles
+  and improved subtitles. It works offline.
+- `/broadcast <text>` translates a draft into Uzbek, Russian, Kazakh and English using
+  `AI_LIGHT`. Only the draft text goes to the configured AI provider. Reply with
+  `/broadcast` to translate a text message or the caption of a photo or video. Translated
+  text is plain text. Media without a caption is copied unchanged. To set a new caption,
+  reply with `/broadcast <text>`.
+- To supply your own translations without AI, send one message with four language headers
+  as shown below. Each version can span multiple lines.
+
+  ```text
+  /broadcast uz: Salom!
+  ru: Привет!
+  kk: Сәлем!
+  en: Hello!
+  ```
+
+  Review the four versions and recipient count before confirming. Missing translations
+  prevent sending. Each recipient gets one message in their selected interface language
+  (default Uzbek). Users who turned reminders off or blocked the bot are skipped.
 
 Anyone else who types `/stats`, `/fails`, `/users`, `/ai`, `/update`, `/restart`, `/version`, `/setkey` or `/broadcast` gets no reply, as for an unknown command.
 
@@ -315,7 +331,10 @@ trafikni o'z sertifikati bilan qayta imzolayapti va bot AI xizmatlariga ulana ol
 - **Taklif**: `/invite` do'stlarga yuborish uchun shaxsiy havola beradi.
 - **Video ostida tugmalar**: "🔁 Boshqa uslubda" (shu videoni qayta yuklamasdan boshqa
   uslub tanlash) va "👥 Do'stga ulashish".
-- **`/broadcast`** (adminlar uchun): yangilik haqida hammaga xabar.
+- **`/broadcast update`** — tayyor yangilanish e’loni. **`/broadcast matn`** orqali
+  o‘z xabaringizni AI yordamida tarjima qilasiz. AI bo‘lmasa, har bir til matnini
+  alohida qatordan `uz:`, `ru:`, `kk:`, `en:` bilan kiriting. Tasdiqlaganingizdan
+  so‘ng har kim xabarni o‘zi tanlagan tilda oladi. Til tanlamaganlarga o‘zbekcha boradi.
 - `/stats` da "🔁 Qaytish" bo'limi: qaytayotganlar, eslatmadan keyin qaytganlar, taklif
   bilan kelganlar, eslatmani o'chirgan va bloklaganlar.
 
