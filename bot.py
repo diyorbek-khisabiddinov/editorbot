@@ -31,7 +31,7 @@ from aiogram.types import (
 )
 
 from config import Settings, load_settings, setup_logging
-from dashboard import dashboard_router
+from dashboard import DashboardSync, dashboard_router
 from db import CAPTION_TTL_SEC, EnqueueCheck, JobDatabase
 from editor import PREVIEW_SEC, CaptionPlan, VideoEditor, cleanup_stale_tmp, probe_audio_filters
 from i18n import (
@@ -1473,7 +1473,8 @@ async def _run(early_logs: list[str]) -> int:
     dp.include_router(
         create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids, ai=ai)
     )
-    dp.include_router(dashboard_router(db, settings.admin_ids))
+    sync = DashboardSync(db, settings.admin_ids, lambda: worker.busy or worker.paused)
+    dp.include_router(dashboard_router(db, settings.admin_ids, sync))
     dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai, menu=menu))
     if settings.links.enabled:
         # After the main router: commands and videos go there first; a link is never an edit job.
@@ -1482,6 +1483,7 @@ async def _run(early_logs: list[str]) -> int:
     await set_bot_commands(bot)
 
     worker_task = asyncio.create_task(worker.run(), name="job-worker")
+    sync_task = asyncio.create_task(sync.run(), name="dashboard-sync")
     report_task = asyncio.create_task(report_last_run(notify_admins, updater), name="update-report")
     daily_task = (
         asyncio.create_task(daily_summary(db, notify_admins, settings.stats_daily_hour), name="daily-stats")
@@ -1525,6 +1527,8 @@ async def _run(early_logs: list[str]) -> int:
         if remind_task is not None:
             remind_task.cancel()
         report_task.cancel()
+        sync_task.cancel()
+        await asyncio.gather(sync_task, return_exceptions=True)
         worker.stop()
         try:
             await asyncio.wait_for(worker_task, timeout=15.0)
