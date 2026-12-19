@@ -419,6 +419,7 @@ class JobDatabase:
         user_hourly_limit: int,
         user_daily_limit: int = 2,
         unlimited: bool = False,
+        preview: bool = False,
     ) -> EnqueueCheck:
         """Check rolling edit limits and queue capacity for every user."""
         conn = self._require_conn()
@@ -427,8 +428,8 @@ class JobDatabase:
         # Cancelled jobs are also marked failed. Only the most recent jobs can block a slot.
         async with conn.execute(
             "SELECT created_at FROM jobs WHERE user_id = ? AND created_at > ? AND status != 'failed' "
-            "ORDER BY created_at DESC LIMIT ?;",
-            (user_id, now - 86400, max(user_hourly_limit, user_daily_limit)),
+            "AND (style = 'preview') = ? ORDER BY created_at DESC LIMIT ?;",
+            (user_id, now - 86400, int(preview), max(user_hourly_limit, user_daily_limit)),
         ) as cur:
             recent = [float(row["created_at"]) async for row in cur]
 
@@ -729,7 +730,7 @@ class JobDatabase:
         """A finished job of this user (for "edit it again in another style"), else None."""
         conn = self._require_conn()
         async with conn.execute(
-            "SELECT * FROM jobs WHERE id = ? AND user_id = ? AND status = 'done';", (job_id, user_id)
+            "SELECT * FROM jobs WHERE id = ? AND user_id = ? AND status = 'done' AND style != 'preview';", (job_id, user_id)
         ) as cur:
             return await cur.fetchone()
 
@@ -880,7 +881,7 @@ class JobDatabase:
             SELECT user_id, done FROM (
                 SELECT u.user_id, u.last_seen, u.first_seen, u.reminder_count,
                        (SELECT COUNT(*) FROM jobs j WHERE j.user_id = u.user_id
-                                                    AND j.status = 'done') AS done
+                                                    AND j.status = 'done' AND j.style != 'preview') AS done
                 FROM users u
                 WHERE u.notify_off = 0 AND u.blocked_at IS NULL
                   AND (u.reminded_at IS NULL OR u.reminded_at <= ?)

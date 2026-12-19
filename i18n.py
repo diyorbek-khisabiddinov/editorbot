@@ -5,7 +5,7 @@ Every string lives in `_T` as a tuple ordered like `LANGS`. Use `t(lang, key, **
 
 from __future__ import annotations
 
-from styles import EditOptions
+from styles import FONT_CHOICES, EditOptions
 
 LANGS: tuple[str, ...] = ("uz", "ru", "kk", "en")
 DEFAULT_LANG = "uz"
@@ -73,7 +73,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "📥 Instagram, TikTok yoki YouTube linkini yuborsangiz, videoni yuklab beraman\n\n"
         "<b>Qanday ishlatiladi?</b>\n"
         "1️⃣ Video yuboring\n"
-        "2️⃣ Uslubni tanlang\n"
+        "2️⃣ Uslub tanlang yoki «Avto tanlash»ni qoldiring. «Videomda sinash»ni bosing\n"
         "3️⃣ «▶️ Boshlash»ni bosing\n\n"
         "{ai_line}\n\n"
         "📏 Video davomiyligi: {max_dur} gacha · {limits}.\n\n"
@@ -88,7 +88,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "📥 Пришлите ссылку из Instagram, TikTok или YouTube — скачаю видео\n\n"
         "<b>Как пользоваться?</b>\n"
         "1️⃣ Отправьте видео\n"
-        "2️⃣ Выберите стиль\n"
+        "2️⃣ Выберите стиль или оставьте автовыбор. Нажмите «На моём видео»\n"
         "3️⃣ Нажмите «▶️ Начать»\n\n"
         "{ai_line}\n\n"
         "📏 Длительность видео: до {max_dur} · {limits}.\n\n"
@@ -103,7 +103,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "📥 Instagram, TikTok не YouTube сілтемесін жіберсеңіз, бейнені жүктеп беремін\n\n"
         "<b>Қалай қолдану керек?</b>\n"
         "1️⃣ Бейне жіберіңіз\n"
-        "2️⃣ Стильді таңдаңыз\n"
+        "2️⃣ Стиль таңдаңыз немесе автоматты режимді қалдырыңыз. «Өз бейнемде көру» түймесін басыңыз\n"
         "3️⃣ «▶️ Бастау» батырмасын басыңыз\n\n"
         "{ai_line}\n\n"
         "📏 Бейне ұзақтығы: {max_dur} дейін · {limits}.\n\n"
@@ -118,7 +118,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "📥 send an Instagram, TikTok or YouTube link and I'll download the video\n\n"
         "<b>How to use</b>\n"
         "1️⃣ Send a video\n"
-        "2️⃣ Pick a style\n"
+        "2️⃣ Pick a style or keep Auto. Tap “Try on my video”\n"
         "3️⃣ Tap “▶️ Start”\n\n"
         "{ai_line}\n\n"
         "📏 Video length: up to {max_dur} · {limits}.\n\n"
@@ -183,13 +183,13 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "How should the text look on the video?",
     ),
     "h.highlight": (
-        "Hozir aytilayotgan so'z qaysi rangda yonsin?",
+        "Ajratilgan so‘z qaysi rangda bo‘lsin?",
         "Каким цветом подсвечивать произносимое слово?",
         "Айтылып жатқан сөз қандай түспен жансын?",
         "Which color should the spoken word light up in?",
     ),
     "h.position": (
-        "Subtitr ekranning qayerida tursin?",
+        "Matn uchun afzal joyni tanlang. Yuz bo‘lsa, bot joyini moslaydi.",
         "Где на экране будут субтитры?",
         "Субтитр экранның қай жерінде тұрсын?",
         "Where on the screen should subtitles go?",
@@ -333,9 +333,9 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Ovozga qanday ishlov berilsin?", "Как обработать звук?",
         "Дыбысты қалай өңдейік?", "How should the audio sound?",
     ),
-    "audio.natural": ("Natural", "Естественный", "Табиғи", "Natural"),
-    "audio.original": ("Original", "Оригинал", "Түпнұсқа", "Original"),
-    "audio.studio": ("Studio", "Студия", "Студия", "Studio"),
+    "audio.natural": ("Tabiiy", "Естественный", "Табиғи", "Natural"),
+    "audio.original": ("Asl ovoz", "Оригинал", "Түпнұсқа", "Original"),
+    "audio.studio": ("Studiya", "Студия", "Студия", "Studio"),
     "audiod.natural": (
         "Fon shovqinini yengil kamaytiradi, ovoz balandligini saqlaydi.",
         "Слегка уменьшает фоновый шум и сохраняет громкость.",
@@ -393,6 +393,67 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "басында назар аударатын тақырып және дайын пост мәтіні (AI)",
         "catchy title at the start and a ready post caption (AI)",
     ),
+    "btn.text": ("💬 Matn va subtitr", "💬 Текст и субтитры", "💬 Мәтін және субтитр", "💬 Text and subtitles"),
+    "f.font": ("Shrift", "Шрифт", "Қаріп", "Font"),
+    "h.font": ("Harf shaklini tanlang. Avto uslubga moslaydi.", "Авто подберёт шрифт под стиль.", "Авто қаріпті стильге сай таңдайды.", "Auto matches the font to your style."),
+    "f.size": ("Matn o‘lchami", "Размер текста", "Мәтін өлшемі", "Text size"),
+    "h.size": ("Uzun so‘zlar kadrga moslashadi.", "Длинные слова впишутся в кадр.", "Ұзын сөздер кадрға сыяды.", "Long words shrink to fit."),
+    "f.motion": ("Matn harakati", "Анимация текста", "Мәтін қозғалысы", "Text motion"),
+    "h.motion": ("Matn qanday paydo bo‘lsin?", "Как появляется текст?", "Мәтін қалай шықсын?", "How should the text appear?"),
+    "size.normal": ("O‘rtacha", "Средний", "Орташа", "Medium"),
+    "size.small": ("Kichik", "Мелкий", "Кіші", "Small"),
+    "size.large": ("Katta", "Крупный", "Үлкен", "Large"),
+    "motion.auto": ("Avto", "Авто", "Авто", "Auto"),
+    "motion.off": ("Harakatsiz", "Без анимации", "Қозғалыссыз", "Still"),
+    "motion.pop": ("Kattalashib", "Увеличение", "Үлкейіп", "Pop"),
+    "motion.fade": ("Asta-sekin", "Проявление", "Баяу", "Fade"),
+    "motion.rise": ("Pastdan", "Снизу", "Төменнен", "Rise"),
+    "col.gold": ("🟨 Oltin", "🟨 Золотой", "🟨 Алтын", "🟨 Gold"),
+    "btn.classic": ("Avvalgi 6 uslub", "6 прежних стилей", "Бұрынғы 6 стиль", "6 classic styles"),
+    "btn.try_clip": ("🎞 Videomda sinash · 10 soniya", "🎞 На моём видео · 10 секунд", "🎞 Өз бейнемде көру · 10 секунд", "🎞 Try on my video · 10 sec"),
+    "clip.queue": ("Qisqa namuna tayyorlanmoqda…", "Готовим фрагмент…", "Үзінді дайындалып жатыр…", "Preparing a short preview…"),
+    "clip.wait": ("🎞 Namuna #{job_id} · Navbatda {position}", "🎞 Превью #{job_id} · В очереди {position}", "🎞 Үзінді #{job_id} · Кезекте {position}", "🎞 Preview #{job_id} · Queue position {position}"),
+    "clip.title": ("🎞 Videongizdan namuna", "🎞 Фрагмент вашего видео", "🎞 Бейнеңізден үзінді", "🎞 Your video preview"),
+    "clip.limit": ("Yana {wait} daqiqadan keyin namuna olish mumkin.", "Новый фрагмент можно сделать через {wait} мин.", "Жаңа үзіндіні {wait} минуттан кейін көруге болады.", "Try another preview in {wait} min."),
+    "clip.again": (
+        "To‘liq video uchun yuqoridagi «Boshlash»ni bosing. Avto rejim to‘liq videoga boshqa uslub tanlashi mumkin.",
+        "Для полного видео нажмите «Начать» выше. Автовыбор может подобрать другой стиль для полного видео.",
+        "Толық бейне үшін жоғарыдағы «Бастау» түймесін басыңыз. Автоматты режим басқа стиль таңдауы мүмкін.",
+        "Tap Start above for the full video. Auto may choose a different style for the full recording.",
+    ),
+    "note.audited": ("AI nutqni ikki marta tekshirdi.", "ИИ дважды проверил речь.", "ЖИ сөйлеуді екі рет тексерді.", "AI checked the speech twice."),
+    "note.partial_review": ("AI nutqni to‘liq tekshira olmadi. Subtitrlarni ko‘rib chiqing.", "ИИ проверил речь не полностью. Посмотрите субтитры.", "ЖИ сөйлеуді толық тексере алмады. Субтитрлерді қарап шығыңыз.", "AI review was incomplete. Check the subtitles."),
+    "note.no_review": ("Audio qayta tekshiruvi ulanmagan. Subtitrlarni ko‘rib chiqing.", "Повторная проверка аудио не подключена. Посмотрите субтитры.", "Дыбысты қайта тексеру қосылмаған. Субтитрлерді қарап шығыңыз.", "Audio review is not connected. Check the subtitles."),
+    "btn.preview": ("👁 Namuna", "👁 Пример", "👁 Үлгі", "👁 Preview"),
+    "btn.adjust": ("⚙️ Sozlash", "⚙️ Настроить", "⚙️ Баптау", "⚙️ Adjust"),
+    "btn.studio": ("8 yangi uslub", "8 новых стилей", "8 жаңа стиль", "8 new styles"),
+    "panel.safe": (
+        "Matn aniqlangan yuzlarni chetlab o‘tadi. Joy yetmasa, pastda alohida joy ochiladi.",
+        "Текст обходит найденные лица. Если места мало, снизу появится полоса для текста.",
+        "Мәтін анықталған беттерді жаппайды. Орын жетпесе, төменде арнайы жолақ ашылады.",
+        "Text avoids detected faces. A separate strip opens below the picture if space is tight.",
+    ),
+    "panel.manual": (
+        "Matn yoki montajni o‘zgartirsangiz, Avto o‘chadi. Asos sifatida Premium olinadi.",
+        "Изменение текста или монтажа отключает авторежим. За основу берётся Premium.",
+        "Мәтінді не монтажды өзгертсеңіз, авто режим өшеді. Негізгі стиль Premium болады.",
+        "Changing text or editing effects switches Auto to a custom style based on Premium.",
+    ),
+    "pr.auto": ("✨ Avto tanlash", "✨ Автовыбор", "✨ Авто таңдау", "✨ Auto"),
+    "prd.auto": (
+        "Bot mavzu va gapirish tezligiga qarab 8 uslubdan birini tanlaydi.",
+        "Бот подберёт один из 8 стилей по теме и темпу речи.",
+        "Бот тақырып пен сөйлеу қарқынына сай 8 стильдің бірін таңдайды.",
+        "The bot picks one of 8 styles based on topic and speaking pace.",
+    ),
+    "prd.premium": ("Ekspert videosi uchun. Mayin zoom, muhim so‘z rangli.", "Для экспертов. Плавный зум и акцент на главном.", "Сарапшыға. Баяу жақындау, негізгі сөз түспен белгіленеді.", "Expert tips with a gentle zoom and a key word in color."),
+    "prd.viral": ("Tezkor maslahatlar uchun. Katta harflar, qisqa pauzalar.", "Для быстрых советов. Крупные буквы, короткие паузы.", "Жылдам кеңестерге. Ірі әріптер, қысқа үзілістер.", "Quick tips with bold capitals and short pauses."),
+    "prd.podcast": ("Suhbat uchun. Tabiiy pauzalar, sokin oq matn.", "Для бесед. Естественные паузы и белые фразы.", "Сұхбатқа. Табиғи үзілістер, ақ мәтін.", "Conversations with natural pauses and steady white captions."),
+    "prd.cinematic": ("Hikoya uchun. Yumshoq ranglar, sekin paydo bo‘ladigan matn.", "Для историй. Мягкие цвета и плавное появление текста.", "Әңгімеге. Жұмсақ реңктер, баяу шығатын мәтін.", "Storytelling with muted colors and slow fades."),
+    "prd.business": ("Taqdimot uchun. Raqamlar va muhim so‘zlar ajralib turadi.", "Для презентаций. Акцент на цифрах и ключевых словах.", "Таныстырылымға. Сандар мен негізгі сөздер ерекшеленеді.", "Presentations with highlighted numbers and key words."),
+    "prd.vlog": ("Kundalik video uchun. Aytilgan so‘z ortida rangli fon.", "Для влога. Цветная подложка под текущим словом.", "Влогқа. Айтылған сөздің астында түсті фон.", "Daily videos with a colored highlight behind each spoken word."),
+    "prd.stories": ("Stories uchun. Yarim shaffof fonda oson o‘qiladigan matn.", "Для сторис. Чёткий текст на полупрозрачном фоне.", "Сториске. Мөлдірлеу фонда анық мәтін.", "Stories with easy-to-read text on a translucent background."),
+    "prd.luxury": ("Mahsulot namoyishi uchun. Nafis shrift, oltin urg‘u.", "Для показа товаров. Изящный шрифт, золотой акцент.", "Өнімді көрсетуге. Әсем қаріп пен алтын түсті екпін.", "Product showcases with elegant lettering and gold accents."),
     # presets
     "pr.reels_dynamic": ("🔥 Dinamik", "🔥 Динамичный", "🔥 Серпінді", "🔥 Dynamic"),
     "pr.pro": ("💎 Pro", "💎 Pro", "💎 Pro", "💎 Pro"),
@@ -939,9 +1000,21 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "cmd.invite": ("Do'stlarni taklif qilish", "Пригласить друзей", "Достарды шақыру", "Invite friends"),
 }
 
+for _key, _font in FONT_CHOICES.items():
+    _T["font." + _key] = (_font,) * 4 if _font else _T["motion.auto"]
+
+for _key, _icon in (("premium", "💎"), ("viral", "🔥"), ("podcast", "🎙"), ("cinematic", "🎞"),
+                    ("business", "💼"), ("vlog", "📹"), ("stories", "💬"), ("luxury", "✨")):
+    _T["pr." + _key] = (f"{_icon} {_key.title()}",) * 4
+    _T["cap." + _key] = (_key.title(),) * 4
+    _T["capd." + _key] = _T["prd." + _key]
+
 # Prefix of the translation keys for each option field's values.
 _FIELD_PREFIX = {
     "captions": "cap",
+    "motion": "motion",
+    "font": "font",
+    "size": "size",
     "highlight": "col",
     "position": "pos",
     "cut": "cut",
@@ -989,22 +1062,33 @@ def enabled_extras(opts: EditOptions, lang: str | None) -> list[str]:
 
 def summary(opts: EditOptions, lang: str | None) -> str:
     """One-line description of the options, e.g. 'Karaoke · Medium · 9:16'."""
-    parts = [option_title(lang, "captions", opts.captions), option_title(lang, "cut", opts.cut), opts.aspect]
+    parts = ([t(lang, "pr.auto"), opts.aspect] if opts.auto_style else
+             [option_title(lang, "captions", opts.captions), option_title(lang, "cut", opts.cut), opts.aspect])
     parts.append("🎧 " + option_title(lang, "audio_mode", opts.audio_mode))
     return " · ".join(parts)
 
 
-def settings_block(opts: EditOptions, lang: str | None) -> str:
+def settings_block(opts: EditOptions, lang: str | None, *, has_ai: bool = True) -> str:
     """Multi-line, human-readable list of the current options."""
     lines = [t(lang, "panel.current")]
     cap = option_title(lang, "captions", opts.captions)
-    if opts.captions != "none":
+    if opts.captions != "none" and opts.caption_style.active != "none":
         cap += f" ({option_title(lang, 'highlight', opts.highlight)})"
-    lines.append(f"{t(lang, 'f.captions')}: {cap}")
-    lines.append(f"{t(lang, 'f.cut')}: {option_title(lang, 'cut', opts.cut)}")
+    if opts.captions != "none":
+        cap += " · " + option_title(lang, "position", opts.position)
+    if opts.auto_style:
+        lines.append(t(lang, "prd.auto"))
+    else:
+        lines.append(f"{t(lang, 'f.captions')}: {cap}")
+        if opts.captions != "none":
+            lines.append(f"{t(lang, 'f.font')} · {opts.caption_style.font_name}")
+            lines.append(f"{t(lang, 'f.size')} · {option_title(lang, 'size', opts.size)}")
+            lines.append(f"{t(lang, 'f.motion')} · {option_title(lang, 'motion', opts.motion)}")
+        lines.append(f"{t(lang, 'f.cut')}: {option_title(lang, 'cut', opts.cut)}")
     lines.append(f"{t(lang, 'f.audio_mode')}: {option_title(lang, 'audio_mode', opts.audio_mode)}")
     lines.append(f"{t(lang, 'f.aspect')}: {option_title(lang, 'aspect', opts.aspect)}")
     lines.append(f"{t(lang, 'f.language')}: {option_title(lang, 'language', opts.language)}")
-    extras = enabled_extras(opts, lang)
+    fields = ("srt", "hook") if opts.auto_style else TOGGLES
+    extras = [t(lang, f"tg.{f}") for f in fields if getattr(opts, f) and (has_ai or f != "hook")]
     lines.append(f"{t(lang, 'f.extras')}: {', '.join(extras) if extras else t(lang, 'none')}")
     return "\n".join(lines)

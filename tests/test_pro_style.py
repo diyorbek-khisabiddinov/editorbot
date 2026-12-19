@@ -44,6 +44,10 @@ class FontTests(unittest.TestCase):
             "Montserrat ExtraBold": "Montserrat-ExtraBold.ttf",
             "Montserrat Bold": "Montserrat-Bold.ttf",
             "Inter Display": "InterDisplay-Bold.otf",
+            "Manrope ExtraBold": "Manrope-ExtraBold.ttf",
+            "Onest": "Onest-Bold.ttf",
+            "Oswald": "Oswald-Bold.ttf",
+            "Editor Serif": "EditorSerif-Bold.ttf",
         }
         for key, style in CAPTION_STYLES.items():
             if style.mode == "none":
@@ -52,7 +56,8 @@ class FontTests(unittest.TestCase):
                 self.assertIn(style.font_name, FONTS)
                 self.assertTrue((ROOT / "fonts" / files[style.font_name]).is_file())
         self.assertTrue((ROOT / "fonts" / "licenses" / "OFL.txt").is_file())
-        self.assertTrue((ROOT / "fonts" / "licenses" / "Inter-OFL.txt").is_file())
+        for name in ("Inter", "Manrope", "Onest", "Oswald", "PlayfairDisplay"):
+            self.assertTrue((ROOT / "fonts" / "licenses" / f"{name}-OFL.txt").is_file())
 
     def test_widths_differ_per_font(self) -> None:
         from textfit import text_width_px

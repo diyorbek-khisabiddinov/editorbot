@@ -37,8 +37,8 @@ from typing import Any
 from config import Settings
 from ai_router import AiRouter, cache_key, fit_language
 from ai_tasks import GAP_TEXT, EditPlan, edit_transcript, listen_windows, transcribe_via_api
-from styles import CaptionStyle, CutProfile, EditOptions
-from textfit import cap_height_px, fit_font_size, text_width_px
+from styles import CaptionStyle, CutProfile, EditOptions, PRO_STYLES, apply_preset, choose_style
+from textfit import cap_height_px, fit_font_size, text_width_px, supported_font
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,7 @@ SAMPLE_RATE = 16000
 ENERGY_HOP_SEC = 0.01
 CUT_FADE_SEC = 0.015
 ZOOM_FACTOR = 1.10
+PREVIEW_SEC = 10
 
 
 # ---------------------------------------------------------------------------
@@ -72,6 +73,7 @@ class Word:
     end: float
     text: str
     estimated: bool = False  # text added or split by AI, without a word timestamp
+    stressed: bool = False
 
 
 @dataclass(frozen=True)
@@ -94,7 +96,11 @@ class Piece:
     fade_in: bool = False
     fade_out: bool = False
     center: tuple[float, float] | None = None  # speaker's face, normalised to the source frame
-    face_h: float | None = None  # speaker's face height, share of the source frame height
+    face_h: float | None = None
+    faces: tuple[FaceSample, ...] = ()
+    bright: bool = False
+    contain: bool = False
+    matte: bool = False
 
 
 @dataclass(frozen=True)
@@ -110,6 +116,7 @@ class CaptionPlan:
     title: str | None
     emphasis: list[str] | None
     noise_floor_db: float | None
+    selected_style: str | None = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, separators=(",", ":"))
@@ -122,6 +129,7 @@ class CaptionPlan:
         for piece in data["pieces"]:
             if piece.get("center") is not None:
                 piece["center"] = tuple(piece["center"])
+            piece["faces"] = tuple(tuple(f) for f in piece.get("faces", ()))
             pieces.append(Piece(**piece))
         data["pieces"] = pieces
         return cls(**data)
@@ -306,7 +314,7 @@ FACE_MODEL_PATH = Path(__file__).resolve().parent / "models" / "face_detection_y
 # FFmpeg's arnndn filter. Without the file the bot falls back to the FFT denoiser.
 DENOISE_MODEL_PATH = Path(__file__).resolve().parent / "models" / "rnnoise_speech.rnnn"
 FACE_INPUT = 640  # the bundled YuNet model takes a fixed 640x640 BGR image
-# (time, cx, cy[, face height]): centre and height normalised to the display frame
+# (time, cx, cy, height, width, time radius) in seconds and normalised display coordinates.
 FaceSample = tuple[float, ...]
 _face_session: Any = None
 
@@ -344,8 +352,23 @@ def decode_yunet(outputs: dict[str, Any], size: int = FACE_INPUT, threshold: flo
     return boxes
 
 
-def _detect_faces_in_frames(raw: bytes, fw: int, fh: int, rate: float) -> list[FaceSample]:
-    """Frames are fw x fh content padded (right/bottom) to FACE_INPUT x FACE_INPUT, bgr24."""
+def _unique_faces(boxes: list[tuple[float, ...]]) -> list[tuple[float, ...]]:
+    """Suppress duplicate YuNet proposals, retaining distinct people."""
+    keep: list[tuple[float, ...]] = []
+    for box in sorted(boxes, key=lambda b: -b[4]):
+        x, y, w, h, _ = box
+        for a, b, c, d, _score in keep:
+            area = max(0, min(x + w, a + c) - max(x, a)) * max(0, min(y + h, b + d) - max(y, b))
+            if area > .32 * (w * h + c * d - area):
+                break
+        else:
+            keep.append(box)
+    return sorted(keep, key=lambda b: -b[2] * b[3])
+
+
+def _detect_faces_in_frames(raw: bytes, fw: int, fh: int, rate: float, offset: int = 0,
+                            lights: list[tuple[float, float]] | None = None) -> list[FaceSample]:
+    """Decode a bounded batch. The largest face comes first for each frame."""
     import numpy as np
 
     session = _get_face_session()
@@ -354,49 +377,101 @@ def _detect_faces_in_frames(raw: bytes, fw: int, fh: int, rate: float) -> list[F
     frame_bytes = FACE_INPUT * FACE_INPUT * 3
     samples: list[FaceSample] = []
     for k in range(len(raw) // frame_bytes):
+        timestamp = (offset + k + .5) / rate
         img = np.frombuffer(raw, dtype=np.uint8, count=frame_bytes, offset=k * frame_bytes)
-        blob = img.reshape(1, FACE_INPUT, FACE_INPUT, 3).transpose(0, 3, 1, 2).astype(np.float32)
+        pixels = img.reshape(FACE_INPUT, FACE_INPUT, 3)
+        if lights is not None:
+            region = pixels[:fh:8, fw // 8:fw * 7 // 8:8]
+            lights.append((timestamp, round(float(region.mean()), 1)))
+        blob = pixels.transpose(2, 0, 1)[None].astype(np.float32)
         outputs = dict(zip(names, session.run(None, {input_name: blob})))
-        boxes = [b for b in decode_yunet(outputs) if b[2] * b[3] >= fw * fh * 0.004]
-        if not boxes:
-            continue
-        # The speaker is the biggest confident face (overlapping boxes of one face agree anyway).
-        best = max(b[4] for b in boxes)
-        x, y, bw, bh, _s = max((b for b in boxes if b[4] >= best * 0.8), key=lambda b: b[2] * b[3])
-        cx = min(1.0, max(0.0, (x + bw / 2) / fw))
-        cy = min(1.0, max(0.0, (y + bh / 2) / fh))
-        samples.append(((k + 0.5) / rate, cx, cy, min(1.0, bh / fh)))
+        boxes = [b for b in decode_yunet(outputs) if b[2] * b[3] >= fw * fh * 0.0025]
+        for x, y, bw, bh, _score in _unique_faces(boxes):
+            cx, cy = (x + bw / 2) / fw, (y + bh / 2) / fh
+            if 0 <= cx <= 1 and 0 <= cy <= 1:
+                samples.append((timestamp, cx, cy, min(1., bh / fh), min(1., bw / fw), 1.2 / rate))
     return samples
 
 
-async def detect_face_track(input_path: Path, probe: VideoProbe, ffmpeg_bin: str) -> list[FaceSample]:
-    """Sample frames and return the speaker's face centre over time (empty if no face)."""
+async def detect_face_track(input_path: Path, probe: VideoProbe, ffmpeg_bin: str,
+                            lights: list[tuple[float, float]] | None = None) -> list[FaceSample]:
+    """Local CPU inference. Keep short appearances too, even in a long video."""
     if not FACE_MODEL_PATH.is_file() or probe.width <= 0 or probe.height <= 0:
         return []
     fit = FACE_INPUT / max(probe.width, probe.height)
     fw = max(2, int(probe.width * fit) // 2 * 2)
     fh = max(2, int(probe.height * fit) // 2 * 2)
-    rate = 2.0 if probe.duration_sec <= 30 else max(0.5, 60.0 / probe.duration_sec)
+    rate = min(probe.fps or 30., min(12., max(6., 480. / max(1., probe.duration_sec))))
     cmd = [
         ffmpeg_bin, "-v", "error", "-i", str(input_path), "-an",
-        "-vf", f"fps={rate:.4f},scale={fw}:{fh},pad={FACE_INPUT}:{FACE_INPUT}:0:0",
+        "-vf", f"fps={rate:.5f}:round=up,scale={fw}:{fh},pad={FACE_INPUT}:{FACE_INPUT}:0:0",
         "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
     ]
     proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
     )
-    raw, err = await proc.communicate()
-    if proc.returncode != 0:
-        logger.warning("face sampling failed: %s", err.decode("utf-8", "replace").strip()[-200:])
-        return []
+    assert proc.stdout is not None
+    frame_bytes = FACE_INPUT * FACE_INPUT * 3
+    offset = 0
+    samples: list[FaceSample] = []
     try:
-        samples = await asyncio.to_thread(_detect_faces_in_frames, raw, fw, fh, rate)
-    except Exception:  # noqa: BLE001 - framing is a nicety, never fail the job for it
-        logger.exception("face detection failed")
-        return []
-    n_frames = max(1, len(raw) // (FACE_INPUT * FACE_INPUT * 3))
-    # A face in only a few frames is probably a poster or a passer-by, not the speaker.
-    return samples if len(samples) >= max(2, n_frames * 0.3) else []
+        while True:
+            try:
+                raw = await proc.stdout.readexactly(6 * frame_bytes)
+            except asyncio.IncompleteReadError as exc:
+                raw = exc.partial
+            if len(raw) < frame_bytes:
+                break
+            samples.extend(await asyncio.to_thread(_detect_faces_in_frames, raw, fw, fh, rate, offset, lights))
+            offset += len(raw) // frame_bytes
+        if await proc.wait():
+            if lights is not None:
+                lights.clear()
+            samples.clear()
+            logger.warning("Face sampling incomplete after %d frames", offset)
+    except Exception:
+        samples.clear()
+        if lights is not None:
+            lights.clear()
+        logger.exception("Face tracking failed after %d frames", offset)
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.communicate()
+    return _bridge_faces(samples)
+
+
+def _bridge_faces(samples: list[FaceSample]) -> list[FaceSample]:
+    """Cover the swept area of moving faces and brief detection dropouts.
+
+    Only link adjacent timestamps. Require mutual nearest neighbours so crossing
+    speakers cannot make the tracker chase two people as one.
+    """
+    frames: dict[float, list[FaceSample]] = {}
+    for box in samples:
+        frames.setdefault(box[0], []).append(box)
+    result = []
+    prev: list[FaceSample] = []
+    for group in frames.values():
+        if prev and group[0][0] - prev[0][0] <= .55:
+            def distance(a: FaceSample, b: FaceSample) -> float:
+                return math.hypot(a[1] - b[1], a[2] - b[2]) + abs(a[3] - b[3])
+            for box in group:
+                old = min(prev, key=lambda a: distance(a, box))
+                if min(group, key=lambda b: distance(b, old)) is not box:
+                    continue
+                dt = box[0] - old[0]
+                displacement = distance(old, box)
+                if displacement > .18 + dt * 1.6 or (displacement < .035 and dt < box[5] * 1.6):
+                    continue
+                # A conservative box over the intervening path, including the time
+                # error from decoding a variable-rate stream at a fixed sample rate.
+                result.append(((old[0] + box[0]) / 2, (old[1] + box[1]) / 2,
+                               (old[2] + box[2]) / 2, min(1., max(old[3], box[3]) + abs(box[2] - old[2])),
+                               min(1., max(old[4], box[4]) + abs(box[1] - old[1])), dt / 2 + .04))
+        result.extend(group)
+        prev = group
+    return result
 
 
 def _median(values: list[float]) -> float:
@@ -593,7 +668,7 @@ def is_filler(text: str) -> bool:
 VERBAL_FILLERS = frozenset({
     "haligi", "haligina", "anu", "anuv", "anaqa", "anaqangi", "xullas", "xullasi",
     "халиги", "ану", "анув", "анақа", "хуллас",
-    "ну", "короче", "типа",
+    "ну", "короче", "типа", "жаңағы", "әлгі", "эээ", "umm", "erm",
 })
 
 
@@ -646,9 +721,12 @@ def looks_russian(text: str) -> bool:
 
     Used so a Russian phrase inside an Uzbek video is not transliterated into Latin nonsense.
     """
+    # Kazakh shares қ and ғ with Uzbek. Its distinctive letters take precedence.
+    if _KK_ONLY.search(text):
+        return True
     if not re.search(r"[\u0400-\u04FF]", text) or _UZ_CYR_ONLY.search(text):
         return False
-    if _RU_ONLY.search(text) or _KK_ONLY.search(text):
+    if _RU_ONLY.search(text):
         return True
     tokens = re.findall(r"[\u0400-\u04FF]+", text.lower())
     return sum(1 for t in tokens if t in _RU_WORDS) >= max(1, len(tokens) // 6)
@@ -683,6 +761,7 @@ def compute_keep_intervals(
     total_duration: float,
     profile: CutProfile,
     filler_spans: list[tuple[float, float]] | None = None,
+    *, phrasing: list[Word] | None = None,
 ) -> list[tuple[float, float]]:
     """Timeline intervals to keep.
 
@@ -715,6 +794,13 @@ def compute_keep_intervals(
             keep[-1][1] = end
             continue
         pause = min(profile.keep_pause_sec, 0.15) if forced else profile.keep_pause_sec
+        if phrasing and not forced:
+            # Leave more room for questions, breaths and the end of a thought.
+            terminal = next((w.text for w in reversed(phrasing) if w.end <= prev_end + .08), "")
+            if terminal.endswith(("?", "!", "…")):
+                pause = min(gap, pause * 1.45)
+            elif terminal.endswith("."):
+                pause = min(gap, pause * 1.18)
         if gap <= pause:
             keep[-1][1] = end
             continue
@@ -772,6 +858,7 @@ def plan_pieces(
     zoom: bool,
     fps: float,
     min_shot_sec: float = 2.4,
+    emphasis: set[str] | None = None,
 ) -> list[Piece]:
     """Turn keep intervals into render pieces.
 
@@ -799,7 +886,8 @@ def plan_pieces(
             boundary = (a.end + b.start) / 2.0
             sentence_end = a.text.rstrip().endswith((".", "!", "?", "…"))
             breath = b.start - a.end > 0.22
-            if (sentence_end and boundary - last >= min_shot_sec) or (
+            key_word = b.stressed or emphasis_index([b.text], emphasis) is not None
+            if ((sentence_end or key_word) and boundary - last >= min_shot_sec) or (
                 breath and boundary - last >= min_shot_sec * 1.6
             ):
                 if end - boundary >= 1.2:
@@ -811,6 +899,10 @@ def plan_pieces(
         for j in range(len(bounds) - 1):
             if j > 0:
                 zoomed = not zoomed
+            opening = [w for w in words if bounds[j] <= w.start < bounds[j] + .6]
+            if j and (any(w.stressed for w in opening)
+                      or emphasis_index([w.text for w in opening], emphasis) is not None):
+                zoomed = True
             pieces.append(
                 Piece(
                     bounds[j],
@@ -886,24 +978,100 @@ def remap_cues(cues: list[SubtitleCue], keep_intervals: list[tuple[float, float]
 # ---------------------------------------------------------------------------
 
 
-def _split_lines(tokens: list[str], max_chars: int, max_lines: int) -> list[list[int]]:
-    """Split word indices into up to `max_lines` lines with the most balanced lengths."""
+# Keep connected speech together across both line breaks and caption changes.
+_BIND_RIGHT = frozenset("""
+va yoki lekin chunki hamda agar ammo har eng bir juda emasmi
+и а но или в на с к по от за для из до о у не ни это очень
+және бірақ егер өйткені мен де ең өте әр
+the a an of to and or but for with on at in from by if not no very
+""".split())
+_BIND_LEFT = frozenset("bilan uchun haqida kabi emas orqali keyin ham uchun үшін туралы бірге емес кейін ғана".split())
+_UNITS = frozenset("""
+ming million mln milliard som foiz yil ta kun soat daqiqa soniya dollar dona oy
+тысяч тысячи миллионов млн рублей рубля тенге процентов минут минуты дней года лет часов
+мың теңге пайыз жыл күн сағат минут секунд
+million thousand billion percent dollars minutes days years hours seconds kg km kg кг км usd uzs kzt rub
+""".split())
+
+
+def _break_cost(left: str, right: str) -> float:
+    """High cost means a break between these two words is hard to read."""
+    if left.endswith((",", ";", ":", "—")):
+        return -1.3
+    a, b = _clean_token(left), _clean_token(right)
+    if ((any(c.isdigit() for c in left) and (b in _UNITS or b.isdigit() or right in "%$€₽₸"))
+            or (a in _UNITS and b in _UNITS) or (left in ("$", "€", "₽", "₸") and b.isdigit())):
+        return 12.
+    if a in _BIND_RIGHT or b in _BIND_LEFT:
+        return 3.
+    return 0.
+
+
+def _phrase_groups(words: list[Word], style: CaptionStyle) -> list[list[Word]]:
+    """Choose a sequence of breaks globally within each sentence, avoiding orphan words."""
+    n = len(words)
+    costs = [0.] * (n + 1)
+    stops = [0] * n
+    for i in range(n - 1, -1, -1):
+        costs[i] = math.inf
+        chars = 0
+        for j in range(i, min(i + style.max_words, n)):
+            chars += len(words[j].text) + int(j > i)
+            if j > i and chars > style.max_chars_per_line * style.max_lines:
+                break
+            hard = (j + 1 == n or words[j].text.endswith((".", "!", "?", "…"))
+                    or words[j + 1].start - words[j].end > .6)
+            score = costs[j + 1] + 4. + (1. - (j + 1 - i) / style.max_words) ** 2
+            if j == i and style.max_words > 1:
+                score += 2.
+            if not hard:
+                score += _break_cost(words[j].text, words[j + 1].text)
+                score -= min(1., (words[j + 1].start - words[j].end) * 3.)
+            if score <= costs[i]:
+                costs[i], stops[i] = score, j + 1
+            if hard:
+                break
+    groups = []
+    i = 0
+    while i < n:
+        groups.append(words[i:stops[i]])
+        i = stops[i]
+    return groups
+
+
+def speech_accents(words: list[Word], env: Any) -> list[Word]:
+    """Mark sustained loud syllables relative to nearby speech, ignoring transient spikes."""
+    import numpy as np
+
+    levels = []
+    for w in words:
+        section = env[max(0, round(w.start / ENERGY_HOP_SEC)):round(w.end / ENERGY_HOP_SEC)]
+        levels.append(float(np.percentile(section, 70)) if len(section) >= 6 else -90.)
+    marked = []
+    for i, (w, level) in enumerate(zip(words, levels)):
+        nearby = [v for v in levels[max(0, i - 5):i + 6] if v > -60.]
+        accent = (len(nearby) >= 3 and level > _median(nearby) + 4. and level >= -42.
+                  and _clean_token(w.text) not in _BIND_RIGHT)
+        marked.append(replace(w, stressed=accent))
+    return marked
+
+
+def _split_lines(tokens: list[str], max_chars: int, max_lines: int, *,
+                 font: str = "Montserrat Black", size: float = 70, room: float = 800) -> list[list[int]]:
+    """Balance actual glyph widths. Avoid dangling prepositions and split quantities."""
+    def width(items: list[str]) -> float:
+        return text_width_px(" ".join(items), size, font=font)
+
     n = len(tokens)
-    if max_lines <= 1 or n <= 1:
+    if n <= 1 or max_lines <= 1 or (len(" ".join(tokens)) <= max_chars and width(tokens) <= room):
         return [list(range(n))]
-    total = len(" ".join(tokens))
-    if total <= max_chars:
-        return [list(range(n))]
-    best: tuple[float, int] | None = None
-    for cut in range(1, n):
-        a = len(" ".join(tokens[:cut]))
-        b = len(" ".join(tokens[cut:]))
-        # Prefer a slightly shorter top line (pyramid shape reads better).
-        score = max(a, b) + (0.3 if a > b else 0.0)
-        if best is None or score < best[0]:
-            best = (score, cut)
-    assert best is not None
-    cut = best[1]
+
+    def penalty(i: int) -> float:
+        a, b = width(tokens[:i]), width(tokens[i:])
+        return (max(a, b) + abs(a - b) * .15 + max(0., max(a, b) - room) * 4
+                + size * .85 * _break_cost(tokens[i - 1], tokens[i]))
+
+    cut = min(range(1, n), key=penalty)
     return [list(range(cut)), list(range(cut, n))]
 
 
@@ -917,30 +1085,10 @@ def build_cues(words: list[Word], style: CaptionStyle, total_duration: float) ->
     # Keep the next onset authoritative even if a recognizer overran a word ending.
     words = separate_word_times(sorted((w for w in words if w.start < total_duration and w.end > w.start),
                                        key=lambda w: w.start))
-    words = [Word(max(0.0, w.start), min(w.end, stop), w.text)
+    words = [replace(w, start=max(0.0, w.start), end=min(w.end, stop))
              for w, stop in zip(words, [x.start for x in words[1:]] + [total_duration])
              if min(w.end, stop) > max(0.0, w.start)]
-    max_total_chars = style.max_chars_per_line * style.max_lines
-    groups: list[list[Word]] = []
-    cur: list[Word] = []
-    for w in words:
-        if cur:
-            prev = cur[-1]
-            text_len = len(" ".join(x.text for x in cur)) + 1 + len(w.text)
-            gap = w.start - prev.end
-            prev_txt = prev.text.rstrip()
-            if (
-                len(cur) >= style.max_words
-                or text_len > max_total_chars
-                or gap > 0.6
-                or prev_txt.endswith((".", "!", "?", "…"))
-                or (prev_txt.endswith((",", ";", ":")) and len(cur) >= 2 and style.mode != "phrase")
-            ):
-                groups.append(cur)
-                cur = []
-        cur.append(w)
-    if cur:
-        groups.append(cur)
+    groups = _phrase_groups(words, style)
 
     # Show each caption a moment before its first word is heard: the eye needs a few frames
     # to land on new text, so captions that start exactly on the sound feel late.
@@ -1058,10 +1206,12 @@ def rounded_rect(w: float, h: float, r: float) -> str:
 
 
 def _box_event(start: float, end: float, cx: float, cy: float, w: float, h: float, r: float,
-               color: str, *, layer: int, extra: str = "") -> str:
+               color: str, *, layer: int, extra: str = "", rise_ms: int = 0) -> str:
     """A filled rounded box centred on (cx, cy)."""
     alpha = color[2:4] if len(color) == 10 else "00"
-    tags = f"{{\\an5\\pos({cx:.0f},{cy:.0f})\\bord0\\shad0\\1c{_ass_color_tag(color)}\\1a&H{alpha}&{extra}\\p1}}"
+    position = (f"\\move({cx:.0f},{cy + 14:.0f},{cx:.0f},{cy:.0f},0,{rise_ms})" if rise_ms
+                else f"\\pos({cx:.0f},{cy:.0f})")
+    tags = f"{{\\an5{position}\\bord0\\shad0\\1c{_ass_color_tag(color)}\\1a&H{alpha}&{extra}\\p1}}"
     return _dialogue(start, end, tags + rounded_rect(w, h, r) + "{\\p0}", style="Box", layer=layer)
 
 
@@ -1128,7 +1278,7 @@ def _render_line(tokens: list[str], line: list[int], active: int | None, style: 
                 # Dark letters on the pill: no outline or shadow around them.
                 parts.append(f"{{\\1c{_ass_color_tag(style.pill_text_color)}\\3a&HFF&\\4a&HFF&}}{tok}"
                              f"{{\\r{reset}}}")
-            elif style.active == "color":
+            elif style.active in ("color", "keyword"):
                 parts.append(f"{{\\1c{hi}}}{tok}{{\\1c{base}}}")
             else:
                 parts.append(tok)
@@ -1179,8 +1329,11 @@ def write_ass_subtitles(
     title_duration: float = 3.2,
     avoid: list[FaceZone] | None = None,
     emphasis: set[str] | None = None,
-) -> None:
-    """Write an ASS file: karaoke word highlight (colour or pill), single-word pop, or phrases.
+    bright: list[tuple[float, float]] | None = None,
+) -> list[tuple[float, float]]:
+    """Return intervals that require a separate caption strip.
+
+    Write an ASS file: karaoke word highlight (colour or pill), single-word pop, or phrases.
 
     `avoid`: where the speaker's face is (see `face_zones`); captions move off it.
     Speech timing controls word highlighting.
@@ -1189,18 +1342,31 @@ def write_ass_subtitles(
     tight, even spacing, and boxes drawn behind a word or a line land exactly under it.
     Layers: 0 boxes, 1 captions, 2 title boxes, 3 title text.
     """
+    def display_text(text: str) -> str:
+        return re.sub(r"(?i)([og])['‘ʼ`ʻ](?=[a-z])", r"\1‘", text)
+
+    if title:
+        title = display_text(title)
+    family = supported_font(style.font_name, display_text(" ".join(c.text for c in cues)))
+    if family != style.font_name:
+        cap = cap_height_px(style.font_size, style.font_name)
+        style = replace(style, font_name=family, font_size=round(cap / cap_height_px(1, family)),
+                        bold=True, leading=0.)
+    occupied = list(avoid or ())
+    conflicts: list[tuple[float, float]] = []
+    previous = None
     out = [_ass_header(style, width, height, position)]
     lay = caption_layout(position, width, height)
     cx = width / 2
     room = width - 2 * lay.side
-    fade = f"\\fad({style.fade_ms},{style.fade_ms})" if style.fade_ms > 0 else ""
     blur = f"\\blur{style.blur:g}" if style.blur > 0 else ""
     tall = height >= width * 1.6
     safe_lo = height * (0.15 if tall else 0.06)
-    safe_hi = height * (0.80 if tall else 0.94)
+    safe_hi = height * (0.745 if tall else 0.93)
     title_end = min(title_duration, 3.2) if title and title_duration > 0 else (3.2 if title else 0.0)
 
     def fmt_token(t: str) -> str:
+        t = display_text(t)
         return t.upper() if style.uppercase else t
 
     def place(y: float, rise_ms: int) -> str:
@@ -1212,38 +1378,79 @@ def write_ass_subtitles(
         for cue in cues:
             words = list(cue.words) or [Word(cue.start, cue.end, cue.text)]
             tokens = [fmt_token(w.text.strip()) for w in words]
-            lines = _split_lines(tokens, style.max_chars_per_line, style.max_lines)
+            accent = next((i for i, word in enumerate(words) if word.stressed), None)
+            expressive = accent is not None or cue.text.endswith(("!", "?"))
+            adaptive = style.adaptive and style.key in PRO_STYLES
+            quick = len(words) / max(.1, cue.end - cue.start) > 3.25
+            # The same entrance applies to the text and its backing shape.
+            entrance_ms = 180
+            fade = style.fade_ms
+            pop_from, pop_ms = 80, 110
+            if adaptive:
+                entrance_ms = 90 if quick else (120 if expressive or style.key == "business" else 175)
+                fade = round(fade * (.55 if quick else .75 if expressive else 1.))
+                pop_from = (76 if expressive else 89) if style.key == "viral" else (84 if expressive else 93)
+                pop_ms = 75 if quick else (100 if style.key == "viral" else 135)
+            lines = _split_lines(tokens, style.max_chars_per_line, style.max_lines,
+                                 font=style.font_name, size=style.font_size, room=room - 40)
             line_texts = [" ".join(tokens[i] for i in line) for line in lines]
             # libass never wraps here (WrapStyle 2): shrink a line that would run off the frame.
-            pad_x = style.font_size * 0.2 if (style.line_box or style.active == "pill") else 0.0
+            pad_x = style.font_size * 0.24 if (style.line_box or style.active == "pill") else 0.0
             base = round(style.font_size * _length_scale(line_texts, style))
-            size = fit_font_size(line_texts, base, room - 2 * pad_x,
+            if style.key in PRO_STYLES and len(tokens) <= 2 and any(c.isdigit() for c in cue.text):
+                base = round(base * 1.10)
+            size = fit_font_size(line_texts, base, room * .97 - 2 * pad_x, min_scale=.01,
                                  outline=style.outline_width, font=style.font_name)
+            # Even the largest custom two-line style must fit the emergency strip.
+            step = _line_step(style.font_name, 1, style.uppercase, style.leading)
+            needed = (len(lines) - 1) * step + cap_height_px(1, style.font_name) + .7
+            size = min(size, int((safe_hi - _picture_height(width, height) - 16 - 14 * style.rise) / needed))
+            size = max(1, size)
             fs = f"\\fs{size}" if size != style.font_size else ""
-            reset = fs + blur
+            high_key = any(a < cue.end and b > cue.start for a, b in (bright or ()))
+            contrast = ""
+            if high_key and not style.line_box:
+                contrast = f"\\3a&H10&\\bord{max(4., style.outline_width):g}\\shad3"
+            reset = fs + blur + contrast
             ys = _line_centres(len(lines), size, style, lay)
             cap = cap_height_px(size, style.font_name)
-            if avoid:
-                margin = size * 0.4  # pill / box / outline around the letters
-                lo = safe_lo
-                if title and cue.start < title_end:
-                    lo = max(lo, lay.title_top + 2.4 * TITLE_FONT_SIZE)
-                shift = _dodge_face(ys[0] - cap / 2 - margin, ys[-1] + cap / 2 + margin,
-                                    cue.start, cue.end, avoid, lo, safe_hi)
-                ys = [y + shift for y in ys]
+            margin = max(size * .35, 18)
+            top = ys[0] - cap / 2 - margin
+            block = ys[-1] + cap / 2 + margin + (14 if style.rise else 0) - top
+            last = previous[1] - block if previous and cue.start - previous[0] < .8 else None
+            dest = _free_top(top, block, cue.start, cue.end, avoid or [], safe_lo, safe_hi, last)
+            if dest is None:
+                conflicts.append((cue.start, cue.end))
+                continue
+            ys = [y + dest - top for y in ys]
+            previous = (cue.end, dest + block)
+            if title and cue.start < title_end:
+                occupied.append((cue.start, cue.end, dest, dest + block))
 
-            spans = _highlight_spans(cue, words)
+            if style.active in ("none", "keyword"):
+                idx = None
+                if style.active == "keyword":
+                    idx = emphasis_index(tokens, emphasis)
+                    if idx is None:
+                        idx = emphasis_index(tokens, None)
+                    if idx is None and accent is not None:
+                        idx = accent
+                    if idx is None and len(tokens) >= 2:
+                        idx = max(range(len(tokens)), key=lambda i: len(_clean_token(tokens[i])))
+                spans = [(cue.start, cue.end, idx)]
+            else:
+                spans = _highlight_spans(cue, words)
             for n, (start, end, active) in enumerate(spans):
                 # Animate the phrase once. Redrawing the active word must not restart it.
                 ms = round((end - start) * 1000)
-                entrance = min(180, ms) if n == 0 else 0
-                fade_in = min(style.fade_ms, ms) if n == 0 else 0
-                fade_out = min(style.fade_ms, ms) if n == len(spans) - 1 else 0
+                entrance = min(entrance_ms, ms) if n == 0 else 0
+                fade_in = min(fade, ms // 3) if n == 0 else 0
+                fade_out = min(fade, ms // 3) if n == len(spans) - 1 else 0
                 transition = f"\\fad({fade_in},{fade_out})" if fade_in or fade_out else ""
                 if entrance and style.pop_animation:
-                    transition += f"\\fscx80\\fscy80\\t(0,{min(110, ms)},\\fscx100\\fscy100)"
+                    transition += f"\\fscx{pop_from}\\fscy{pop_from}\\t(0,{min(pop_ms, ms)},\\fscx100\\fscy100)"
                 for li, line in enumerate(lines):
-                    tags = "{" + place(ys[li], entrance) + fs + blur + transition + "}"
+                    tags = "{" + place(ys[li], entrance) + reset + transition + "}"
                     body = _render_line(tokens, line, active, style, reset)
                     out.append(_dialogue(start, end, tags + body, layer=1))
                     if style.active == "pill" and active is not None and active in line:
@@ -1251,41 +1458,71 @@ def write_ass_subtitles(
                         out.append(_box_event(
                             start, end, px, ys[li] - size * 0.02, ww + 2 * size * 0.2,
                             cap + 2 * size * 0.19, size * 0.18, style.highlight_color, layer=0,
-                            extra="\\fscx86\\fscy86\\t(0,90,\\fscx100\\fscy100)",
+                            extra=transition,
+                            rise_ms=entrance if style.rise else 0,
                         ))
             if style.line_box:
                 for li, y in enumerate(ys):
                     lw = text_width_px(line_texts[li], size, font=style.font_name)
                     step = _line_step(style.font_name, size, style.uppercase, style.leading)
+                    ms = round((cue.end - cue.start) * 1000)
+                    fade_ms = min(fade, ms // 3)
+                    box_fx = f"\\fad({fade_ms},{fade_ms})" if fade_ms else ""
+                    if style.pop_animation:
+                        box_fx += f"\\fscx{pop_from}\\fscy{pop_from}\\t(0,{min(pop_ms, ms)},\\fscx100\\fscy100)"
                     out.append(_box_event(cue.start, cue.end, cx, y + size * 0.04, lw + 2 * pad_x,
-                                          step * 0.98, size * 0.22, style.back_color, layer=0, extra=fade))
+                                          step * 0.98, size * 0.22, style.back_color, layer=0, extra=box_fx,
+                                          rise_ms=min(entrance_ms, ms) if style.rise else 0))
 
     if title:
-        out += _title_events(title, width, lay, min(title_duration, 3.2) if title_duration > 0 else 3.2)
+        out += _title_events(title, width, lay, title_end, style, occupied, safe_hi)
     path.write_text("".join(out), encoding="utf-8")
+    return conflicts
 
 
-def _title_events(title: str, width: int, lay: CaptionLayout, duration: float) -> list[str]:
-    """The hook: dark text on white rounded boxes, one per line, in the top safe area."""
+def _title_events(title: str, width: int, lay: CaptionLayout, duration: float, style: CaptionStyle,
+                  occupied: list[FaceZone], safe_hi: float) -> list[str]:
+    """A hook is optional. Drop it before sacrificing the speaker or the subtitles."""
     tokens = title.split()
-    wrapped = _split_lines(tokens, 18, 2)
+    if not tokens:
+        return []
+    pro = style.key in PRO_STYLES
+    font = supported_font(style.font_name if pro else TITLE_FONT, title)
+    base = (106 if style.key in ("viral", "luxury", "business") else 96) if pro else TITLE_FONT_SIZE
+    room = width - 2 * lay.side - base * .72
+    wrapped = _split_lines(tokens, 18, 2, font=font, size=base, room=room)
     texts = [" ".join(tokens[i] for i in line) for line in wrapped]
-    pad_x = TITLE_FONT_SIZE * 0.32
-    size = fit_font_size(texts, TITLE_FONT_SIZE, width - 2 * lay.side - 2 * pad_x, font=TITLE_FONT)
-    fs = f"\\fs{size}" if size < TITLE_FONT_SIZE else ""
-    cap = cap_height_px(size, TITLE_FONT)
-    box_h = cap + size * 0.52
-    step = box_h + size * 0.06  # boxes almost touching, like the apps' own text tool
+    size = fit_font_size(texts, base, room * .97, min_scale=.01, font=font)
+    cap = cap_height_px(size, font)
+    if cap < 20:
+        return []
+    step = cap + size * .61
+    top = _free_top(lay.title_top, step * len(texts), 0, duration, occupied, lay.title_top, safe_hi)
+    if top is None:
+        return []
     cx = width / 2
-    anim = "\\fad(0,200)\\fscx70\\fscy70\\t(0,140,\\fscx100\\fscy100)"
+    box, ink = TITLE_BOX_COLOR, TITLE_TEXT_COLOR
+    if pro:
+        box = "&H3017100E"
+        ink = style.highlight_color if style.key == "luxury" else "&H00FFFFFF"
+        if style.key in ("viral", "vlog"):
+            box, ink = style.highlight_color, TITLE_TEXT_COLOR
+    bold = 1 if font in ("Editor Serif", "Onest", "Oswald", "Inter Display") else 0
+    anim = f"\\fad(70,{min(180, round(duration * 250))})\\fscx94\\fscy94\\t(0,155,\\fscx100\\fscy100)"
+    if not style.motion:
+        anim = ""
     events: list[str] = []
     for i, text in enumerate(texts):
-        cy = lay.title_top + box_h / 2 + i * step
-        w = text_width_px(text, size, font=TITLE_FONT) + 2 * pad_x
-        events.append(_box_event(0.0, duration, cx, cy, w, box_h, size * 0.24, TITLE_BOX_COLOR, layer=2,
-                                 extra=anim))
-        events.append(_dialogue(0.0, duration, f"{{\\an5\\pos({cx:.0f},{cy - size * 0.02:.0f}){fs}{anim}}}"
-                                + _escape_ass_text(text), style="Title", layer=3))
+        cy = top + (i + .5) * step
+        w = text_width_px(text, size, font=font) + size * .64
+        plain = style.key in ("cinematic", "premium", "luxury", "podcast")
+        if not plain:
+            events.append(_box_event(0, duration, cx, cy, w, step - size * .06, size * .19, box, layer=2, extra=anim))
+        tags = f"\\an5\\pos({cx:.0f},{cy - size * .02:.0f})\\fn{font}\\b{bold}\\fs{size}\\1c{_ass_color_tag(ink)}"
+        if plain:
+            tags += "\\bord3\\shad2\\blur1.6\\3a&H42&"
+        events.append(_dialogue(0, duration, "{" + tags + anim + "}" + _escape_ass_text(text),
+                                style="Title", layer=3))
     return events
 
 
@@ -1353,6 +1590,7 @@ class Transcript:
     segments: list[tuple[float, float, str]]
     language: str | None
     backend: str = "local"
+    mean_logprob: float | None = None  # local language selection only
 
 
 def _segment_is_noise(text: str, no_speech: float, logprob: float, compression: float) -> bool:
@@ -1438,12 +1676,60 @@ def _transcript_from_cache(data: dict[str, Any]) -> Transcript:
     )
 
 
+def local_model(settings: Settings, language: str | None) -> str:
+    if language == "uz" and settings.whisper_model_uz:
+        return settings.whisper_model_uz
+    if language == "kk" and settings.whisper_model_kk:
+        return settings.whisper_model_kk
+    return settings.whisper_model
+
+
+def _local_transcript(audio_path: Path, settings: Settings, language: str | None,
+                      duration: float, report: Callable[[float], None]) -> Transcript:
+    """Prefer a language-specific model for monolingual speech, with a multilingual fallback."""
+    first = None
+    text = ""
+    detected = language
+    if language is None:
+        first = _transcribe_sync(audio_path, settings, None, duration, report)
+        detected = first.language
+        text = " ".join(w.text for w in first.words)
+        if re.search("[а-яА-Я]{2}", text) and re.search("[a-zA-Z]{2}", text):
+            return first  # preserve the timing and scripts of mixed clips
+    candidates = [detected]
+    if first and detected in {"uz", "kk"}:
+        # An unreliable multilingual decoder can hear Uzbek as Kazakh and emit
+        # just one English word. Compare both readers in such cases.
+        other = "uz" if detected == "kk" else "kk"
+        expected = r"[а-яәғқңөұүһі]" if detected == "kk" else r"[a-z]"
+        if (not re.search(expected, text, re.I) or (first.mean_logprob or 0.) < -.8):
+            if other in settings.ai.auto_languages:
+                candidates.append(other)
+    readings = []
+    for code in candidates:
+        selected = local_model(settings, code)
+        if selected == settings.whisper_model:
+            continue
+        try:
+            tuned = _transcribe_sync(audio_path, replace(settings, whisper_model=selected),
+                                     code, duration, report if language else None, specialist=True)
+            if tuned.words:
+                readings.append(tuned)
+        except Exception:
+            logger.warning("Local %s model unavailable, using multilingual speech recognition.",
+                           code, exc_info=True)
+    if readings:
+        return max(readings, key=lambda r: r.mean_logprob if r.mean_logprob is not None else -math.inf)
+    return first or _transcribe_sync(audio_path, settings, language, duration, report)
+
+
 def _transcribe_sync(
     audio_path: Path,
     settings: Settings,
     language: str | None,
     duration: float,
     report: Callable[[float], None] | None = None,
+    *, specialist: bool = False,
 ) -> Transcript:
     """Run faster-whisper synchronously (call through `asyncio.to_thread`)."""
     model = _get_whisper_model(settings)
@@ -1455,8 +1741,10 @@ def _transcribe_sync(
         vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 200},
         word_timestamps=True,
         condition_on_previous_text=False,
-        initial_prompt=stt_prompt(language, settings.stt_vocabulary),
-        temperature=(0.0, 0.2, 0.4),
+        # Generic example sentences can suppress the entire result on a fine-tuned
+        # checkpoint. Keep the glossary for the independent speech review.
+        initial_prompt=None if specialist else stt_prompt(language, settings.stt_vocabulary),
+        temperature=0. if specialist else (0.0, 0.2, 0.4),
         # No language chosen: detect it per segment, so a speaker who switches between
         # Russian and Uzbek is not forced into the language of the first 30 seconds.
         multilingual=language is None,
@@ -1465,6 +1753,7 @@ def _transcribe_sync(
     detected = language or fit_language(heard, settings.ai.auto_languages) or heard
     words: list[Word] = []
     segs: list[tuple[float, float, str]] = []
+    scores: list[tuple[float, float]] = []
     for seg in segments:
         text = str(seg.text).strip()
         if report and duration > 0:
@@ -1476,12 +1765,24 @@ def _transcribe_sync(
             float(getattr(seg, "compression_ratio", 0.0) or 0.0),
         ):
             continue
+        # Fine-tuned decoders can invent several words in a fraction of a second
+        # at the end of a strong utterance. Require acoustic and timing evidence.
+        dt = max(.01, float(seg.end - seg.start))
+        score = float(getattr(seg, "avg_logprob", -1.))
+        if (specialist and segs and dt <= .30 and score < -.95 and len(_clean_token(text)) > 24 * dt
+                and segs[-1][2].endswith((".", "?", "!")) and seg.start - segs[-1][1] < .4
+                and not re.search(r"\d", text) and not _polarity(_norm_tokens(text))):
+            continue
+        scores.append((score, dt))
         segs.append((float(seg.start), float(seg.end), text))
         for w in getattr(seg, "words", None) or []:
             w_text = str(w.word).strip()
             if w_text and float(w.end) > float(w.start):
                 words.append(Word(float(w.start), float(w.end), w_text))
-    return _finalize_transcript(words, segs, detected, "local")
+    result = _finalize_transcript(words, segs, detected, "local")
+    if scores:
+        result.mean_logprob = sum(v * dt for v, dt in scores) / sum(dt for _, dt in scores)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1521,6 +1822,40 @@ def split_sentences(words: list[Word], max_gap: float = 0.7, max_words: int = 40
     if cur:
         out.append(Sentence(cur[0].start, cur[-1].end, tuple(cur)))
     return out
+
+
+def review_flags(sentences: list[Sentence], cut: bool, fix: bool) -> tuple[bool, bool]:
+    """Reserve model review for ambiguous restarts and unreliable recognition."""
+    lines = [s.text for s in sentences if not s.gap]
+    restart = any(re.search(r"\b(qaytadan|заново|қайтадан|retake|start again)\b|(?:…|--)$",
+                            line, re.I) for line in lines)
+    for a, b in zip(lines, lines[1:]):
+        left, right = set(_norm_tokens(a)), set(_norm_tokens(b))
+        shared = len(left & right)
+        if shared >= 2 and .35 <= shared / max(1, len(left | right)) < .8:
+            restart = True
+    uncertain = any(
+        re.search(r"[а-яёқғўҳ][a-z]|[a-z][а-яёқғўҳ]|\ufffd", line, re.I)
+        or (len(line.split()) >= 12 and not re.search(r"[.,?!:;]", line))
+        or (re.search(r"[а-яё]{3}", line, re.I) and re.search(r"[a-z]{3}", line, re.I))
+        for line in lines
+    )
+    return bool(cut and len(lines) > 1 and restart), bool(fix and uncertain)
+
+
+def _pack_gaps(source: Path, target: Path, gaps: list[Sentence]) -> list[tuple[float, float]]:
+    """Pack only missed speech into a single request, preserving an index back to the source."""
+    times = []
+    with wave.open(str(source), "rb") as src, wave.open(str(target), "wb") as dst:
+        dst.setparams(src.getparams())
+        rate = src.getframerate()
+        for gap in gaps:
+            src.setpos(min(src.getnframes(), round(gap.start * rate)))
+            start = dst.tell() / rate
+            dst.writeframesraw(src.readframes(round((gap.end - gap.start) * rate)))
+            times.append((start, dst.tell() / rate))
+            dst.writeframesraw(bytes(round(.16 * rate) * src.getsampwidth() * src.getnchannels()))
+    return times
 
 
 def find_missed_speech(
@@ -1618,6 +1953,13 @@ def find_repeated_phrases(words: list[Word], min_len: int = 3, max_len: int = 12
                 continue
             for skip in (0, 1):
                 j = i + length + skip
+                if j + length > n or words[j].start - words[j - 1].end > 1.4:
+                    continue
+                # Never swallow an intervening word such as "not" or a price.
+                if skip and toks[j - 1] not in {"sorry", "kechirasiz", "заново", "кешіріңіз", "qaytadan"}:
+                    continue
+                if any(w.text.endswith((".", "!", "?")) for w in words[i:i + length]):
+                    continue
                 if toks[j : j + length] == a:
                     found = (i, i + length + skip)
                     break
@@ -1632,28 +1974,59 @@ def find_repeated_phrases(words: list[Word], min_len: int = 3, max_len: int = 12
 
 
 def find_retakes_local(sentences: list[Sentence]) -> set[int]:
-    """Heuristic retake / false-start detector used when no AI key is available.
-
-    Sentence *i* is dropped when a following sentence (within two) restarts the same
-    thought: it begins with the same 3 words, contains *i* as its prefix, or is a
-    near-duplicate of it. The later take is kept because speakers retake to improve.
-    """
-    remove: set[int] = set()
-    norms = [_norm_tokens(s.text) for s in sentences]
+    """Drop a restart only when the later take actually contains the earlier thought."""
+    remove = set()
+    norms = [_norm_tokens(s.text) if not s.gap else [] for s in sentences]
     for i, a in enumerate(norms):
-        if len(a) < 2:
+        if len(a) < 2 or sentences[i].text.endswith(("?", "!")):
             continue
         for j in range(i + 1, min(len(norms), i + 3)):
             b = norms[j]
-            if len(b) < 2:
+            if sentences[j].start - sentences[i].end > 4 or len(b) < len(a):
                 continue
-            same_start = len(a) >= 3 and len(b) >= 3 and a[:3] == b[:3]
-            prefix = len(a) < len(b) and b[: len(a)] == a
-            similar = difflib.SequenceMatcher(None, a, b).ratio() >= 0.75
-            if same_start or prefix or similar:
+            if a[:2] != b[:2] or _polarity(a) != _polarity(b):
+                continue
+            if a == b and len(a) == 2 and sentences[i].text.endswith("."):
+                continue
+            # Insertions in the better take are fine. A substitution can be a new
+            # claim even when the entire beginning of both sentences is identical.
+            rest = iter(b)
+            if all(tok in rest for tok in a):
                 remove.add(i)
                 break
     return remove
+
+
+def _polarity(tokens: list[str]) -> bool:
+    return any(t in {"not", "no", "never", "не", "нет", "ни", "жоқ", "емес", "emas", "yoq"}
+               or t in {"dont", "isnt", "wont", "cant", "cannot", "wouldnt", "didnt", "hasnt", "doesnt"}
+               or t.endswith(("maydi", "madi", "magan", "maslik", "майды", "мейді", "пейді"))
+               for t in tokens)
+
+
+def protect_cuts(sentences: list[Sentence], plan: EditPlan) -> set[int]:
+    """Reject unsupported deletions of unique quantities, answers and negation."""
+    if plan.cut is None:
+        return find_retakes_local(sentences)
+    lines = plan.lines or [s.text for s in sentences]
+    keep = [line for i, line in enumerate(lines) if i not in plan.cut]
+    accepted = set()
+    for i in plan.cut:
+        if i < 0 or i >= len(lines):
+            continue
+        line = lines[i]
+        tokens = _norm_tokens(line)
+        if line.endswith("?") or (len(tokens) == 1 and tokens[0] in {
+            "ha", "yoq", "да", "нет", "иә", "жоқ", "yes", "no", "never"
+        }):
+            continue
+        numbers = re.findall(r"[+−-]?\d+(?:[.,]\d+)*%?", line)
+        if numbers and not any(numbers == re.findall(r"[+−-]?\d+(?:[.,]\d+)*%?", k) for k in keep):
+            continue
+        if _polarity(tokens) and not any(tokens == _norm_tokens(k) for k in keep):
+            continue
+        accepted.add(i)
+    return accepted
 
 
 def cap_removals(sentences: list[Sentence], remove: set[int], max_share: float = 0.4) -> set[int]:
@@ -1795,7 +2168,7 @@ def align_edited_words(
     # Reuse a local model when available. Cloud-only installs must work offline
     # here too, without downloading a second model or sending another request.
     try:
-        model = _get_whisper_model(settings, local_only=True)
+        model = _get_whisper_model(replace(settings, whisper_model=local_model(settings, language)), local_only=True)
     except Exception:
         logger.info("No cached alignment model, refining caption estimates from the waveform.")
         model = None
@@ -1859,6 +2232,7 @@ def _fit_chain(
     label_out: str,
     tag: str,
     center: tuple[float, float] | None = None,
+    *, contain: bool = False,
 ) -> tuple[str, tuple[float, float]]:
     """Fill a WxH frame: crop when the shapes are close, blurred backdrop when far apart.
 
@@ -1867,7 +2241,7 @@ def _fit_chain(
     """
     src_ar = probe.width / probe.height if probe.width and probe.height else w / h
     dst_ar = w / h
-    if src_ar <= dst_ar * 1.3:
+    if not contain and src_ar <= dst_ar * 1.3:
         if center is None or not (probe.width and probe.height):
             chain = (
                 f"{label_in}scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
@@ -1892,65 +2266,97 @@ def _fit_chain(
     )
     if center is None:
         return chain, DEFAULT_SUBJECT_POS
-    fg_h = w / src_ar
-    return chain, (center[0], ((h - fg_h) / 2 + center[1] * fg_h) / h)
+    fg_h = min(h, w / src_ar)
+    return chain, (.5 + (center[0] - .5) * fg_h * src_ar / w, ((h - fg_h) / 2 + center[1] * fg_h) / h)
 
 
 FaceZone = tuple[float, float, float, float]  # (output start, output end, top px, bottom px)
 
 
-def face_zones(pieces: list[Piece], probe: VideoProbe, w: int, h: int) -> list[FaceZone]:
-    """Where the speaker's face is in the edited video, piece by piece (output time, pixels).
+def frame_pieces(pieces: list[Piece], track: list[FaceSample], lights: list[tuple[float, float]],
+                 probe: VideoProbe, w: int, h: int) -> list[Piece]:
+    """Keep the crop stable but preserve every sampled face for timed text exclusion."""
+    result = []
+    scale = _fit_scale(probe, w, h)
+    for p in pieces:
+        local = tuple(s for s in track if s[0] + s[5] >= p.start and s[0] - s[5] <= p.end)
+        primary = list({s[0]: s for s in reversed(local)}.values())
+        center = subject_center(primary)
+        levels = [v for ts, v in lights if p.start <= ts <= p.end]
+        near = any(s[3] * probe.height * scale > .36 * h or s[4] * probe.width * scale > .60 * w
+                   or s[2] - .6 * s[3] < .035 or s[2] + .66 * s[3] > .965 for s in local)
+        multi = len(local) > len(primary)
+        # A wide shot or a moving speaker may not fit a single fixed crop.
+        contain = multi
+        if center is not None:
+            _, (ox, oy) = _fit_chain(probe, w, h, "[i]", "[o]", "bounds", center)
+            for _, x, y, fh, fw, _ in local:
+                cx = ox * w + (x - center[0]) * probe.width * scale
+                cy = oy * h + (y - center[1]) * probe.height * scale
+                if min(cx, w - cx) < fw * probe.width * scale * .55 or min(cy, h - cy) < fh * probe.height * scale * .6:
+                    contain = True
+                    break
+        result.append(replace(p, center=center, face_h=subject_size(primary), faces=local,
+                              contain=contain, zoom=p.zoom and not (near or contain),
+                              bright=bool(levels and _median(levels) > 165)))
+    return result
 
-    Uses the face the framing step already found (no extra detection, no AI): the same
-    geometry as `_fit_chain`, plus the punch-in growth on zoomed pieces. The zone runs from
-    the forehead to just under the chin, where a caption would cover the mouth.
-    """
-    zones: list[FaceZone] = []
-    t = 0.0
+
+def _fit_scale(probe: VideoProbe, w: int, h: int, contain: bool = False) -> float:
+    fit = min if contain or probe.width / probe.height > w / h * 1.3 else max
+    return fit(w / probe.width, h / probe.height)
+
+
+def _picture_height(w: int, h: int) -> int:
+    return _even(h * (.59 if h >= w * 1.6 else .67))
+
+
+def face_zones(pieces: list[Piece], probe: VideoProbe, w: int, h: int) -> list[FaceZone]:
+    """Project timed face bounds through exactly the crop and zoom used by FFmpeg."""
     if not (probe.width and probe.height):
-        return zones
-    src_ar, dst_ar = probe.width / probe.height, w / h
+        return []
+    zones: list[FaceZone] = []
+    t = 0.
     for p in pieces:
         dur = p.end - p.start
-        if p.center is not None and p.face_h:
-            _chain, (_ox, oy) = _fit_chain(probe, w, h, "[i]", "[o]", "f", p.center)
-            if src_ar <= dst_ar * 1.3:
-                scale = max(w / probe.width, h / probe.height)
-            else:
-                scale = min(w / probe.width, h / probe.height)
-            face_px = p.face_h * probe.height * scale * (ZOOM_FACTOR if p.zoom else 1.0)
-            cy = oy * h
-            zones.append((t, t + dur, cy - face_px * 0.6, cy + face_px * 0.7))
+        if p.matte:
+            zones.append((t, t + dur, 0, _picture_height(w, h)))
+        elif p.center is not None and p.face_h:
+            _, (_, oy) = _fit_chain(probe, w, h, "[i]", "[o]", "f", p.center, contain=p.contain)
+            scale = _fit_scale(probe, w, h, p.contain) * probe.height
+            samples = p.faces or (((p.start + p.end) / 2, *p.center, p.face_h, 0, dur),)
+            for ts, _, cy, fh, _, radius in samples:
+                start = t + max(0, ts - radius - p.start)
+                end = t + min(dur, ts + radius - p.start)
+                delta = (cy - p.center[1]) * scale
+                # Include the unzoomed fallback and every intermediate zoom frame.
+                a, b = delta - .64 * fh * scale, delta + .73 * fh * scale
+                z = ZOOM_FACTOR if p.zoom else 1.
+                zones.append((start, end, oy * h + min(a, a * z) - 4, oy * h + max(b, b * z) + 4))
         t += dur
     return zones
 
 
+def _free_top(preferred: float, height: float, start: float, end: float, zones: list[FaceZone],
+              lo: float, hi: float, previous: float | None = None) -> float | None:
+    """Closest legal position across the entire cue, with a bias against jumping."""
+    bands = sorted((a - 14, b + 14) for s, e, a, b in zones if s < end and e > start)
+    choices = []
+    for a, b in [*bands, (hi, hi)]:
+        last = min(hi, a) - height
+        if last >= lo:
+            choices.append(min(last, max(lo, preferred)))
+            if previous is not None and lo <= previous <= last:
+                choices.append(previous)
+        lo = max(lo, b)
+    return min(choices, key=lambda x: abs(x - preferred) + (min(160, abs(x - previous) * 1.3)
+               if previous is not None else 0), default=None)
+
+
 def _dodge_face(top: float, bottom: float, start: float, end: float, zones: list[FaceZone],
                 lo: float, hi: float) -> float:
-    """Vertical shift that keeps a caption block [top, bottom] off the face during [start, end].
-
-    Tries just below the face first (the usual lower-middle spot), then just above it, staying
-    inside [lo, hi] (the safe area). 0 when there is no face or it is already clear.
-    """
-    best: FaceZone | None = None
-    best_t = 0.0
-    for z in zones:
-        overlap_t = min(end, z[1]) - max(start, z[0])
-        if overlap_t > best_t:
-            best, best_t = z, overlap_t
-    if best is None or bottom <= best[2] or top >= best[3]:
-        return 0.0
-    gap = 12.0
-    height = bottom - top
-    below = best[3] + gap
-    if below + height <= hi:
-        return below - top
-    above = best[2] - gap - height
-    if above >= lo:
-        return above - top
-    # Face fills the frame: the lowest safe spot covers the chin rather than the mouth.
-    return max(lo, hi - height) - top
+    target = _free_top(top, bottom - top, start, end, zones, lo, hi)
+    return (target if target is not None else max(lo, hi - (bottom - top))) - top
 
 
 def _length_scale(line_texts: list[str], style: CaptionStyle) -> float:
@@ -2321,14 +2727,28 @@ def build_filtergraph(
 
     for i, p in enumerate(pieces):
         parts.append(f"[0:v]trim=start={p.start:.9f}:end={p.end:.9f},setpts=PTS-STARTPTS[t{i}]")
-        fit_out = f"[z{i}]" if p.zoom else f"[v{i}]"
-        fit, (ox, oy) = _fit_chain(probe, w, h, f"[t{i}]", fit_out, str(i), p.center)
+        fit_out = f"[z{i}]" if p.zoom and not p.matte else f"[v{i}]"
+        if p.matte:
+            # Extreme close-up: reserve a real caption strip without covering the picture.
+            ph = _picture_height(w, h)
+            fit = (f"[t{i}]scale={w}:{ph}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+                   f"pad={w}:{h}:(ow-iw)/2:({ph}-ih)/2:color=0x101318,setsar=1{fit_out}")
+        else:
+            fit, (ox, oy) = _fit_chain(probe, w, h, f"[t{i}]", fit_out, str(i), p.center, contain=p.contain)
         parts.append(fit)
-        if p.zoom:
+        if p.zoom and not p.matte:
             # Punch in anchored on the face: it stays where it was while the frame grows around it.
             ox, oy = min(max(ox, 0.0), 1.0), min(max(oy, 0.0), 1.0)
             x0, y0 = int(round(ox * (zw - w))), int(round(oy * (zh - h)))
-            parts.append(f"[z{i}]scale={zw}:{zh},crop={w}:{h}:{x0}:{y0},setsar=1[v{i}]")
+            if options.captions in ("premium", "vlog"):
+                # Scale at input timestamps. Unlike zoompan this preserves variable FPS.
+                strength = .055 if options.captions == "premium" else .08
+                ramp = "0.55" if options.captions == "premium" else "0.26"
+                factor = f"(1+{strength}*(1-cos(PI*min(t/{ramp},1)))/2)"
+                parts.append(f"[z{i}]scale=w='2*round({w / 2}*{factor})':h='2*round({h / 2}*{factor})':"
+                             f"eval=frame,crop={w}:{h}:(iw-ow)*{ox:.6f}:(ih-oh)*{oy:.6f},setsar=1[v{i}]")
+            else:
+                parts.append(f"[z{i}]scale={zw}:{zh},crop={w}:{h}:{x0}:{y0},setsar=1[v{i}]")
         concat_inputs.append(f"[v{i}]")
 
     n = len(pieces)
@@ -2341,8 +2761,14 @@ def build_filtergraph(
 
     video_chain: list[str] = []
     if options.color:
-        video_chain.append("eq=contrast=1.06:saturation=1.18:brightness=0.01:gamma=0.98")
-        video_chain.append("unsharp=5:5:0.35:5:5:0.0")
+        contrast, saturation, gamma = {
+            "cinematic": (1.07, .87, 1.04), "luxury": (1.045, .95, 1.02),
+            "business": (1.03, 1., 1.01), "premium": (1.04, 1.03, 1.015),
+            "viral": (1.055, 1.11, 1.), "vlog": (1.025, 1.07, 1.03),
+        }.get(options.captions, (1.035, 1.045, 1.))
+        video_chain.append(f"eq=contrast={contrast}:saturation={saturation}:gamma={gamma}")
+        if options.captions in ("viral", "karaoke", "pill", "word"):
+            video_chain.append("unsharp=5:5:0.28:5:5:0.0")
     if ass_name:
         # concat emits microsecond PTS. Give libass rounded millisecond timestamps
         # so 399.999... ms cannot defer a 400 ms color change by an entire frame.
@@ -2395,6 +2821,38 @@ class VideoEditor:
         self.settings = settings
         self.ai = ai
 
+    async def preview_source(self, input_path: Path, job_dir: Path) -> Path:
+        """Take up to ten seconds around the first speech. Only the excerpt reaches STT."""
+        probe = await probe_video(input_path, self.settings.ffprobe_bin)
+        if probe.duration_sec <= 0 or probe.duration_sec > self.settings.duration_limit_with_grace:
+            raise ValueError("Invalid source duration for preview")
+        if probe.duration_sec <= PREVIEW_SEC:
+            return input_path
+        start = 0.
+        ffmpeg = self.settings.ffmpeg_bin
+        if probe.has_audio:
+            scan = job_dir / "scan.wav"
+            rc, _, _ = await _run_subprocess([
+                ffmpeg, "-v", "error", "-y", "-i", str(input_path), "-vn", "-t", "120",
+                "-ac", "1", "-ar", str(SAMPLE_RATE), str(scan),
+            ])
+            if not rc:
+                samples = await asyncio.to_thread(load_wav_mono, scan)
+                speech = await asyncio.to_thread(detect_speech_vad, samples)
+                if speech:
+                    start = max(0., min(speech[0][0] - .35, probe.duration_sec - PREVIEW_SEC))
+        clip = job_dir / "preview.mkv"
+        rc, _, err = await _run_subprocess([
+            ffmpeg, "-v", "error", "-y", "-ss", f"{start:.3f}", "-i", str(input_path),
+            "-t", str(PREVIEW_SEC), "-map", "0:v:0", "-map", "0:a:0?",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast",
+            "-crf", "16", "-pix_fmt", "yuv420p", "-threads", str(self.settings.ffmpeg_threads),
+            "-c:a", "pcm_s16le", "-ac", "2", str(clip),
+        ])
+        if rc:
+            raise RuntimeError(f"Preview extraction failed: {err[-240:]}")
+        return clip
+
     async def process_video(
         self,
         *,
@@ -2440,9 +2898,12 @@ class VideoEditor:
         # call, no CPU-heavy local Whisper run.
         audio_sha = await asyncio.to_thread(_file_sha256, audio_wav)
         stt = self.ai.usable("transcribe")[0].label if use_api else "local"
+        local_key = "|".join((self.settings.whisper_model, self.settings.whisper_model_uz,
+                              self.settings.whisper_model_kk, str(self.settings.whisper_beam_size),
+                              ",".join(self.settings.ai.auto_languages)))
         ckey = cache_key(
-            "transcript-v2", audio_sha, language or "auto", stt,
-            "" if use_api else f"{self.settings.whisper_model}/{self.settings.whisper_beam_size}",
+            "transcript-v3", audio_sha, language or "auto", stt,
+            ",".join(self.settings.ai.auto_languages) if use_api else local_key,
             "|".join(self.settings.stt_vocabulary),
         )
         cached = await self.ai.cache.get(ckey)
@@ -2467,8 +2928,8 @@ class VideoEditor:
                     return t
             logger.info("API transcription unavailable; using local faster-whisper.")
             ckey = cache_key(
-                "transcript-v2", audio_sha, language or "auto", "local",
-                f"{self.settings.whisper_model}/{self.settings.whisper_beam_size}",
+                "transcript-v3", audio_sha, language or "auto", "local",
+                local_key,
                 "|".join(self.settings.stt_vocabulary),
             )
 
@@ -2480,7 +2941,7 @@ class VideoEditor:
                 last_sent[0] = frac
                 asyncio.run_coroutine_threadsafe(self._report(progress, "transcribe", frac), loop)
 
-        t = await asyncio.to_thread(_transcribe_sync, audio_wav, self.settings, language, duration, report_sync)
+        t = await asyncio.to_thread(_local_transcript, audio_wav, self.settings, language, duration, report_sync)
         if t.words:
             await self.ai.cache.set(ckey, _transcript_to_cache(t))
         return t
@@ -2533,42 +2994,57 @@ class VideoEditor:
 
     async def _listen_plan(
         self, sentences: list[Sentence], language: str | None, *, cut: bool, hook: bool,
-        audio_wav: Path, job_dir: Path,
+        audio_wav: Path, job_dir: Path, raw_wav: Path | None = None,
     ) -> EditPlan:
-        """Every subtitle line checked by a model that hears the recording.
-
-        Short videos: one request for everything. Longer ones: the audio is checked in windows
-        of about AI_LISTEN_WINDOW_SEC (fewer misheard words, no answer cut at the output
-        limit), then one cheap text request decides cuts and the hook from the corrected lines.
-        """
+        """Check the leveled speech, then verify each draft against the original recording."""
         texts = [s.text for s in sentences]
         times = [(s.start, s.end) for s in sentences]
         vocab = self.settings.stt_vocabulary
         windows = listen_windows(times, self.settings.ai_listen_window_sec)
-        if len(windows) <= 1:
-            audio = await self._listen_audio(audio_wav, job_dir)
-            if audio is None:
-                return EditPlan()
-            return await edit_transcript(
-                texts, language=language, ai=self.ai, cut=cut, fix=True, hook=hook,
-                times=times, audio=audio, vocabulary=vocab,
-            )
         lines = list(texts)
         langs: list[str | None] = [None] * len(texts)
         heard_any = False
+        audited = True
         for k, win in enumerate(windows):
-            ws = max(0.0, times[win[0]][0] - 0.4)
-            we = times[win[-1]][1] + 0.4
+            single = len(windows) == 1
+            ws = 0. if single and times[win[-1]][1] <= self.settings.ai_listen_window_sec else max(0., times[win[0]][0] - .4)
+            we = times[win[-1]][1] + .4
+            window_times = [(times[i][0] - ws, times[i][1] - ws) for i in win]
+            originals = [texts[i] for i in win]
             audio = await self._listen_audio(audio_wav, job_dir, ws, we, name=f"listen{k}.mp3")
-            if audio is None:
-                continue
-            sub = await edit_transcript(
-                [texts[i] for i in win], language=language, ai=self.ai, cut=False, fix=True, hook=False,
-                times=[(times[i][0] - ws, times[i][1] - ws) for i in win], audio=audio, vocabulary=vocab,
-            )
+            sub = EditPlan()
+            if audio:
+                sub = await edit_transcript(
+                    originals, language=language, ai=self.ai, cut=single and cut, fix=True, hook=single and hook,
+                    times=window_times, audio=audio, vocabulary=vocab,
+                )
+            # The original retains quiet consonants and transients affected by levelling.
+            # A failure of the audit must not discard good work from the first pass.
+            if raw_wav is not None and self.settings.ai_full_review:
+                try:
+                    raw = await self._listen_audio(raw_wav, job_dir, ws, we, name=f"audit{k}.mp3")
+                    if raw:
+                        check = await edit_transcript(
+                            sub.lines or originals, language=language, ai=self.ai,
+                            cut=single and cut, fix=True, hook=single and hook, times=window_times,
+                            audio=raw, vocabulary=vocab, audit_source=originals,
+                        )
+                        if check.lines is not None:
+                            check.audited = sub.lines is not None
+                            check.langs = check.langs or sub.langs
+                            if check.lines == sub.lines:
+                                if check.cut is None:
+                                    check.cut = sub.cut
+                                if not check.title:
+                                    check.title, check.caption = sub.title, sub.caption
+                                check.emphasis = check.emphasis or sub.emphasis
+                            sub = check
+                except Exception:
+                    logger.warning("Speech audit unavailable for window %d", k + 1, exc_info=True)
+            if single:
+                return sub
+            audited = audited and sub.audited
             if sub.lines is None:
-                logger.info("Audio check of part %d/%d failed; its lines keep the recognised text.",
-                            k + 1, len(windows))
                 continue
             heard_any = True
             for j, i in enumerate(win):
@@ -2577,7 +3053,7 @@ class VideoEditor:
                     langs[i] = sub.langs[j]
         if not heard_any:
             return EditPlan()
-        plan = EditPlan(lines=lines, langs=langs, heard=True)
+        plan = EditPlan(lines=lines, langs=langs, heard=True, audited=audited)
         if cut or hook:
             real = [i for i in range(len(lines)) if not _is_gap_text(lines[i])]
             if real:
@@ -2590,12 +3066,59 @@ class VideoEditor:
                 plan.title, plan.caption, plan.emphasis = tp.title, tp.caption, tp.emphasis
         return plan
 
+    async def _smart_plan(
+        self, sentences: list[Sentence], language: str | None, *, cut: bool, fix: bool, hook: bool,
+        audio_wav: Path | None, job_dir: Path | None,
+    ) -> EditPlan:
+        """No routine second transcription. At most one gap batch and one semantic text request."""
+        texts = [s.text for s in sentences]
+        plan = EditPlan(lines=texts.copy(), langs=[None] * len(texts))
+        gap_ids = [i for i, s in enumerate(sentences) if s.gap]
+        if gap_ids and audio_wav and job_dir and fix:
+            packed = job_dir / "gaps.wav"
+            times = await asyncio.to_thread(_pack_gaps, audio_wav, packed, [sentences[i] for i in gap_ids])
+            audio = await self._listen_audio(packed, job_dir)
+            if audio:
+                heard = await edit_transcript([GAP_TEXT] * len(times), language=language, ai=self.ai, cut=False,
+                                              fix=True, hook=False, times=times, audio=audio,
+                                              vocabulary=self.settings.stt_vocabulary)
+                if heard.lines:
+                    for j, i in enumerate(gap_ids):
+                        plan.lines[i] = heard.lines[j]
+                        plan.langs[i] = heard.langs[j] if heard.langs else None
+        review_cut, review_fix = review_flags(sentences, cut, fix)
+        real = [i for i, line in enumerate(plan.lines) if not _is_gap_text(line)]
+        hook = hook and sum(len(plan.lines[i].split()) for i in real) >= 4
+        if not real or not (hook or review_cut or review_fix):
+            return plan
+        # Bound context for long clips. Keep both opening and conclusion for a truthful hook.
+        limit = 3600 if review_fix or review_cut else 1600
+        chosen = []
+        for i in dict.fromkeys([real[0], real[-1], *real]):
+            if len(plan.lines[i]) <= limit:
+                chosen.append(i)
+                limit -= len(plan.lines[i])
+        chosen.sort()
+        if len(chosen) != len(real):
+            review_cut = False  # incomplete context cannot justify deleting material
+        sub = await edit_transcript([plan.lines[i] for i in chosen], language=language, ai=self.ai,
+                                    cut=review_cut, fix=review_fix, hook=hook, vocabulary=self.settings.stt_vocabulary)
+        if sub.cut is not None:
+            plan.cut = {chosen[j] for j in sub.cut}
+        if sub.lines:
+            for j, i in enumerate(chosen):
+                plan.lines[i] = sub.lines[j]
+                plan.langs[i] = sub.langs[j] if sub.langs else None
+        plan.title, plan.caption, plan.emphasis = sub.title, sub.caption, sub.emphasis
+        return plan
+
     async def _ai_edit(
         self, sentences: list[Sentence], language: str | None, *, cut: bool, fix: bool, hook: bool,
         audio_wav: Path | None = None, job_dir: Path | None = None, extras: dict | None = None,
         speech: list[tuple[float, float]] | None = None,
+        smart: bool = False, raw_wav: Path | None = None,
     ) -> tuple[set[int], list[list[Word]], str | None, str | None]:
-        """One AI request for cuts + subtitle fixes + hook, with local fallbacks.
+        """Review speech and plan cuts and the hook, with local fallbacks.
 
         With `audio_wav`, a model that hears the recording corrects every word (mixed languages
         included) and writes the speech that recognition missed (`Sentence.gap`); if that
@@ -2606,10 +3129,13 @@ class VideoEditor:
         """
         texts = [s.text for s in sentences]
         plan: EditPlan | None = None
-        if audio_wav is not None and job_dir is not None and fix:
+        if smart:
+            plan = await self._smart_plan(sentences, language, cut=cut, fix=fix, hook=hook,
+                                          audio_wav=audio_wav, job_dir=job_dir)
+        elif audio_wav is not None and job_dir is not None and fix:
             plan = await self._listen_plan(sentences, language, cut=cut, hook=hook,
-                                           audio_wav=audio_wav, job_dir=job_dir)
-            if plan.empty:
+                                           audio_wav=audio_wav, job_dir=job_dir, raw_wav=raw_wav)
+            if plan.lines is None:
                 plan = None
         if plan is None:
             real = [i for i, s in enumerate(sentences) if not s.gap]
@@ -2628,7 +3154,7 @@ class VideoEditor:
                     plan.langs[i] = sub.langs[j] if sub.langs else None
         remove: set[int] = set()
         if cut:
-            remove = cap_removals(sentences, plan.cut if plan.cut is not None else find_retakes_local(sentences))
+            remove = cap_removals(sentences, protect_cuts(sentences, plan))
         fixed: list[list[Word]] = []
         filled = 0
         for i, sent in enumerate(sentences):
@@ -2643,13 +3169,25 @@ class VideoEditor:
                     ws = apply_text_corrections(ws, line, speech)
                 else:
                     lang = None  # text unchanged: nothing to convert
-            if lang == "uz":  # Uzbek in Latin; Russian/Kazakh sentences keep Cyrillic
-                ws = [w if looks_russian(w.text) else replace(w, text=uz_cyr_to_lat(w.text)) for w in ws]
+            if lang == "uz" and line and not looks_russian(line):
+                # Audio review writes Uzbek in Latin. Keep Cyrillic code switches in
+                # a mixed line intact, including content words with no Russian marker.
+                mixed = re.search("[a-zA-Z]{2}", line) and re.search("[а-яА-ЯёЁ]", line)
+                if not mixed:
+                    ws = [w if looks_russian(w.text) else replace(w, text=uz_cyr_to_lat(w.text)) for w in ws]
             fixed.append(ws)
         if filled:
             logger.info("Speech missed by recognition captioned from the audio check: %d stretch(es).", filled)
         if extras is not None:
             extras["emphasis"] = plan.emphasis
+            extras["audited"] = plan.audited
+            if plan.heard and plan.langs:
+                durations: dict[str, float] = {}
+                for i, (code, sent) in enumerate(zip(plan.langs, sentences)):
+                    if code and fixed[i] and i not in remove:
+                        durations[code] = durations.get(code, 0.) + (sent.end - sent.start)
+                if durations:
+                    extras["language"] = max(durations, key=durations.get)
         return remove, fixed, plan.title, plan.caption
 
     async def _process_impl(
@@ -2676,6 +3214,10 @@ class VideoEditor:
                 plan=caption_plan, notes=[], progress=progress, correction=True,
             )
 
+        selected_style = None
+        if options.auto_style and not probe.has_audio:
+            selected_style = choose_style([], probe.duration_sec)
+            options = apply_preset(selected_style, options)
         style = options.caption_style
         profile = options.cut_profile
         notes: list[str] = []
@@ -2717,8 +3259,21 @@ class VideoEditor:
             await self._report(progress, "transcribe", 0.0)
             lang_arg = None if options.language == "auto" else options.language
             lang_arg = lang_arg or self.settings.whisper_language
-            transcript = await self._transcribe(voice_wav, lang_arg, probe.duration_sec, progress)
+            try:
+                transcript = await self._transcribe(voice_wav, lang_arg, probe.duration_sec, progress)
+            except Exception:
+                # If a model download failed, the listen provider can still recover
+                # spoken segments directly from the VAD timeline.
+                if not (self.settings.ai_full_review and (style.mode != "none" or options.srt)
+                        and self._can_listen(audio_wav, probe.duration_sec)):
+                    raise
+                logger.warning("Recognition failed, recovering from audio", exc_info=True)
+                transcript = Transcript([], [], lang_arg, backend="listen")
             language = transcript.language
+            if options.auto_style:
+                selected_style = choose_style([w.text for w in transcript.words], probe.duration_sec)
+                options = apply_preset(selected_style, options)
+                style, profile = options.caption_style, options.cut_profile
             if not transcript.words:
                 notes.append("note.no_speech")  # still reframed and cleaned, just nothing to cut or caption
             await self._report(progress, "analyze", 0.0)
@@ -2732,52 +3287,60 @@ class VideoEditor:
                 all_words = snap_words_to_speech(all_words, speech)
             heard_words = list(all_words)  # every recognised word, before filler/retake removal
             cut_spans: list[tuple[float, float]] = []
-            if options.fillers:
-                cut_spans += [(w.start - 0.03, w.end + 0.03) for w in all_words if is_filler(w.text)]
-                all_words = [w for w in all_words if not is_filler(w.text)]
-                verbal = set(find_verbal_fillers(all_words))
-                if verbal:
-                    logger.info("job_id=%d drops %d verbal filler(s): %s", job_id, len(verbal),
-                                [all_words[i].text for i in sorted(verbal)])
-                    cut_spans += [(all_words[i].start - 0.02, all_words[i].end + 0.02) for i in verbal]
-                    all_words = [w for i, w in enumerate(all_words) if i not in verbal]
-
-            if profile.enabled and options.smart_cut and all_words:
-                # 1) phrase repeated right away -> earlier copy is the abandoned take
-                for i1, i2 in find_repeated_phrases(all_words):
-                    span = all_words[i1:i2]
-                    cut_spans.append((span[0].start - 0.02, span[-1].end + 0.02))
-                    removed_sentences += 1
-                    logger.info("job_id=%d drops repeated phrase: %r", job_id, " ".join(w.text for w in span))
-                    all_words = all_words[:i1] + [None] * (i2 - i1) + all_words[i2:]  # type: ignore[list-item]
-                all_words = [w for w in all_words if w is not None]
-
-            # 2) ONE AI request for every text job: whole-sentence cuts (retakes, false starts,
-            #    off-script talk), subtitle spelling/punctuation fixes and the hook. The model
-            #    reads only the transcript text (never frames), sent once.
+            # Review the uncut recording. A model must hear both attempts and any
+            # short replies before any local removal is considered.
             want_cut = profile.enabled and options.smart_cut
             want_fix = style.mode != "none" or options.srt
             can_listen = want_fix and self._can_listen(audio_wav, probe.duration_sec)
             gaps: list[tuple[float, float]] = []
             if can_listen and speech:
-                gaps = find_missed_speech(speech, heard_words)
+                if self.settings.ai_full_review:
+                    gaps = find_missed_speech(speech, heard_words, min_len=.32, pad=.08,
+                                              max_gaps=len(speech) + len(heard_words))
+                    # Even if the first recognizer returned no text, keep gaps within
+                    # a review window and spread the recovered words over short spans.
+                    gaps = [(start, min(end, start + 12)) for a, end in gaps
+                            for start in (a + 12 * i for i in range(math.ceil((end - a) / 12)))]
+                else:
+                    gaps = find_missed_speech(speech, heard_words)
+                    # Limit the extra listen pass in economy mode.
+                    budget = min(45., self.settings.ai_listen_window_sec)
+                    limited = []
+                    for a, b in gaps:
+                        stop = min(b, a + budget - .16)
+                        if stop - a >= 1:
+                            limited.append((a, stop))
+                            budget -= stop - a + .16
+                    gaps = limited
                 if gaps:
                     logger.info("job_id=%d speech with no recognised words: %s", job_id,
                                 [(round(a, 1), round(b, 1)) for a, b in gaps])
             if (all_words or gaps) and (want_cut or want_fix or options.hook):
-                sentences = sorted(split_sentences(all_words) + gap_sentences(gaps), key=lambda x: x.start)
+                sentences = sorted(split_sentences(all_words, max_gap=.45 if gaps else .7)
+                                   + gap_sentences(gaps), key=lambda x: x.start)
                 extras: dict = {}
                 try:
                     remove, fixed_words, title, post_caption = await self._ai_edit(
-                        sentences, language, cut=want_cut, fix=want_fix, hook=options.hook,
+                        sentences, lang_arg if can_listen else language, cut=want_cut, fix=want_fix, hook=options.hook,
+                        raw_wav=audio_wav if can_listen and self.settings.ai_full_review else None,
                         audio_wav=voice_wav if can_listen else None, job_dir=job_dir, extras=extras, speech=speech,
+                        smart=not self.settings.ai_full_review or not want_fix,
                     )
                     emphasis = emphasis_words(extras.get("emphasis"))
+                    if not lang_arg:
+                        language = extras.get("language", language)
                 except Exception:  # noqa: BLE001 - AI polish is optional: keep the video going
                     logger.exception("job_id=%d AI edit step failed; using the transcript as is.", job_id)
                     remove = cap_removals(sentences, find_retakes_local(sentences)) if want_cut else set()
                     fixed_words = [[] if s.gap else list(s.words) for s in sentences]
                     title = post_caption = None
+                if want_fix and self.settings.ai_full_review:
+                    if extras.get("audited"):
+                        notes.append("note.audited")
+                    elif self.ai.enabled("listen"):
+                        notes.append("note.partial_review")
+                    else:
+                        notes.append("note.no_review")
                 for i in sorted(remove):
                     sent = sentences[i]
                     cut_spans.append((sent.start - 0.02, sent.end + 0.02))
@@ -2788,18 +3351,31 @@ class VideoEditor:
                     notes.remove("note.no_speech")  # recognition heard nothing, the audio check did
 
             if profile.enabled:
-                if speech is None:
-                    speech = [(w.start, w.end) for w in transcript.words] or [
-                        (s, e) for s, e, _t in transcript.segments
-                    ]
-                elif options.fillers and transcript.words:
-                    # Whisper usually skips "eee"/"mmm": short VAD blobs with no word are fillers.
-                    for s, e in speech:
-                        if e - s < 1.0 and not any(w.start < e and w.end > s for w in transcript.words):
-                            cut_spans.append((s, e))
-                keep = compute_keep_intervals(speech, probe.duration_sec, profile, cut_spans)
+                if options.fillers:
+                    filler_ids = set(find_verbal_fillers(all_words))
+                    filler_ids.update(i for i, word in enumerate(all_words) if is_filler(word.text))
+                    if len(filler_ids) < len(all_words):
+                        cut_spans.extend((all_words[i].start, all_words[i].end) for i in filler_ids)
+                        all_words = [w for i, w in enumerate(all_words) if i not in filler_ids]
+                if want_cut:
+                    dropped: set[int] = set()
+                    for a, b in find_repeated_phrases(all_words):
+                        dropped.update(range(a, b))
+                        cut_spans.append((all_words[a].start, all_words[b - 1].end))
+                        removed_sentences += 1
+                    all_words = [w for i, w in enumerate(all_words) if i not in dropped]
+                # An unmatched short VAD event may be a real "yes" or "no".
+                # Keep it unless the review explicitly identified a false start.
+                voiced = list(speech or []) + [(w.start, w.end) for w in all_words]
+                if not voiced:
+                    voiced = [(s, e) for s, e, _ in transcript.segments]
+                # Do not let a padded retake cut clip the consonant of its neighbour.
+                cut_spans = subtract_spans(cut_spans, [(w.start, w.end) for w in all_words])
+                keep = compute_keep_intervals(voiced, probe.duration_sec, profile, cut_spans, phrasing=all_words)
                 if keep != [(0.0, probe.duration_sec)]:
                     keep = snap_to_frames(keep, probe.fps, probe.duration_sec) or [(0.0, probe.duration_sec)]
+            if style.key in PRO_STYLES and all_words:
+                all_words = await asyncio.to_thread(speech_accents, all_words, env)
             source_words = all_words
             words = separate_word_times(remap_words(all_words, keep))
             if want_fix and any(w.estimated for w in words):
@@ -2809,16 +3385,19 @@ class VideoEditor:
 
         edited_duration = sum(e - s for s, e in keep)
 
-        pieces = plan_pieces(keep, source_words, zoom=options.zoom, fps=probe.fps)
+        pieces = plan_pieces(keep, source_words, zoom=options.zoom, fps=probe.fps, emphasis=emphasis,
+                             min_shot_sec={"viral": 1.7, "premium": 3.6, "vlog": 2.1}.get(style.key, 2.4))
         if self._framing_matters(probe, options):
-            track = await detect_face_track(input_path, probe, self.settings.ffmpeg_bin)
-            if track:
-                pieces = [replace(p, center=subject_center(track, p.start, p.end),
-                                  face_h=subject_size(track, p.start, p.end)) for p in pieces]
-                logger.info("job_id=%d face tracked: %d samples, centre=%s", job_id, len(track),
-                            tuple(round(v, 2) for v in subject_center(track) or ()))
+            lights: list[tuple[float, float]] = []
+            track = await detect_face_track(input_path, probe, self.settings.ffmpeg_bin, lights)
+            if probe.width and probe.height:
+                pieces = frame_pieces(pieces, track, lights, probe, *options.frame_size)
+            # A detector failure is different from a successful scan without faces.
+            if not lights and not track and (title or (words and style.mode != "none")):
+                pieces = [replace(piece, matte=True, zoom=False) for piece in pieces]
 
         plan = CaptionPlan(
+            selected_style=selected_style,
             words=words, pieces=pieces, duration=edited_duration, cut_count=max(0, len(keep) - 1),
             removed_sentences=removed_sentences, language=language, title=title,
             emphasis=sorted(emphasis) if emphasis is not None else None, noise_floor_db=noise_floor_db,
@@ -2833,13 +3412,15 @@ class VideoEditor:
         options: EditOptions, plan: CaptionPlan, notes: list[str], progress: ProgressCallback | None,
         post_caption: str | None = None, correction: bool = False,
     ) -> EditResult:
+        if plan.selected_style in PRO_STYLES:
+            options = apply_preset(plan.selected_style, options)
+            notes.append("pr." + plan.selected_style)
         style = options.caption_style
         edited_duration = plan.duration
         pieces = plan.pieces
         title = plan.title
         emphasis = set(plan.emphasis) if plan.emphasis is not None else None
         w, h = options.frame_size
-        avoid = face_zones(pieces, probe, w, h)
         cues = build_cues(plan.words, style, edited_duration)
         srt_path: Path | None = None
         if options.srt and plan.words:
@@ -2850,18 +3431,28 @@ class VideoEditor:
         ass_name: str | None = None
         if (cues and style.mode != "none") or title:
             ass_name = "captions.ass"
-            write_ass_subtitles(
-                cues if style.mode != "none" else [],
-                style,
-                job_dir / ass_name,
-                width=w,
-                height=h,
-                position=options.position,
-                title=title,
-                title_duration=min(3.2, edited_duration),
-                avoid=avoid or None,
-                emphasis=emphasis,
-            )
+            times = []
+            t = 0.
+            for piece in pieces:
+                times.append((t, t + piece.end - piece.start))
+                t = times[-1][1]
+            for attempt in range(3):
+                conflicts = write_ass_subtitles(
+                    cues, style, job_dir / ass_name, width=w, height=h, position=options.position,
+                    title=title, title_duration=min(3.2, edited_duration), emphasis=emphasis,
+                    avoid=face_zones(pieces, probe, w, h),
+                    bright=[span for span, p in zip(times, pieces) if p.bright and not p.matte],
+                )
+                if not conflicts:
+                    break
+                # Only letterbox shots with no legal text position. A cross-cut caption
+                # can connect two incompatible layouts, so the final pass reserves all.
+                pieces = [replace(p, zoom=False, matte=True) if attempt or any(
+                    a < end and b > start for a, b in conflicts) else p
+                    for p, (start, end) in zip(pieces, times)]
+            else:
+                raise RuntimeError("Caption exceeds the reserved text strip")
+            plan = replace(plan, pieces=pieces)
         output_path, render_notes = await self._render(
             job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
             options=options, ass_name=ass_name, duration=edited_duration,
@@ -3093,8 +3684,8 @@ class VideoEditor:
 
     @staticmethod
     def _framing_matters(probe: VideoProbe, options: EditOptions) -> bool:
-        """Face tracking only pays off when we zoom or the crop throws away part of the frame."""
-        if options.zoom:
+        """Text needs face protection even when the source already matches the output."""
+        if options.zoom or options.captions != "none" or options.hook:
             return True
         if not (probe.width and probe.height):
             return False
@@ -3107,6 +3698,6 @@ class VideoEditor:
         if not fonts.is_dir():
             return None
         try:
-            return os.path.relpath(fonts, job_dir)
+            return os.path.relpath(fonts, job_dir.resolve())
         except ValueError:  # different drive on Windows
             return str(fonts)

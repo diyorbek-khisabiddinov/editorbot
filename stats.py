@@ -153,7 +153,7 @@ async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> S
 
     jobs = await db.fetch_all(
         "SELECT status, error_message, fail_stage, media_kind, duration_sec, style, options, "
-        "started_at, finished_at FROM jobs WHERE created_at >= ?;",
+        "started_at, finished_at FROM jobs WHERE style != 'preview' AND created_at >= ?;",
         (since,),
     )
     durations: list[float] = []
@@ -187,7 +187,7 @@ async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> S
     r.avg_duration = sum(durations) / len(durations) if durations else 0.0
     r.avg_work = sum(work) / len(work) if work else 0.0
 
-    rows = await db.fetch_all("SELECT COUNT(*) AS n, SUM(status = 'done') AS d FROM jobs;")
+    rows = await db.fetch_all("SELECT COUNT(*) AS n, SUM(status = 'done') AS d FROM jobs WHERE style != 'preview';")
     r.all_time_jobs, r.all_time_done = int(rows[0]["n"] or 0), int(rows[0]["d"] or 0)
 
     for e in await db.fetch_all(
@@ -222,15 +222,15 @@ async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> S
     r.events_since = float(rows[0]["t"]) if rows and rows[0]["t"] is not None else None
 
     rows = await db.fetch_all(
-        "SELECT COUNT(*) AS n FROM (SELECT user_id FROM jobs WHERE status = 'done' "
+        "SELECT COUNT(*) AS n FROM (SELECT user_id FROM jobs WHERE style != 'preview' AND status = 'done' "
         "GROUP BY user_id HAVING COUNT(DISTINCT date(created_at, 'unixepoch', 'localtime')) >= 2);"
     )
     r.returning = int(rows[0]["n"] or 0)
     rows = await db.fetch_all(
         "SELECT COUNT(DISTINCT p.user_id) AS n, "
         "COUNT(DISTINCT CASE WHEN EXISTS (SELECT 1 FROM jobs o WHERE o.user_id = p.user_id "
-        "AND o.created_at < ? AND o.status = 'done') THEN p.user_id END) AS rep "
-        "FROM jobs p WHERE p.created_at >= ? AND p.status = 'done';",
+        "AND o.style != 'preview' AND o.created_at < ? AND o.status = 'done') THEN p.user_id END) AS rep "
+        "FROM jobs p WHERE p.style != 'preview' AND p.created_at >= ? AND p.status = 'done';",
         (since, since),
     )
     r.with_videos, r.repeat = int(rows[0]["n"] or 0), int(rows[0]["rep"] or 0)
@@ -244,7 +244,7 @@ async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> S
 
     for row in await db.fetch_all(
         "SELECT j.user_id, COUNT(*) AS n, u.username, u.first_name, u.last_name FROM jobs j "
-        "LEFT JOIN users u ON u.user_id = j.user_id WHERE j.created_at >= ? "
+        "LEFT JOIN users u ON u.user_id = j.user_id WHERE j.style != 'preview' AND j.created_at >= ? "
         "AND COALESCE(j.error_message, '') NOT LIKE '%cancelled by user%' "
         "GROUP BY j.user_id ORDER BY n DESC, MAX(j.created_at) DESC LIMIT 5;",
         (since,),
@@ -319,7 +319,7 @@ async def list_users(db: JobDatabase, q: UsersQuery) -> list:
         "COALESCE(SUM(CASE WHEN j.id IS NOT NULL AND COALESCE(j.error_message, '') "
         "NOT LIKE '%cancelled by user%' THEN 1 ELSE 0 END), 0) AS videos, "
         "COALESCE(SUM(j.status = 'done'), 0) AS done "
-        f"FROM users u LEFT JOIN jobs j ON j.user_id = u.user_id {where} "
+        f"FROM users u LEFT JOIN jobs j ON j.user_id = u.user_id AND j.style != 'preview' {where} "
         f"GROUP BY u.user_id ORDER BY {order} LIMIT ?;"
     )
     params.append(q.limit)

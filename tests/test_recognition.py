@@ -153,7 +153,9 @@ class WindowedListenTests(unittest.TestCase):
             if audio:
                 audio_calls.append(text)
                 n = sum(1 for ln in text.split("Sentences:\n")[1].splitlines() if ln.startswith("["))
-                return chat_ok({"lines": [f"Gap {len(audio_calls)}.{i}" for i in range(n)], "langs": ["uz"] * n})
+                # The final take repeats "Uch." verbatim. Distinct quantities must survive cuts.
+                lines = ["Gap 2.0"] * n if len(audio_calls) == 2 else [f"Gap 1.{i}" for i in range(n)]
+                return chat_ok({"lines": lines, "langs": ["uz"] * n})
             text_calls.append(text)
             return chat_ok({"cut": [3], "title": "Uch narsa", "caption": "Zo'r #test"})
 
@@ -186,7 +188,7 @@ class FreeModelFallbackTests(unittest.TestCase):
         router, transport, alerts = make_router(handler, keys={"gemini": ["m1"]}, chains={})
         out = asyncio.run(router.chat_json("listen", "s", "u", audio=(b"x", "mp3")))
         self.assertEqual(out, {"lines": ["Salom."], "langs": ["uz"]})
-        self.assertEqual([r.model for r in router.usable("listen")], ["gemini-3-flash-preview", "gemini-3.5-flash-lite"])
+        self.assertEqual([r.model for r in router.usable("listen")], ["gemini-3.8-flash", "gemini-3.5-flash-lite"])
         self.assertTrue(any("no quota" in a for a in alerts))
 
     def test_rate_limit_on_one_model_does_not_block_the_key_for_others(self) -> None:
@@ -197,7 +199,7 @@ class FreeModelFallbackTests(unittest.TestCase):
 
         router, transport, _a = make_router(handler, keys={"gemini": ["m1"]}, chains={})
         self.assertEqual(asyncio.run(router.chat_json("listen", "s", "u", audio=(b"x", "mp3"))), {"ok": 1})
-        self.assertEqual(transport.calls[-1]["body"]["model"], "gemini-3-flash-preview")
+        self.assertEqual(transport.calls[-1]["body"]["model"], "gemini-3.8-flash")
         self.assertEqual([r.model for r in router.usable("listen")][0], "gemini-3.6-flash")  # still in the chain
 
 

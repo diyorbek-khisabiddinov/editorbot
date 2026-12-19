@@ -135,7 +135,7 @@ def normalize_lang(code: Any) -> str | None:
 # Jobs:
 #   transcribe - speech to text with word timestamps (falls back to local faster-whisper).
 #                ElevenLabs Scribe first (best with mixed languages, $0.20/h), then Groq Whisper.
-#   listen     - one call per video by a model that HEARS the audio (Gemini): fixes every
+#   listen     - audio review and, in full mode, verification on the original signal. Checks every
 #                subtitle word against what was actually said, per-sentence language (mixed
 #                Russian/Uzbek/Kazakh speech), cuts and hook. Timing still comes from STT.
 #   edit       - the same job from the transcript text only (when no audio model is set)
@@ -151,7 +151,7 @@ DEFAULT_CHAINS: dict[str, str] = {
         "cloudflare:@cf/openai/whisper-large-v3-turbo,groq:whisper-large-v3-turbo"
     ),
     # Full Flash hears Uzbek/Kazakh far better than Flash-Lite; Lite is the fallback.
-    "listen": "gemini:gemini-3.6-flash,gemini:gemini-3-flash-preview,gemini:gemini-3.5-flash-lite",
+    "listen": "gemini:gemini-3.6-flash,gemini:gemini-3.8-flash,gemini:gemini-3.5-flash-lite",
     # Text only (no audio model answered): full Gemini Flash knows Uzbek/Kazakh spelling best,
     # then GPT-OSS 120B on Groq, then the lighter ones. All free tiers.
     "edit": (
@@ -783,7 +783,8 @@ class AiRouter:
         refs = self.usable(job)
         if not refs:
             return None
-        key = cache_key("chat", job, system, user, hashlib.sha256(audio[0]).hexdigest() if audio else "")
+        key = cache_key("chat-v2", job, refs[0].label, json.dumps(refs[0].params, sort_keys=True),
+                        system, user, audio[1] if audio else "", hashlib.sha256(audio[0]).hexdigest() if audio else "")
         cached = await self.cache.get(key)
         if isinstance(cached, dict):
             self.cache_hits += 1
@@ -870,7 +871,12 @@ class AiRouter:
             timeout=self.cfg.timeout_sec * (4 if audio is not None else 1),
         )
         classify_response(resp)
-        payload = resp.json()
+        try:
+            payload = resp.json()
+        except ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
         usage = payload.get("usage") or {}
         stat = self._stat(ref)
         stat.prompt_tokens += int(usage.get("prompt_tokens") or 0)
@@ -883,7 +889,7 @@ class AiRouter:
         if choice.get("finish_reason") == "length":  # cut off: a partial answer is not trusted
             logger.warning("AI %s answer was cut at max_tokens; not used.", ref.label)
             return None
-        return _parse_json_loose(content) if content else None
+        return _parse_json_loose(content) if isinstance(content, str) and content.strip() else None
 
     # -- transcription ------------------------------------------------------------
 
@@ -903,7 +909,7 @@ class AiRouter:
             ) -> dict[str, Any] | None:
                 lang = forced or language
                 if p.name == "elevenlabs":
-                    return await self._scribe(p, r, api_key, audio, filename, forced)
+                    return await self._scribe(p, r, api_key, audio, filename, lang)
                 if p.name == "gladia":
                     return await self._gladia(p, r, api_key, audio, filename, language)
                 if p.name == "deepgram":
@@ -973,21 +979,31 @@ class AiRouter:
         self, provider: Provider, ref: ModelRef, api_key: str, audio: bytes, filename: str,
         forced: str | None = None,
     ) -> dict[str, Any] | None:
-        """ElevenLabs Scribe. Language is always auto-detected: it handles speakers who switch
-        languages mid-video, which forcing one language would break. Returns verbose_json shape."""
+        """Use Scribe v3 language hints for manual selection and leave Auto unconstrained."""
         fields: dict[str, Any] = {
             "model_id": ref.model,
             "timestamps_granularity": "word",
             "tag_audio_events": "false",
             **{k: str(v) for k, v in ref.params.items()},
         }
-        if forced:  # only when auto detection heard a language the speaker does not use
+        if forced:
             fields["language_code"] = forced
+            if ref.model == "scribe_v3":
+                alternatives = [code for code in self.cfg.auto_languages if code != forced]
+                if alternatives:
+                    fields.setdefault("secondary_language_codes", alternatives)
         resp = await self.transport.request(
             "POST", f"{provider.base_url}/speech-to-text",
             headers=auth_headers(provider.name, api_key), data=fields,
             files={"file": (filename, audio, "audio/wav")}, timeout=max(90.0, self.cfg.timeout_sec * 6),
         )
+        # Some gateways still speak the previous multipart schema.
+        if resp.status in (400, 422) and "secondary_language_codes" in fields and "secondary_language_codes" in resp.text:
+            del fields["secondary_language_codes"]
+            resp = await self.transport.request(
+                "POST", f"{provider.base_url}/speech-to-text", headers=auth_headers(provider.name, api_key),
+                data=fields, files={"file": (filename, audio, "audio/wav")}, timeout=max(90., self.cfg.timeout_sec * 6),
+            )
         classify_response(resp)
         return scribe_to_verbose(resp.json())
 

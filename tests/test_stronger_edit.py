@@ -227,7 +227,10 @@ def _has_flite() -> bool:
     return " flite " in out
 
 
-@unittest.skipUnless(_has_flite(), "ffmpeg without the flite voice source")
+HAS_FLITE = _has_flite()
+
+
+@unittest.skipUnless(HAS_FFMPEG and (HAS_FLITE or shutil.which("say")), "requires FFmpeg and flite or say")
 class VoiceDenoiseRenderTests(unittest.TestCase):
     def test_room_noise_is_removed_between_words(self) -> None:
         """Synthetic speech over pink noise: the denoiser must take most of the noise out of the
@@ -244,9 +247,15 @@ class VoiceDenoiseRenderTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             clean, noisy = Path(tmp) / "clean.wav", Path(tmp) / "noisy.wav"
+            phrase = "Hello friends. Today I will tell you something important. Thank you."
+            voice = ["-f", "lavfi", "-i", f"flite=text='{phrase}'"]
+            if not HAS_FLITE:
+                # Homebrew FFmpeg lacks flite. Synthesize to a file, never to the speakers.
+                recording = Path(tmp) / "voice.aiff"
+                subprocess.run(["say", "-v", "Alex", "-o", str(recording), phrase], check=True)
+                voice = ["-i", str(recording)]
             subprocess.run(
-                ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
-                 "flite=text='Hello friends. Today I will tell you something important. Thank you.'",
+                ["ffmpeg", "-v", "error", "-y", *voice,
                  "-af", "apad=pad_dur=0.5,aresample=48000", "-ac", "1", str(clean)], check=True)
             subprocess.run(
                 ["ffmpeg", "-v", "error", "-y", "-i", str(clean), "-f", "lavfi", "-i",

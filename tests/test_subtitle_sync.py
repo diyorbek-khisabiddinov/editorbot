@@ -66,7 +66,7 @@ class TimingTests(unittest.TestCase):
                                         load_settings(None, require_token=False), "en")
         self.assertEqual(result, [words[0], Word(0.2, 0.36, "went"), Word(0.36, 0.9, "home"), words[-1]])
 
-    def test_all_styles_highlight_only_during_the_word(self):
+    def test_all_styles_follow_their_highlight_policy(self):
         words = [Word(0.2, 0.4, "Bir"), Word(0.6, 0.8, "Ikki")]
         for key in CAPTION_STYLES:
             if key == "none":
@@ -78,10 +78,19 @@ class TimingTests(unittest.TestCase):
                 events = [ln.split(",", 9) for ln in path.read_text(encoding="utf-8").splitlines()
                           if ln.startswith("Dialogue:")]
                 tag = r"\1c&H" + style.highlight_color[-6:] + "&"
-                active = [ev for ev in events if (ev[3] == "Box" if key == "pill" else tag in ev[-1])]
+                active = [ev for ev in events if (ev[3] == "Box" if style.active == "pill" else tag in ev[-1])]
+                if style.active == "none":
+                    self.assertFalse(active)
+                    self.assertEqual(sum(e[3] == "Default" for e in events), 1)
+                    continue
+                if style.active == "keyword":
+                    self.assertEqual(len(active), 1)
+                    self.assertIn(tag + "}" + "Ikki", active[0][-1])
+                    self.assertEqual(active[0][1:3], ["0:00:00.15", "0:00:01.05"])
+                    continue
                 self.assertEqual([(ev[1], ev[2]) for ev in active],
                                  [("0:00:00.20", "0:00:00.40"), ("0:00:00.60", "0:00:00.80")])
-                if key != "pill":
+                if style.active != "pill":
                     for event, word in zip(active, words):
                         self.assertIn(tag + "}" + (word.text.upper() if style.uppercase else word.text), event[-1])
 

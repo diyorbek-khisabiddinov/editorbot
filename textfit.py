@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from font_widths import WIDTHS
+
 
 @dataclass(frozen=True)
 class FontMetrics:
@@ -79,6 +81,24 @@ FONTS: dict[str, FontMetrics] = {
         0.99: 'Щ', 1.00: '—WЖ', 1.02: 'Ю',
     }, 0.72, 0.58),
 }
+# The Windows ascender + descender is the nominal size libass uses.
+for _family, _units, _height, _caps in (
+    ("Manrope ExtraBold", 2000, 2732, 1440), ("Onest", 1000, 1546, 708),
+    ("Oswald", 1000, 1702, 810), ("Editor Serif", 1000, 1410, 708),
+):
+    FONTS[_family] = FontMetrics(_units / _height, _caps / _height, {
+        w / _units: chars for w, chars in WIDTHS[_family].items()
+    })
+
+
+def supported_font(font: str, text: str) -> str:
+    """Use a single known family for mixed scripts so measurement and rendering agree."""
+    if font in ("Manrope ExtraBold", "Editor Serif"):
+        if any(c not in FONTS[font]._width for c in text if c.isalpha() or c in "ʻʼ"):
+            return "Onest"
+    return font
+
+
 DEFAULT_FONT = "Montserrat ExtraBold"
 
 # Kept for callers that used the single-font module.

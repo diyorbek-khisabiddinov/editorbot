@@ -23,6 +23,7 @@ from aiogram.filters import Command
 from aiogram.types import (
     BotCommand,
     CallbackQuery,
+    FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
@@ -31,7 +32,7 @@ from aiogram.types import (
 
 from config import Settings, load_settings, setup_logging
 from db import CAPTION_TTL_SEC, EnqueueCheck, JobDatabase
-from editor import CaptionPlan, VideoEditor, cleanup_stale_tmp, probe_audio_filters
+from editor import PREVIEW_SEC, CaptionPlan, VideoEditor, cleanup_stale_tmp, probe_audio_filters
 from i18n import (
     LANG_NAMES,
     LANGS,
@@ -63,13 +64,19 @@ from subscription import CHECK_CALLBACK, SubscriptionChecker
 from styles import (
     AUDIO_MODES,
     CAPTION_STYLES,
+    CLASSIC_PRESETS,
     CUT_PROFILES,
+    FONT_CHOICES,
     FORMATS,
     HIGHLIGHT_COLORS,
     LANGUAGES,
+    MOTION,
     POSITIONS,
     PRESETS,
+    PRO_STYLES,
+    TEXT_SIZES,
     EditOptions,
+    apply_preset,
     get_preset,
 )
 from worker import JobWorker
@@ -93,7 +100,10 @@ PENDING_TTL_SEC = 1800.0  # 30 minutes to configure and start
 
 # Options chosen from a list on their own screen, in the order they are shown.
 PICK_FIELDS: dict[str, list[str]] = {
-    "captions": list(CAPTION_STYLES),
+    "captions": [*PRO_STYLES, *(k for k in CAPTION_STYLES if k not in PRO_STYLES)],
+    "font": list(FONT_CHOICES),
+    "size": list(TEXT_SIZES),
+    "motion": list(MOTION),
     "highlight": list(HIGHLIGHT_COLORS),
     "position": list(POSITIONS),
     "cut": list(CUT_PROFILES),
@@ -102,9 +112,10 @@ PICK_FIELDS: dict[str, list[str]] = {
     "language": list(LANGUAGES),
 }
 # Fields whose values get a one-line explanation on their screen.
-DESCRIBED_FIELDS = {"captions": "capd", "cut": "cutd", "audio_mode": "audiod"}
+TEXT_FIELDS = {"captions", "font", "size", "motion", "position", "highlight"}
+DESCRIBED_FIELDS = {"cut": "cutd", "audio_mode": "audiod"}
 # How many choice buttons per row on a pick screen.
-PICK_ROW_WIDTH = {"highlight": 2, "position": 3, "captions": 2}
+PICK_ROW_WIDTH = {"font": 2, "size": 3, "motion": 2, "highlight": 2, "position": 3, "captions": 2}
 
 
 @dataclass
@@ -120,15 +131,23 @@ class PendingSelection:
     created_at: float
     options: EditOptions
     lang: str = "uz"
-    screen: str = "main"  # main | more | extras | uilang | pick:<field>
+    screen: str = "main"  # main | classic | more | text | extras | uilang | pick:<field>
     media_kind: str | None = None  # video | video_note | document
 
 
 def matching_preset(opts: EditOptions) -> str | None:
+    if opts.auto_style:
+        return "auto"
+    if opts.font != "auto" or opts.motion != "auto" or opts.size != "normal":
+        return None
     for key, preset in PRESETS.items():
+        if key == "auto":
+            continue
         p = preset.options
-        if (p.captions, p.cut, p.zoom, p.fillers, p.position, p.smart_cut) == (
-            opts.captions, opts.cut, opts.zoom, opts.fillers, opts.position, opts.smart_cut,
+        if key in PRO_STYLES and opts.highlight != p.highlight:
+            continue
+        if (p.captions, p.cut, p.zoom, p.fillers, p.position, p.smart_cut, p.color) == (
+            opts.captions, opts.cut, opts.zoom, opts.fillers, opts.position, opts.smart_cut, opts.color,
         ):
             return key
     return None
@@ -163,18 +182,30 @@ def render_panel(token: str, item: PendingSelection, *, has_ai: bool) -> tuple[s
     def nav(screen: str, text: str) -> InlineKeyboardButton:
         return InlineKeyboardButton(text=text, callback_data=f"m:{token}:{screen}")
 
+    def field_btn(field: str) -> list[InlineKeyboardButton]:
+        value = option_title(lang, field, getattr(opts, field))
+        if opts.auto_style and field in (*TEXT_FIELDS, "cut"):
+            value = t(lang, "motion.auto")
+        return [nav(f"pick:{field}", f"{t(lang, f'f.{field}')} · {value}")]
+
     screen = item.screen
-    if screen == "more":
-        text = f"{t(lang, 'more.head')}\n\n{settings_block(opts, lang)}"
-
-        def field_btn(field: str) -> list[InlineKeyboardButton]:
-            value = option_title(lang, field, getattr(opts, field))
-            return [nav(f"pick:{field}", f"{t(lang, f'f.{field}')}: {value}")]
-
+    if screen == "text":
+        text = f"<b>{t(lang, 'btn.text')}</b>\n{t(lang, 'panel.safe')}"
+        if opts.captions != "none" and not opts.auto_style:
+            text += f"\n\n{t(lang, 'f.font')} · {opts.caption_style.font_name}"
+        if opts.auto_style:
+            text += f"\n{t(lang, 'panel.manual')}"
         rows.append(field_btn("captions"))
         if opts.captions != "none":
-            rows.append(field_btn("highlight"))
-            rows.append(field_btn("position"))
+            rows.extend(field_btn(f) for f in ("position", "font", "size", "motion"))
+            if opts.caption_style.active != "none":
+                rows.append(field_btn("highlight"))
+        rows.append([nav("more", t(lang, "btn.back")), action])
+    elif screen == "more":
+        text = f"{t(lang, 'more.head')}\n{t(lang, 'panel.safe')}\n\n{summary(opts, lang)}"
+        if opts.auto_style:
+            text += f"\n{t(lang, 'panel.manual')}"
+        rows.append([nav("text", t(lang, "btn.text"))])
         rows.append(field_btn("cut"))
         rows.append(field_btn("audio_mode"))
         rows.append(field_btn("aspect"))
@@ -187,7 +218,9 @@ def render_panel(token: str, item: PendingSelection, *, has_ai: bool) -> tuple[s
     elif screen.startswith("pick:") and screen[5:] in PICK_FIELDS:
         field = screen[5:]
         text = f"<b>{t(lang, f'f.{field}')}</b>\n{t(lang, f'h.{field}')}"
-        if field in DESCRIBED_FIELDS:
+        if field == "captions":
+            text += "\n" + t(lang, "panel.safe")
+        elif field in DESCRIBED_FIELDS:
             desc = DESCRIBED_FIELDS[field]
             text += "\n\n" + "\n".join(
                 f"• <b>{option_title(lang, field, v)}</b> — {t(lang, f'{desc}.{v}')}" for v in PICK_FIELDS[field]
@@ -202,7 +235,7 @@ def render_panel(token: str, item: PendingSelection, *, has_ai: bool) -> tuple[s
         ]
         width = PICK_ROW_WIDTH.get(field, 1)
         rows += [buttons[i : i + width] for i in range(0, len(buttons), width)]
-        rows.append([nav("more", t(lang, "btn.back"))])
+        rows.append([nav("text" if field in TEXT_FIELDS else "more", t(lang, "btn.back"))])
 
     elif screen == "extras":
         toggles = visible_toggles(has_ai)
@@ -226,25 +259,38 @@ def render_panel(token: str, item: PendingSelection, *, has_ai: bool) -> tuple[s
         rows.append([nav("more", t(lang, "btn.back"))])
 
     else:  # main
-        item.screen = "main"
+        classic = screen == "classic"
+        item.screen = "classic" if classic else "main"
         if save_mode:
             head = t(lang, "panel.settings")
         else:
             dur = f" · {fmt_dur(item.duration_sec)}" if item.duration_sec else ""
             head = t(lang, "panel.video", dur=dur)
-        styles = "\n".join(f"• <b>{t(lang, f'pr.{k}')}</b> — {t(lang, f'prd.{k}')}" for k in PRESETS)
-        text = f"{head}\n\n{t(lang, 'panel.styles')}\n{styles}\n\n{settings_block(opts, lang)}"
         current = matching_preset(opts)
-        preset_buttons = [
-            InlineKeyboardButton(
-                text=("✅ " if key == current else "") + t(lang, f"pr.{key}"), callback_data=f"p:{token}:{key}"
-            )
-            for key in PRESETS
-        ]
-        rows += [preset_buttons[i : i + 2] for i in range(0, len(preset_buttons), 2)]
-        rows.append([nav("more", t(lang, "btn.more"))])
+        name = t(lang, f"pr.{current}") if current else t(lang, "custom")
+        detail = t(lang, f"prd.{current}") if current else summary(opts, lang)
+        spoken = option_title(lang, "language", opts.language)
+        text = f"{head}\n\n<b>{name}</b>\n{detail}\n\n🗣 {spoken}"
+        if current:
+            text += f"  ·  📐 {opts.aspect}  ·  🎧 {option_title(lang, 'audio_mode', opts.audio_mode)}"
+
+        def preset_btn(key: str) -> InlineKeyboardButton:
+            return InlineKeyboardButton(text=("✅ " if key == current else "") + t(lang, f"pr.{key}"),
+                                        callback_data=f"p:{token}:{key}")
+
+        if not classic:
+            rows.append([preset_btn("auto")])
+        buttons = [preset_btn(key) for key in (CLASSIC_PRESETS if classic else PRO_STYLES)]
+        rows.extend(buttons[i:i + 2] for i in range(0, len(buttons), 2))
+        rows.append([nav("main" if classic else "classic", t(lang, "btn.studio" if classic else "btn.classic"))])
+        tools = [nav("more", t(lang, "btn.adjust"))]
+        if current:
+            tools.insert(0, InlineKeyboardButton(text=t(lang, "btn.preview"), callback_data=f"demo:{token}"))
+        rows.append(tools)
         rows.append([action, InlineKeyboardButton(text=t(lang, "btn.cancel"), callback_data=f"x:{token}")])
 
+    if not save_mode and item.screen in {"main", "classic", "text", "more"}:
+        rows.insert(-1, [InlineKeyboardButton(text=t(lang, "btn.try_clip"), callback_data=f"clip:{token}")])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -493,7 +539,7 @@ def create_router(
 
     async def _user_options(user_id: int) -> EditOptions:
         raw = await db.get_user_prefs(user_id)
-        return EditOptions.from_json(raw) if raw else get_preset("reels_dynamic").options
+        return EditOptions.from_json(raw) if raw else get_preset("auto").options
 
     async def _unlimited_edits(user: User) -> bool:
         # Use the existing account binding if the Telegram username has changed hands.
@@ -503,18 +549,23 @@ def create_router(
         owner = (await db.get_pinned_admins()).get("khissab")
         return user.id == owner if owner is not None else matches_name
 
-    async def _check_limits(user: User, lang: str) -> str | None:
+    async def _check_limits(user: User, lang: str, *, preview: bool = False) -> str | None:
+        # Separate allowance in units of one short clip. Both share normal queue capacity.
+        factor = max(1, settings.max_duration_sec // PREVIEW_SEC) if preview else 1
         check = await db.check_enqueue_allowed(
             user.id,
             unlimited=await _unlimited_edits(user),
             max_queue_size=settings.max_queue_size,
             user_max_active_jobs=settings.user_max_active_jobs,
-            user_hourly_limit=settings.user_hourly_limit,
-            user_daily_limit=settings.user_daily_limit,
+            user_hourly_limit=settings.user_hourly_limit * factor,
+            user_daily_limit=settings.user_daily_limit * factor,
+            preview=preview,
         )
         if check.allowed:
             return None
         await _log(user.id, "reject", check.reason)
+        if preview and check.reason in ("hourly_limit", "daily_limit"):
+            return t(lang, "clip.limit", wait=math.ceil(check.retry_after_sec / 60))
         return _format_rejection(check, settings, lang)
 
     # Telegram can deliver two submissions concurrently. Serialize the final check and insert.
@@ -522,10 +573,11 @@ def create_router(
 
     async def _enqueue(
         user: User, item: PendingSelection, status_message_id: int, plan: CaptionPlan | None = None,
+        *, preview: bool = False,
     ) -> tuple[int, int] | str:
         assert item.file_id is not None
         async with enqueue_lock:
-            rejection = await _check_limits(user, item.lang)
+            rejection = await _check_limits(user, item.lang, preview=preview)
             if rejection:
                 return rejection
             return await db.enqueue_job(
@@ -535,7 +587,7 @@ def create_router(
                 file_unique_id=item.file_unique_id,
                 file_size_bytes=item.file_size_bytes,
                 duration_sec=item.duration_sec,
-                style=matching_preset(item.options) or "custom",
+                style="preview" if preview else (matching_preset(item.options) or "custom"),
                 status_message_id=status_message_id,
                 options_json=item.options.to_json(),
                 media_kind=item.media_kind,
@@ -687,10 +739,28 @@ def create_router(
         for chunk in format_users(rows, query, total):
             await message.answer(chunk, parse_mode="HTML")
 
+    speech_check_lock = asyncio.Lock()
+
     @router.message(Command("ai"))
     async def cmd_ai(message: Message) -> None:
         """Admin view of providers, model chains, startup check, cache hits and token use."""
         if not await _admin_only(message):
+            return
+        if (message.text or "").lower().split()[1:] == ["test"]:
+            if message.chat.type != "private":
+                return
+            if speech_check_lock.locked():
+                await message.answer("Nutq sinovi davom etyapti.")
+                return
+            from speech_check import run_check
+
+            async with speech_check_lock:
+                status = await message.answer("4 tilda nutq tekshirilmoqda…")
+                try:
+                    _, result = await run_check(settings)
+                except Exception as exc:
+                    result = f"Nutq sinovi bajarilmadi ({type(exc).__name__})."
+                await status.edit_text(result[:3900], parse_mode=None)
             return
         text = ai.status_text() if ai is not None else "AI layer not initialised."
         await message.answer(f"<pre>{html.escape(text)[:3900]}</pre>", parse_mode="HTML")
@@ -755,10 +825,7 @@ def create_router(
         # Shortcut: caption with a preset key (e.g. "reels_dynamic") starts immediately.
         caption_key = (caption or "").strip().lower()
         if caption_key in PRESETS:
-            item.options = dataclasses.replace(
-                PRESETS[caption_key].options, language=options.language, highlight=options.highlight,
-                audio_mode=options.audio_mode,
-            )
+            item.options = apply_preset(caption_key, options)
             status = await reply(t(lang, "queuing"))
             result = await _enqueue(user, item, status.message_id)
             if isinstance(result, str):
@@ -840,6 +907,47 @@ def create_router(
         with contextlib.suppress(Exception):
             await callback.message.edit_text(text, parse_mode="HTML", reply_markup=markup)  # type: ignore[union-attr]
 
+    @router.callback_query(F.data.startswith("clip:"))
+    async def handle_clip(callback: CallbackQuery) -> None:
+        _prune_pending()
+        token = (callback.data or "").partition(":")[2]
+        item = await _get_item(callback, token)
+        if item is None:
+            return
+        if not item.file_id or callback.message is None or callback.message.chat.id != item.chat_id:
+            await callback.answer(t(item.lang, "err.expired"), show_alert=True)
+            return
+        # Freeze choices at the instant of the tap and leave the original controls usable.
+        snapshot = dataclasses.replace(item)
+        await callback.answer(t(item.lang, "clip.queue"))
+        msg = await callback.message.answer(t(item.lang, "clip.queue"))
+        result = await _enqueue(callback.from_user, snapshot, msg.message_id, preview=True)
+        if isinstance(result, str):
+            await msg.edit_text(result)
+        else:
+            job_id, position = result
+            await msg.edit_text(t(item.lang, "clip.wait", job_id=job_id, position=position))
+
+    @router.callback_query(F.data.startswith("demo:"))
+    async def handle_preview(callback: CallbackQuery) -> None:
+        token = (callback.data or "").partition(":")[2]
+        item = await _get_item(callback, token)
+        if item is None:
+            return
+        key = matching_preset(item.options)
+        if not key or callback.message is None:
+            await callback.answer()
+            return
+        path = Path(__file__).resolve().parent / "previews" / f"{key}.mp4"
+        if not path.is_file():
+            await callback.answer(t(item.lang, f"prd.{key}"), show_alert=True)
+            return
+        await callback.answer()
+        await callback.message.answer_video(
+            video=FSInputFile(path), supports_streaming=True,
+            caption=f"{t(item.lang, f'pr.{key}')} · {t(item.lang, f'prd.{key}')}",
+        )
+
     @router.callback_query(F.data.regexp(r"^[pmstu]:"))
     async def handle_option(callback: CallbackQuery) -> None:
         parts = (callback.data or "").split(":", 2)
@@ -853,16 +961,7 @@ def create_router(
         opts, lang = item.options, item.lang
         toast = ""
         if kind == "p" and arg in PRESETS:
-            # Presets change the editing look but keep personal choices (language, colour, format).
-            item.options = dataclasses.replace(
-                PRESETS[arg].options,
-                language=opts.language,
-                highlight=opts.highlight,
-                aspect=opts.aspect,
-                audio_mode=opts.audio_mode,
-                srt=opts.srt,
-                hook=opts.hook,
-            )
+            item.options = apply_preset(arg, opts)
             toast = t(lang, f"pr.{arg}")
         elif kind == "m":
             item.screen = arg
@@ -871,11 +970,13 @@ def create_router(
             if field not in PICK_FIELDS or value not in PICK_FIELDS[field]:
                 await callback.answer()
                 return
-            item.options = dataclasses.replace(opts, **{field: value})
-            item.screen = "more"
+            auto = opts.auto_style and field in ("language", "aspect", "audio_mode")
+            item.options = dataclasses.replace(opts, auto_style=auto, **{field: value})
+            item.screen = "text" if field in TEXT_FIELDS else "more"
             toast = option_title(lang, field, value)
         elif kind == "t" and arg in TOGGLES:
-            item.options = dataclasses.replace(opts, **{arg: not getattr(opts, arg)})
+            auto = opts.auto_style and arg in ("srt", "hook")
+            item.options = dataclasses.replace(opts, auto_style=auto, **{arg: not getattr(opts, arg)})
         elif kind == "u" and arg in LANGS:
             item.lang = arg
             await db.set_ui_lang(item.user_id, arg)
@@ -916,7 +1017,7 @@ def create_router(
             await callback.answer(t(lang, "saved"))
             with contextlib.suppress(Exception):
                 await callback.message.edit_text(  # type: ignore[union-attr]
-                    f"{t(lang, 'saved')}\n\n{settings_block(item.options, lang)}", parse_mode="HTML"
+                    f"{t(lang, 'saved')}\n\n{settings_block(item.options, lang, has_ai=has_ai)}", parse_mode="HTML"
                 )
             return
 

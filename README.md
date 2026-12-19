@@ -5,22 +5,56 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 ## Features
 
 **Cutting that sounds natural**
-- Speech map from Silero VAD refined with an RMS energy envelope, so word endings are never clipped.
+- Silero VAD, an RMS energy envelope and retained word times guide each cut.
 - Long silences shortened to a natural pause (more room after a word than before the next); short pauses kept.
-- Filler sounds ("eee", "mmm", "uh", "эээ") removed, including the ones Whisper does not transcribe.
+- Recognized filler sounds ("eee", "mmm", "uh", "эээ") can be removed. Unmatched short speech is preserved because it can be a reply.
 - Spoken fillers that are also real words ("haligi", "anu", "anaqa", "xullas", "ну", "короче") are cut only
   when the speaker hesitates: the word stands alone between pauses or is doubled. "Anu odam keldi" stays.
 - **Meaning-aware cuts:** immediately repeated phrases and retaken sentences drop the earlier take; with
   an AI provider key an LLM also removes false starts and off-script talk ("is it recording?", "qaytadan").
   Plans that would delete over 40% of the speech are rejected.
 - Cut points snap to the frame grid. Natural and Studio use 15 ms fades at cuts.
-- Optional punch-in zoom on cuts and sentence starts that hides jump cuts.
-- **Face-aware framing:** the speaker's face is tracked (YuNet on onnxruntime, ~2 s per 2-minute video);
-  the 9:16 crop and the punch-in zoom follow it, so an off-centre speaker stays in frame.
+- Premium and Vlog use a smooth zoom, Viral uses a quick punch-in. Sentence boundaries,
+  pauses, numbers and available key words guide the timing. Close-ups and group shots suppress zoom.
+- YuNet samples up to 6–12 frames per second locally in batches of six. The tracker also protects the path between nearby detections. Face protection also runs
+  when the original aspect ratio already fits and zoom is off. Fast movement or occlusion can
+  still cause missed detections.
+
+**Choosing a look**
+
+1. Send a video or open `/settings`. New users start in **Auto**. The bot chooses from eight
+   looks using speech pace, keywords and duration. Existing preferences remain in effect.
+2. Tap a look to read what it does. **Preview** plays a short bundled example. The Auto
+   example compares all eight looks. The original six presets are under **6 classic styles**.
+3. **Try on my video** renders up to ten seconds starting near the first speech detected in
+   the opening two minutes. The preview uses the current settings, queues like a regular edit
+   and leaves the panel open. Auto may choose another style based on the entire recording.
+   Previews have separate hourly and daily allowances, each scaled by the number of ten-second
+   clips in the maximum video duration. They do not use edit slots or earn referral rewards.
+4. Tap **Start** to edit or **Save** in `/settings`. **Adjust → Text and subtitles** controls the
+   caption style, position, font, size, animation and accent. Manual text and edit choices
+   switch Auto to a custom look based on Premium. Format, audio, language, SRT and hook choices
+   survive switching presets. A preset restores its own typography.
+
+| Preset | Best for | Text and pace |
+| --- | --- | --- |
+| `premium` | Expert advice | Manrope, gold accent, gentle rise and zoom |
+| `viral` | Short tips | Oswald capitals, timed highlights, fast cuts |
+| `podcast` | Interviews | Inter Display, steady white phrases, soft pauses |
+| `cinematic` | Storytelling | Warm serif type, muted colors, slow fades |
+| `business` | Presentations | Onest, emphasis on figures and key words |
+| `vlog` | Everyday clips | Montserrat ExtraBold, colored word boxes |
+| `stories` | Stories | Rounded translucent panels and natural pauses |
+| `luxury` | Products | Gold serif accents and soft transitions |
+
+A video caption containing a preset key, including `auto`, starts editing immediately.
+The examples in [previews](previews/) use a synthetic portrait from the
+[SFHQ sample grid](https://github.com/SelfishGene/SFHQ-dataset) by David Beniaguev
+([license](previews/SFHQ-LICENSE.txt)). They do not process or upload a user's video.
 
 **Audio modes**
 
-Open **More settings → Audio** on a video or in `/settings`. Your choice stays in effect when
+Open **Adjust → Audio** on a video or in `/settings`. Your choice stays in effect when
 switching styles. Existing users who disabled Clean audio start in Original.
 
 - **Natural** is the default. A single gentle pass reduces audible background noise by up to
@@ -35,29 +69,27 @@ switching styles. Existing users who disabled Clean audio start in Original.
 
 **Subtitles that are correct and in sync**
 - Captions are built *after* cutting from per-word timestamps, which are tightened to the voiced audio.
-- Styles: karaoke (active word lights up), **pro pill** (a bright rounded box pops under the spoken word,
-  2-3 words per line), single big word, **minimal** (sentence case, soft shadow, rises in), clean phrases,
-  boxed (one rounded box per line). Montserrat Black/ExtraBold and Inter Display bundled (SIL OFL); they
-  cover Latin, Cyrillic, Uzbek (oʻ, gʻ, ў, қ, ғ, ҳ) and Kazakh letters.
-- Safe zones for 9:16: captions sit in the lower-middle, clear of the like/share buttons on the right and
-  the caption + music bar at the bottom; the hook title sits in white rounded boxes near the top.
-- Captions step off the speaker's face: the face the framing step already found (no extra detection, no AI)
-  marks forehead-to-chin, and a caption that would cover it moves just under the chin or above the head,
-  still inside the safe zone. Short phrases get slightly bigger letters, long ones shrink only as needed.
-- Every subtitle style highlights the current word in your chosen color. The highlight clears
-  during pauses, even while the phrase remains visible.
-- Ready post text (hook line, 1-2 sentences, call to action, 5-8 hashtags) comes as one block with
-  Telegram's Copy button.
-- Long words and lines shrink to fit the frame. A phrase can appear up to 50 ms early in the
-  base color. The accent starts at the word timestamp.
+- Caption groups use clause boundaries, pauses and connected words across all four languages.
+  A second pass balances glyph widths. Quantities and units stay together where the style permits.
+  Auto motion responds to pace, sustained vocal emphasis and punctuation. A manual animation
+  choice overrides the adaptive entrance.
+  Onest covers mixed lines when a selected font lacks Uzbek or Kazakh letters. The fonts and their
+  OFL texts are bundled. Editor Serif is a renamed static bold instance of Playfair Display.
+- Placement checks all sampled faces across each caption's lifetime, including cuts, zoom and
+  foreground scaling. The algorithm prefers a stable position away from app controls. When no
+  clear slot remains, it scales the picture to leave a separate subtitle band. If the optional
+  hook would overlap a face or subtitle, it moves or is omitted. If the detector cannot run,
+  new text-bearing jobs reserve the band.
+- Karaoke and pill highlights follow the spoken word. Premium, Business and Luxury emphasize one
+  key word per phrase. Minimal, Cinematic, Stories and Podcast keep phrases steady.
+- A ready-to-copy post can accompany the hook when an AI provider is configured.
 - `STT_VOCABULARY`: your own names and brands, passed to speech-to-text and to the subtitle check so they
   are spelled the same way every time.
 - Whisper hallucination filter ("Субтитры сделал…", "thanks for watching"), Uzbek Cyrillic → Latin.
 - One-to-one spelling corrections retain the original word times. For added or split words the bot
   checks the edited audio using the locally cached `WHISPER_MODEL` and the waveform. Without a cached
   model it estimates their timing from neighbouring words and pauses. No extra cloud call is needed.
-- Optional `.srt` export and AI hook title + ready-to-post caption. Multi-line hook titles and boxed
-  captions get one even background box (libass >= 0.17; older libass draws an outline instead).
+- Optional `.srt` export preserves the corrected words and timestamps independently of visual effects.
 
 **Correcting a finished video**
 
@@ -74,11 +106,9 @@ and job completion. Large link videos that require a local copy can be edited wh
 is available (six hours from download).
 
 **Bot**
-- Uzbek UI with one settings panel per video: 6 presets, captions, highlight colour, position, cut level,
-  9:16 / 4:5 / 1:1, language, toggles. Choices are remembered per user (`/settings`).
+- The settings panel supports 9:16, 4:5 and 1:1 output. Choices are remembered per user (`/settings`).
 - Interface in Uzbek, Russian, Kazakh and English: chosen on first `/start`, changed with `/language`.
   The "/" command menu follows that choice (not the Telegram app language); admins also see their commands there.
-- Simple settings: one tap on a style, or "More settings" with one screen per option and a short explanation for each choice.
 - Progress bar while editing, `/cancel`, `/stats` for admins.
 
 ### Admin statistics
@@ -124,7 +154,7 @@ messages are counted from the update that added this. Events older than 6 months
 - Groq, Gemini, Mistral, OpenRouter, OpenAI or any OpenAI-compatible API, each with its own rotated keys.
 - Per-job model chains with automatic fallback when a model is retired, rate-limited or answers badly.
 - Startup check of every model, admin alerts in Telegram instead of silent failures, `/ai` status command.
-- One AI request per video (cuts + subtitle fixes + hook), disk cache for transcripts and answers.
+- Full review checks the audio twice after transcription. Transcripts and matching review requests are cached.
 - Accurate captions with mixed languages: ElevenLabs Scribe or Groq Whisper for timing, then a model that
   hears the audio (Gemini) rewrites each sentence as actually spoken, in its own language and script.
 
@@ -151,7 +181,9 @@ editorbot/
 ├── setkey_bot.py     # /setkey: admins write keys into .env from Telegram (env_edit.py edits the file)
 ├── run.py            # Supervisor: restarts the bot after /update, /restart or a crash; rolls back
 ├── start.bat / start.sh  # Start the bot through run.py (Windows / Linux, macOS)
-├── fonts/            # Montserrat + Inter Display (SIL OFL) for captions and titles
+├── fonts/            # Bundled caption families and their SIL OFL licenses
+├── font_widths.py    # Advance widths for the new static fonts
+├── previews/         # Pre-rendered sample videos for the Telegram picker
 ├── models/           # YuNet face detector (MIT, OpenCV Zoo) for face-aware framing
 ├── config.py         # .env loader, Settings dataclass, rotating file + console logging
 ├── requirements.txt  # Python dependencies
@@ -171,8 +203,8 @@ editorbot/
    clean-up filter (`arnndn`, `deesser`, `dynaudnorm`, ...) once: one that this FFmpeg build cannot run
    (old builds such as Ubuntu 20.04's 4.2 have no `arnndn`) is skipped, logged and reported to admins,
    instead of failing every video.
-3. **Recommended:** at least one AI provider key (free Groq key in `GROQ_API_KEYS` is enough) for accurate
-   transcription and AI editing. More providers = more free quota and automatic fallback.
+3. For both audio checks, configure `GEMINI_API_KEYS` or another audio-capable provider
+   in `AI_LISTEN`. A separate transcription key such as `GROQ_API_KEYS` is optional.
 
 ## Setup
 
@@ -456,6 +488,17 @@ and cleaned, and the user is told nothing was cut or captioned.
 
 All AI settings are in `.env` (see `.env.example`).
 
+`AI_FULL_REVIEW=1` is the default. With an available listen provider, caption and SRT jobs
+check the leveled speech and verify each draft against the original audio up to
+`AI_LISTEN_MAX_MIN`. The result reports whether both passes completed. Mixed languages, names, numbers,
+units and negations are part of the review. A malformed sentence count triggers one repair
+attempt. Audio review falls back to text review, then the local transcript. Provider keys
+are optional. With `AI_FULL_REVIEW=0`, the bot batches up to 45 seconds of missed speech,
+requests text help for ambiguous retakes or suspicious transcription, and uses the light
+chain for a hook alone. This option does not change the initial speech-to-text backend.
+Bundled examples, styling, face tracking and caption positioning run locally. A personal
+preview uses the same speech providers as a full edit, on the short excerpt only.
+
 1. **Keys.** Put keys in `GROQ_API_KEYS`, `GEMINI_API_KEYS`, `MISTRAL_API_KEYS`, `OPENROUTER_API_KEYS`,
    `OPENAI_API_KEYS`, `ELEVENLABS_API_KEYS` (comma-separated; several keys of one provider are rotated). `;` or
    spaces between keys and quotes around them also work, and `GROQ_API_KEY` is used together with `GROQ_API_KEYS`.
@@ -468,63 +511,56 @@ All AI settings are in `.env` (see `.env.example`).
    admins. A model retired later is switched off at its first error and reported. `/ai` shows the
    chains, cache hits and tokens used per model.
 
-**Accurate words with mixed languages.** Whisper decides the language from the first 30 seconds
-and writes the whole video in it, so when a speaker switches from Russian to Uzbek the words come out
-wrong. The bot now:
+**Speech recognition and language switching**
 
-1. transcribes with **ElevenLabs Scribe** when `ELEVENLABS_API_KEYS` is set (auto language, best on
-   code-switched speech), else Groq Whisper large-v3, else local faster-whisper with per-segment
-   language detection;
-2. sends the audio (small 32 kbps MP3) and the timed sentences to **Gemini**, which listens and writes
-   each sentence exactly as spoken, in the right language and script. Timing still comes from step 1,
-   so captions stay in sync. Without a Gemini key, a text-only model fixes spelling instead;
-3. writes Uzbek in Latin but leaves Russian and Kazakh phrases in Cyrillic (no more Latin-transliterated
-   Russian), and keeps Kazakh letters (ә ғ қ ң ө ұ ү һ і).
+- The transcription chain starts with the first available speech service. With no working
+  speech-to-text provider the bot uses faster-whisper locally. Recognition and review have
+  separate keys and can be enabled independently.
+- The listen chain receives mono audio and numbered, timed lines. Full review sends two
+  audio versions per window. The second request compares the original signal with the
+  first draft and the transcription. Failed windows retain the best available draft.
+  A partial review is identified in the result. No video frames are sent to these services.
+- Auto asks the audio model for each sentence's language. It preserves code switches, with
+  Uzbek and English in Latin and Russian and Kazakh in Cyrillic. Language selection is
+  independent of the Telegram interface.
+- Speech detected without transcript words is passed to the audio model with its time
+  range. The model can fill these gaps even if the initial recognition failed.
+- `AI_LISTEN_WINDOW_SEC` defaults to 60 seconds. Windows follow sentence boundaries. For
+  multiple windows the text model considers the assembled transcript for cuts and the hook.
+- `AI_WAIT_FOR_BEST_SEC` controls waiting on a temporary rate limit. Without a listen key
+  the bot can use text review. Without keys the local models work after their first download.
 
-**Every language, for free.** Whisper is weak on Kazakh and Uzbek (on FLEURS Kazakh large-v3 gets about
-31% of words wrong), and Flash-Lite hears them worse than full Flash. So:
+**Local models**
 
-- the listen chain starts with full **Gemini Flash** (`gemini-3.6-flash`, then `gemini-3-flash-preview`), with
-  `gemini-3.5-flash-lite` as the fallback, all on Google AI Studio's free tier. A model your key has no free
-  quota for is skipped at its first answer (admins get one note), and a rate limit on one model no longer
-  blocks the same key for the others;
-- **speech that recognition missed** (VAD hears a phrase, speech-to-text wrote nothing, which happens a lot
-  with Kazakh, Uzbek or a phrase in a second language) is sent to the same check, which writes what is said
-  there, so it gets captions too. Even when speech-to-text returns nothing at all;
-- **long videos are checked in parts** of `AI_LISTEN_WINDOW_SEC` (150 s): fewer misheard words, and the answer
-  is never cut at the output limit. Cuts and the hook are then decided from the corrected text in one cheap request;
-- a heard line may be much longer than the garbled one it replaces, up to what can be said in its time range;
-- **more speech-to-text services, one after another**: ElevenLabs Scribe, **Gladia** Solaria-1 (Kazakh, Uzbek,
-  Russian, language switching inside a video), **Deepgram** Nova-3 (Kazakh, Russian; skipped for Uzbek),
-  Groq Whisper, **Cloudflare** Workers AI Whisper. A service without a key is skipped; one that runs out of
-  free credit or its daily limit passes the video to the next one, and only then does local Whisper run;
-- **quality never drops quietly**: when the best model only hit a per-minute limit, the bot waits it out
-  (`AI_WAIT_FOR_BEST_SEC`, 65 s) instead of using a weaker model; only a daily limit or no free quota moves
-  on. A fallback's answer or transcript is never cached, so the next time the best model is tried again.
-  Deepgram's automatic language is used only for Kazakh/Russian/English it is sure about (Uzbek goes on).
-- **auto language stays within the speaker's languages** (`AUTO_LANGUAGES`, default `uz,ru,kk,en`): a service
-  that heard Uzbek as Turkish or Kazakh as Kyrgyz is asked again in the right language (or the next service is
-  used), Gladia detects per sentence among exactly these, and the audio check decides each sentence's language
-  from the sound itself, never outside this list.
+`WHISPER_MODEL` defaults to `large-v3-turbo`. For monolingual Uzbek and Kazakh, language
+overrides default to [Whisper Small Uzbek](https://huggingface.co/yuldashev222/whisper-small-uz-v1-ct2)
+and [Kazakh Whisper Turbo](https://huggingface.co/d1nagul00/kazakh-whisper-turbo-ct2).
+Auto checks the script and can compare uncertain Uzbek and Kazakh readings. Explicit language
+selection lets the matching reader run directly. A missing specialist falls back to the
+multilingual model. One local speech model is held in memory at a time.
 
-Free keys: Gemini at aistudio.google.com/apikey (free limits are per Google project, so keys from 2-3
-projects give 2-3 times the free requests), Groq at console.groq.com/keys (Whisper: 2 h of audio a day free),
-Gladia at app.gladia.io (50 EUR free credit, ~178 h), Deepgram at console.deepgram.com ($200 free credit),
-Cloudflare at dash.cloudflare.com (Workers AI: 10,000 free units a day, ~200 min of Whisper; key is
-`ACCOUNT_ID:API_TOKEN`).
-Offline fallback: `WHISPER_MODEL=large-v3-turbo` hears Kazakh and Uzbek much better than `small`
-(about 1.5 GB RAM, about 2-3 times slower on CPU).
+Model files download on first use and take about 3.4 GB total if all three are needed.
+Set `WHISPER_MODEL_UZ=` and `WHISPER_MODEL_KK=` to disable these extra downloads. The general
+model can be changed to `small` for a smaller footprint. Existing explicit settings remain
+in effect. For offline use, cache the models before disconnecting.
 
-**What it costs.** For one minute of speech (about 150 words):
+**Usage**
 
-| Step | Model (default) | Tokens / audio | Paid price | Free tier |
-|---|---|---|---|---|
-| Transcription | ElevenLabs `scribe_v3` | 1 min audio | about $0.0033 | 5 hours |
-| or | Groq `whisper-large-v3` | 1 min audio | about $0.0019 | yes |
-| Listen (word check + cuts + hook) | Gemini `gemini-3.6-flash` (Lite as fallback) | ~1,900 audio + ~500 text in, ~900 out | about $0.003 | yes |
-| or Edit, text only | Gemini `gemini-3.6-flash` (Groq `openai/gpt-oss-120b` next) | ~1,000 in + ~900 out | about $0.001 | yes |
-| Same video sent again | cache | 0 | $0 | - |
+A one-minute recording with full review may use one minute of initial cloud transcription
+and roughly two minutes of audio review, plus text and retries. Repeated requests with matching
+audio and settings can be served from cache. Use `/ai` to check the configured chains and
+usage. Billing and free quotas depend on the selected providers.
 
-So about **$0.005 per minute** with Groq + Gemini (best accuracy for the price), $0.0065 with Scribe +
-Gemini, and $0 within free tiers.
-Prices from the Groq, Google AI Studio and ElevenLabs pricing pages (Dec 2026); they change, check before relying on them.
+### Live speech check
+
+An admin can run `/ai test` in a private chat. In the server checkout the equivalent
+is `python speech_check.py`. Both are opt-in. Normal tests, updates and startup never
+send the samples. The check sends about 56 seconds of public [FLEURS recordings](tests/speech/README.md)
+to configured speech services, including two audio checks per recording in full mode.
+Provider usage may incur charges. It never reads user videos or writes to the production cache.
+
+The report compares each language with its reference and gives word differences and
+provider response counts. The CLI returns zero only when each language and normalized
+transcript match and both listening passes succeeded. A warning can reflect spelling or
+number formatting. Check the reported differences separately from provider failures.
+If only the listen service is enabled, the check runs directly from audio without local STT.

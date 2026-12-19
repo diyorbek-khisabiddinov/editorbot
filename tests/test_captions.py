@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from ai_router import HttpResponse, scribe_to_verbose
-from tests.test_ai_router import FakeTransport, chat_ok, make_router
+from tests.test_ai_router import chat_ok, make_router
 
 
 class ScriptTests(unittest.TestCase):
@@ -52,7 +52,8 @@ class ScribeTests(unittest.TestCase):
         def handler(call):
             self.assertTrue(call["url"].endswith("/speech-to-text"))
             self.assertEqual(call["data"]["model_id"], "scribe_v3")
-            self.assertNotIn("language_code", call["data"])  # never forced: mixed languages
+            self.assertEqual(call["data"]["language_code"], "uz")
+            self.assertEqual(call["data"]["secondary_language_codes"], ["ru", "kk", "en"])
             return HttpResponse(200, json.dumps({"language_code": "rus", "words": [
                 {"text": "Привет", "type": "word", "start": 0.0, "end": 0.4}]}))
 

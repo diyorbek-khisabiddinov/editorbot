@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, fields, replace
 
+from textfit import cap_height_px
+
 # ---------------------------------------------------------------------------
 # Cut profiles (how aggressively silences are removed)
 # ---------------------------------------------------------------------------
@@ -65,11 +67,13 @@ class CaptionStyle:
     fade_ms: int
     # How the word being said stands out: "color" (its letters light up), "pill" (a rounded
     # box in the highlight colour behind it) or "none".
-    active: str = "color"
+    active: str = "color"  # keyword = one accent held for the entire phrase
     pill_text_color: str = "&H00111111"  # letters on the pill
     line_box: bool = False  # rounded box behind every line (Stories / TikTok text look)
     blur: float = 0.0  # softens the outline and shadow edges
     rise: bool = False  # each caption slides up a few pixels as it appears
+    motion: bool = True
+    adaptive: bool = True
     leading: float = 0.0  # line step as a share of the font size; 0 = by case
 
 
@@ -188,6 +192,7 @@ CAPTION_STYLES: dict[str, CaptionStyle] = {
         max_words=6,
         pop_animation=False,
         fade_ms=120,
+        active="none",
         blur=2.5,
         rise=True,
     ),
@@ -237,8 +242,37 @@ CAPTION_STYLES: dict[str, CaptionStyle] = {
     ),
 }
 
+
+# These are actual libass sizes. Capitals of the four bundled families differ
+# substantially even at the same nominal point size.
+def _look(key: str, base: str, font: str, size: int, **changes: object) -> CaptionStyle:
+    return replace(CAPTION_STYLES[base], key=key, title=key.title(), font_name=font,
+                   font_size=size, bold=font in ("Onest", "Oswald", "Editor Serif", "Inter Display"), **changes)
+
+
+PRO_STYLES = {
+    "premium": _look("premium", "minimal", "Manrope ExtraBold", 92, active="keyword",
+                     max_words=5, rise=True, fade_ms=145, outline_width=2.2, blur=1.4),
+    "viral": _look("viral", "karaoke", "Oswald", 122, max_words=3, max_chars_per_line=14,
+                   outline_width=5, shadow_depth=3, leading=0.68),
+    "podcast": _look("podcast", "clean", "Inter Display", 76, active="none",
+                     max_words=7, fade_ms=110, outline_width=2.6, blur=1.1, leading=1.14),
+    "cinematic": _look("cinematic", "clean", "Editor Serif", 89, active="none",
+                       primary_color="&H00E9F4FF", max_words=7, fade_ms=200, blur=1.6, leading=1.05),
+    "business": _look("business", "clean", "Onest", 97, active="keyword",
+                      max_words=5, rise=True, fade_ms=85, leading=0.92, outline_width=2.8),
+    "vlog": _look("vlog", "pill", "Montserrat ExtraBold", 99, uppercase=False,
+                  max_words=4, max_chars_per_line=17, outline_width=3.5, leading=1.0),
+    "stories": _look("stories", "box", "Onest", 96, active="none", max_words=5,
+                     back_color="&H38171312", leading=1.04, fade_ms=120),
+    "luxury": _look("luxury", "minimal", "Editor Serif", 97, active="keyword",
+                    max_words=4, max_chars_per_line=16, fade_ms=175, leading=1.04, blur=1.25),
+}
+CAPTION_STYLES.update(PRO_STYLES)
+
 # Highlight colour choices for karaoke / word modes (ASS &HAABBGGRR).
 HIGHLIGHT_COLORS: dict[str, tuple[str, str]] = {
+    "gold": ("Oltin", "&H0085D7FF"),
     "yellow": ("Sariq", "&H0000E5FF"),
     "green": ("Yashil", "&H0066FF33"),
     "orange": ("To'q sariq", "&H00008CFF"),
@@ -275,6 +309,13 @@ LANGUAGES: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 
+FONT_CHOICES = {
+    "auto": "", "inter": "Inter Display", "manrope": "Manrope ExtraBold", "onest": "Onest",
+    "oswald": "Oswald", "montserrat": "Montserrat ExtraBold", "serif": "Editor Serif",
+}
+TEXT_SIZES = {"small": .88, "normal": 1., "large": 1.16}
+MOTION = ("auto", "fade", "rise", "pop", "off")
+
 AUDIO_MODES = ("natural", "original", "studio")
 
 
@@ -295,6 +336,11 @@ class EditOptions:
     color: bool = False  # mild contrast / saturation boost
     srt: bool = False  # also send an .srt file
     hook: bool = True  # LLM title on top + ready post caption (needs API_KEYS)
+
+    auto_style: bool = False
+    font: str = "auto"
+    size: str = "normal"
+    motion: str = "auto"
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, sort_keys=True)
@@ -333,6 +379,10 @@ class EditOptions:
             color=bool(self.color),
             srt=bool(self.srt),
             hook=bool(self.hook),
+            auto_style=bool(self.auto_style),
+            font=self.font if self.font in FONT_CHOICES else d.font,
+            size=self.size if self.size in TEXT_SIZES else d.size,
+            motion=self.motion if self.motion in MOTION else d.motion,
         )
 
     @property
@@ -342,7 +392,17 @@ class EditOptions:
     @property
     def caption_style(self) -> CaptionStyle:
         base = CAPTION_STYLES[self.captions]
-        return replace(base, highlight_color=HIGHLIGHT_COLORS[self.highlight][1])
+        family = FONT_CHOICES[self.font] or base.font_name
+        # Match visible capitals across families instead of reusing nominal sizes.
+        cap = cap_height_px(base.font_size, base.font_name) * TEXT_SIZES[self.size]
+        nominal = round(max(26., cap) / cap_height_px(1., family))
+        style = replace(base, highlight_color=HIGHLIGHT_COLORS[self.highlight][1], font_name=family,
+                        font_size=nominal, leading=base.leading if family == base.font_name else 0.,
+                        bold=family in ("Onest", "Oswald", "Editor Serif", "Inter Display"))
+        if self.motion != "auto":
+            style = replace(style, adaptive=False, motion=self.motion != "off", pop_animation=self.motion == "pop",
+                            rise=self.motion == "rise", fade_ms=120 if self.motion in ("fade", "rise") else 0)
+        return style
 
     @property
     def frame_size(self) -> tuple[int, int]:
@@ -401,6 +461,58 @@ PRESETS: dict[str, Preset] = {
         EditOptions(captions="word", cut="tight", zoom=True, fillers=True, position="middle"),
     ),
 }
+
+
+CLASSIC_PRESETS = tuple(PRESETS)
+# cut profile, zoom, fillers, smart cut, colour grade, accent
+_LOOK_DEFAULTS = {
+    "premium":   ("normal", True,  True,  True,  True,  "gold"),
+    "viral":     ("tight",  True,  True,  True,  True,  "yellow"),
+    "podcast":   ("soft",   False, True,  True,  False, "yellow"),
+    "cinematic": ("soft",   False, False, False, True,  "gold"),
+    "business":  ("normal", False, True,  True,  True,  "cyan"),
+    "vlog":      ("normal", True,  True,  True,  True,  "green"),
+    "stories":   ("soft",   False, False, False, False, "yellow"),
+    "luxury":    ("soft",   False, True,  False, True,  "gold"),
+}
+for _key, (_cut, _zoom, _fill, _smart, _color, _accent) in _LOOK_DEFAULTS.items():
+    PRESETS[_key] = Preset(_key, _key.title(), PRO_STYLES[_key].font_name, EditOptions(
+        captions=_key, cut=_cut, zoom=_zoom, fillers=_fill, smart_cut=_smart, color=_color, highlight=_accent,
+    ))
+PRESETS["auto"] = Preset("auto", "Avto", "Nutq va mavzuga mos uslub", replace(
+    PRESETS["premium"].options, auto_style=True,
+))
+
+
+def apply_preset(key: str, current: EditOptions) -> EditOptions:
+    """Keep delivery preferences. Each pro look has its own initial accent."""
+    base = PRESETS[key].options
+    return replace(base, language=current.language, aspect=current.aspect, audio_mode=current.audio_mode,
+                   srt=current.srt, hook=current.hook,
+                   highlight=current.highlight if key in CLASSIC_PRESETS else base.highlight)
+
+
+def choose_style(tokens: list[str], duration: float) -> str:
+    """Inexpensive, deterministic selection from speech already recognised."""
+    words = {w.lower().strip(".,!?;:«»") for w in tokens}
+    if not words:
+        return "cinematic"
+    topics = {
+        "podcast": "podcast podkast intervyu suhbat подкаст интервью сұхбат interview",
+        "business": "biznes savdo daromad marketing mijoz бизнес продажи табыс business sales",
+        "luxury": "luxury hashamat премиум роскошь сәнді",
+        "vlog": "vlog sayohat sayohatga влог путешествие саяхат travel",
+        "stories": "stories story сторис hikoya",
+    }
+    for key, terms in topics.items():
+        if words.intersection(terms.split()):
+            return key
+    if len(tokens) / max(1, duration) >= 2.65:
+        return "viral"
+    if duration >= 65:
+        return "podcast"
+    return "premium"
+
 
 DEFAULT_PRESET_KEY = "reels_dynamic"
 

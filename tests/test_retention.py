@@ -504,12 +504,16 @@ class RouterTests(RetentionTestCase):
             token2 = admin2.answers[0][1]["reply_markup"].inline_keyboard[0][0].callback_data
             answers: list = []
             gate = asyncio.Event()
+            finished = asyncio.Event()
 
             class SlowBot(FakeBot):
                 async def send_message(self, chat_id, text, **kw):  # type: ignore[no-untyped-def]
                     if chat_id != 9:
                         await gate.wait()
-                    return await super().send_message(chat_id, text, **kw)
+                    result = await super().send_message(chat_id, text, **kw)
+                    if chat_id == 9 and "Tayyor" in text:
+                        finished.set()
+                    return result
 
             slow = SlowBot()
 
@@ -526,14 +530,13 @@ class RouterTests(RetentionTestCase):
             await press_cb(press(token2))
             self.assertIn("hali yuborilyapti", answers[-1])
             gate.set()
-            for _ in range(50):
-                await asyncio.sleep(0.01)
-                if any("Tayyor" in c[1] for c in slow.sent):
-                    break
+            await asyncio.wait_for(finished.wait(), 3.)
+            finished.clear()
             self.assertEqual(sorted(c[0] for c in slow.sent if c[0] != 9), [1, 2])
             await press_cb(press(token2))  # the kept second one can go now
             self.assertEqual(answers[-1], "Yuborilyapti…")
-            await asyncio.sleep(0.05)
+            await asyncio.wait_for(finished.wait(), 3.)
+            self.assertEqual(sorted(c[0] for c in slow.sent if c[0] != 9), [1, 1, 2, 2])
             await db.close()
 
         run(go())

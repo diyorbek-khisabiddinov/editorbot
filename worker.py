@@ -237,7 +237,10 @@ class JobWorker:
         job_dir: Path = self.settings.tmp_dir / f"job_{job.id}"
         options = EditOptions.from_json(job.options_json) if job.options_json else get_preset(job.style).options
         lang = norm_lang(await self.db.get_ui_lang(job.user_id))
+        preview = job.style == "preview"
         summary = html.escape(describe_options(options, lang))
+        if preview:
+            summary = f"{t(lang, 'clip.title')} · {summary}"
         logger.info(
             "Starting job_id=%d user_id=%d options=%s duration=%.1fs",
             job.id, job.user_id, options.to_json(), job.duration_sec,
@@ -265,6 +268,10 @@ class JobWorker:
             input_path = job_dir / "input.mp4"
             await self._download(job, input_path)
 
+            if preview:
+                input_path = await asyncio.wait_for(
+                    self.editor.preview_source(input_path, job_dir), timeout=self.settings.timeout_for(job.duration_sec)
+                )
             result = await self.editor.process_video(
                 job_id=job.id,
                 input_path=input_path,
@@ -274,6 +281,17 @@ class JobWorker:
                 caption_plan=CaptionPlan.from_json(job.caption_plan_json) if job.caption_plan_json else None,
             )
 
+            if preview:
+                lines = [summary, t(lang, "clip.again")]
+                lines.extend(html.escape(t(lang, note) if has(note) else note) for note in result.notes)
+                await progress("send", 0.)
+                await self._send_video(job, dict(
+                    chat_id=job.chat_id, caption="\n".join(lines), parse_mode="HTML", supports_streaming=True,
+                    width=result.width, height=result.height, duration=round(result.edited_duration_sec),
+                ), result.output_path)
+                await self.db.mark_done(job.id)
+                await self._safe_edit_status(job, t(lang, "clip.title"))
+                return
             saved = result.original_duration_sec - result.edited_duration_sec
             lines = [
                 t(lang, "done.title"),

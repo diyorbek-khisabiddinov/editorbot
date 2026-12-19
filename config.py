@@ -104,7 +104,9 @@ class Settings:
     worker_poll_interval_sec: float = 1.5
 
     # Local transcription & FFmpeg tuning
-    whisper_model: str = "small"
+    whisper_model: str = "large-v3-turbo"
+    whisper_model_uz: str = "yuldashev222/whisper-small-uz-v1-ct2"
+    whisper_model_kk: str = "d1nagul00/kazakh-whisper-turbo-ct2"
     whisper_compute_type: str = "int8"
     whisper_threads: int = 4
     whisper_language: str | None = None
@@ -128,8 +130,9 @@ class Settings:
 
     # Providers, keys and per-job model chains (see ai_router.py and .env.example)
     ai: AiSettings = field(default_factory=AiSettings)
+    ai_full_review: bool = True
     ai_listen_max_min: float = 20.0  # longest audio sent to the audio-checking model (minutes)
-    ai_listen_window_sec: float = 150.0  # audio per listen request; longer videos are checked in parts
+    ai_listen_window_sec: float = 60.0  # audio per listen request; longer videos are checked in parts
     # Names, brands and terms the speaker uses, spelled as they must appear in subtitles.
     stt_vocabulary: tuple[str, ...] = ()
 
@@ -375,7 +378,9 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         user_max_active_jobs=_parse_int("USER_MAX_ACTIVE_JOBS", 1),
         job_timeout_sec=_parse_int("JOB_TIMEOUT_SEC", 600),
         worker_poll_interval_sec=_parse_float("WORKER_POLL_INTERVAL_SEC", 1.5),
-        whisper_model=os.getenv("WHISPER_MODEL", "small").strip(),
+        whisper_model=os.getenv("WHISPER_MODEL", Settings.whisper_model).strip(),
+        whisper_model_uz=os.getenv("WHISPER_MODEL_UZ", Settings.whisper_model_uz).strip(),
+        whisper_model_kk=os.getenv("WHISPER_MODEL_KK", Settings.whisper_model_kk).strip(),
         whisper_compute_type=os.getenv("WHISPER_COMPUTE_TYPE", "int8").strip(),
         whisper_threads=_parse_int("WHISPER_THREADS", 4),
         whisper_language=whisper_lang,
@@ -392,8 +397,9 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         bot_api_wait_sec=_parse_float("BOT_API_WAIT_SEC", 45.0),
         file_limit_note=limit_note,
         ai=dataclasses.replace(parse_ai_settings(os.environ, key_sources), key_notes=key_notes),
+        ai_full_review=os.getenv("AI_FULL_REVIEW", "1").strip().lower() not in {"0", "false", "no", "off"},
         ai_listen_max_min=float(os.getenv("AI_LISTEN_MAX_MIN", "20").strip() or 20),
-        ai_listen_window_sec=max(30.0, float(os.getenv("AI_LISTEN_WINDOW_SEC", "150").strip() or 150)),
+        ai_listen_window_sec=max(30.0, float(os.getenv("AI_LISTEN_WINDOW_SEC", "60").strip() or 60)),
         stt_vocabulary=tuple(dict.fromkeys(_parse_csv("STT_VOCABULARY")))[:60],
         admin_ids=_parse_int_set("ADMIN_IDS"),
         admin_usernames=frozenset(
