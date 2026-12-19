@@ -68,7 +68,7 @@ class DashboardSync:
         self.lock = asyncio.Lock()
         self.wake = asyncio.Event()
         self.state = "Avtomatik yangilash ulanmagan."
-        self.last_sent = 0.0
+        self.last_sent: float | None = None  # monotonic time of the last upload; None = never
         self.previous = None
         self.credentials: tuple[int, str, str] | None = None
 
@@ -118,7 +118,7 @@ class DashboardSync:
             except Exception:
                 return "Ulab bo‘lmadi. Internetni tekshirib, yangi kod bilan urinib ko‘ring."
             self.previous = None
-            self.last_sent = 0.0
+            self.last_sent = None
             self.state = "Ulandi. Bot bo‘shashi bilan statistika yuboriladi."
             self.wake.set()
             return self.state + f"\n{SITE}\nHolat: /dashboard status · To‘xtatish: /dashboard off"
@@ -132,7 +132,9 @@ class DashboardSync:
 
         path = self.db.db_path
         version = (modified(path), modified(Path(str(path) + "-wal")))
-        if version == self.previous and time.monotonic() - self.last_sent < SYNC_HEARTBEAT:
+        # time.monotonic() starts near 0 after the PC boots, so "never sent" is None, not 0.
+        recent = self.last_sent is not None and time.monotonic() - self.last_sent < SYNC_HEARTBEAT
+        if version == self.previous and recent:
             return "unchanged"
         try:
             raw = export_report(path, defer=self.busy)
