@@ -37,7 +37,7 @@ from typing import Any, NamedTuple
 from config import Settings
 from ai_router import AiRouter, cache_key, fit_language
 from ai_tasks import GAP_TEXT, EditPlan, edit_transcript, listen_windows, transcribe_via_api
-from render_check import LayoutError, RenderError, Samples, check_streams, inspect_frames
+from render_check import FaceOverlapError, LayoutError, RenderError, Samples, check_streams, inspect_frames
 from styles import CaptionStyle, CutProfile, EditOptions, PRO_STYLES, apply_preset, choose_style
 from textfit import cap_height_px, fit_font_size, text_width_px, supported_font
 
@@ -1338,7 +1338,7 @@ def write_ass_subtitles(
     emphasis: set[str] | None = None,
     bright: list[tuple[float, float]] | None = None,
 ) -> list[tuple[float, float]]:
-    """Return intervals that require a separate caption strip.
+    """Return the intervals where text had to sit near the face (a close-up with no clear place).
 
     Write an ASS file: karaoke word highlight (colour or pill), single-word pop, or phrases.
 
@@ -1425,27 +1425,46 @@ def write_ass_subtitles(
             needed = (len(lines) - 1) * step + cap_height_px(1, style.font_name) + .7
             size = min(size, int((max_block - 14 * style.rise) / needed))
             size = max(1, size)
+
+            def measure(sz: int) -> tuple[list[float], float, float, float]:
+                centres = _line_centres(len(lines), sz, style, lay)
+                cap_px = cap_height_px(sz, style.font_name)
+                margin = max(sz * .35, 18)
+                top_px = centres[0] - cap_px / 2 - margin
+                return centres, cap_px, top_px, centres[-1] + cap_px / 2 + margin + (14 if style.rise else 0) - top_px
+
+            # A close-up leaves no clear strip near the usual place: try a little smaller,
+            # then a little lower (the chest), then anywhere clear, and only then sit low
+            # over the chin. Never shrink the picture.
+            low = hi if picture else max(hi, height * (.80 if tall else .94))
+            near = not picture and position == "bottom"
+            dest = None
+            close_up = False
+            for nearby, limit, scale in ((near, hi, 1.), (near, hi, .86), (near, low, 1.), (near, low, .86),
+                                         (False, hi, 1.), (False, hi, .86), (False, low, .74)):
+                sz = max(1, round(size * scale))
+                ys, cap, top, block = measure(sz)
+                last = previous[1] - block if previous and cue.start - previous[0] < .8 else None
+                if picture:
+                    top_target = hi - block if position == "top" else lo
+                    last = None
+                else:
+                    top_target = top
+                floor = max(lo, top_target - height * .12) if nearby else lo
+                dest = _free_top(top_target, block, cue.start, cue.end, avoid or [], floor, limit, last)
+                if dest is not None:
+                    break
+            if dest is None:
+                close_up = True
+                dest = max(lo, low - block)
+                conflicts.append((cue.start, cue.end))
+            size = sz
             fs = f"\\fs{size}" if size != style.font_size else ""
-            high_key = any(a < cue.end and b > cue.start for a, b in (bright or ()))
+            high_key = close_up or any(a < cue.end and b > cue.start for a, b in (bright or ()))
             contrast = ""
             if high_key and not style.line_box:
                 contrast = f"\\3a&H10&\\bord{max(4., style.outline_width):g}\\shad3"
             reset = fs + blur + contrast
-            ys = _line_centres(len(lines), size, style, lay)
-            cap = cap_height_px(size, style.font_name)
-            margin = max(size * .35, 18)
-            top = ys[0] - cap / 2 - margin
-            block = ys[-1] + cap / 2 + margin + (14 if style.rise else 0) - top
-            last = previous[1] - block if previous and cue.start - previous[0] < .8 else None
-            if picture:
-                top_target = hi - block if position == "top" else lo
-                last = None
-            else:
-                top_target = top
-            dest = _free_top(top_target, block, cue.start, cue.end, avoid or [], lo, hi, last)
-            if dest is None:
-                conflicts.append((cue.start, cue.end))
-                continue
             ys = [y + dest - top for y in ys]
             previous = (cue.end, dest + block)
             if title and cue.start < title_end:
@@ -1502,17 +1521,29 @@ def write_ass_subtitles(
         if any(p.start < title_end for p in pictures):
             lay = replace(lay, title_top=picture_inset)
             safe_hi = height - picture_inset
-        out += _title_events(title, width, lay, title_end, style, occupied, safe_hi)
+        # In a close-up the hook may cover the forehead and hair, never the eyes or below.
+        captions_only = occupied[len(avoid or ()):] + [
+            (z[0], z[1], z[2] + .3 * (z[3] - z[2]), z[3]) for z in (avoid or ()) if not isinstance(z, _PictureZone)
+        ] + [z for z in (avoid or ()) if isinstance(z, _PictureZone)]
+        events, near_face = _title_events(title, width, lay, title_end, style, occupied, safe_hi, captions_only)
+        out += events
+        if near_face:
+            conflicts.append((0., title_end))
     path.write_text("".join(out), encoding="utf-8")
     return conflicts
 
 
 def _title_events(title: str, width: int, lay: CaptionLayout, duration: float, style: CaptionStyle,
-                  occupied: list[FaceZone], safe_hi: float) -> list[str]:
-    """A hook is optional. Drop it before sacrificing the speaker or the subtitles."""
+                  occupied: list[FaceZone], safe_hi: float,
+                  captions: list[FaceZone] | None = None) -> tuple[list[str], bool]:
+    """The hook stays clear of the face and the subtitles.
+
+    In a close-up with no clear place it may sit at the top, over the forehead and hair
+    (never over the subtitles); the second value says so. Without a place it is dropped.
+    """
     tokens = title.split()
     if not tokens:
-        return []
+        return [], False
     pro = style.key in PRO_STYLES
     font = supported_font(style.font_name if pro else TITLE_FONT, title)
     base = (106 if style.key in ("viral", "luxury", "business") else 96) if pro else TITLE_FONT_SIZE
@@ -1522,11 +1553,15 @@ def _title_events(title: str, width: int, lay: CaptionLayout, duration: float, s
     size = fit_font_size(texts, base, room * .97, min_scale=.01, font=font)
     cap = cap_height_px(size, font)
     if cap < 20:
-        return []
+        return [], False
     step = cap + size * .61
     top = _free_top(lay.title_top, step * len(texts), 0, duration, occupied, lay.title_top, safe_hi)
+    near_face = False
+    if top is None and captions is not None:
+        top = _free_top(lay.title_top, step * len(texts), 0, duration, captions, lay.title_top, safe_hi)
+        near_face = top is not None
     if top is None:
-        return []
+        return [], False
     cx = width / 2
     box, ink = TITLE_BOX_COLOR, TITLE_TEXT_COLOR
     if pro:
@@ -1550,7 +1585,7 @@ def _title_events(title: str, width: int, lay: CaptionLayout, duration: float, s
             tags += "\\bord3\\shad2\\blur1.6\\3a&H42&"
         events.append(_dialogue(0, duration, "{" + tags + anim + "}" + _escape_ass_text(text),
                                 style="Title", layer=3))
-    return events
+    return events, near_face
 
 
 def write_srt(cues: list[SubtitleCue], path: Path) -> None:
@@ -2832,7 +2867,7 @@ def _review_faces(frame: Any) -> list[FaceSample]:
         pixels[:h, :w] = frame[:, :, None]
         return _detect_faces_in_frames(pixels.tobytes(), w, h, 1)
     except Exception as exc:
-        raise LayoutError("Cannot verify face clearance") from exc
+        raise FaceOverlapError("Cannot verify face clearance") from exc
 
 
 def build_filtergraph(
@@ -3532,9 +3567,11 @@ class VideoEditor:
             track = await detect_face_track(input_path, probe, self.settings.ffmpeg_bin, lights)
             if probe.width and probe.height:
                 pieces = frame_pieces(pieces, track, lights, probe, *options.frame_size)
-            # A detector failure is different from a successful scan without faces.
+            # A detector failure is different from a successful scan without faces: keep the
+            # full frame and the usual text place, just without the punch-in that could hide a face.
             if not lights and not track and (title or (words and style.mode != "none")):
-                pieces = [replace(piece, matte=True, zoom=False) for piece in pieces]
+                logger.warning("job_id=%d face detection unavailable; captions use the default place", job_id)
+                pieces = [replace(piece, zoom=False) for piece in pieces]
 
         plan = CaptionPlan(
             selected_style=selected_style,
@@ -3572,6 +3609,7 @@ class VideoEditor:
 
         # Reuse the source, timed speech and cuts. Never transcribe the upload twice
         # or render on top of the already compressed, captioned first attempt.
+        check_faces = True
         for retry in range(2):
             render_progress = repair_progress if retry else progress
             # Captions are written after face tracking, so they can step off the speaker's face.
@@ -3583,22 +3621,16 @@ class VideoEditor:
                 for piece in pieces:
                     times.append((t, t + piece.end - piece.start))
                     t = times[-1][1]
-                for attempt in range(3):
-                    conflicts = write_ass_subtitles(
-                        cues, style, job_dir / ass_name, width=w, height=h, position=options.position,
-                        title=title, title_duration=min(3.2, edited_duration), emphasis=emphasis,
-                        avoid=face_zones(pieces, probe, w, h),
-                        bright=[span for span, p in zip(times, pieces) if p.bright and not p.matte],
-                    )
-                    if not conflicts:
-                        break
-                    # Only letterbox shots with no legal text position. A cross-cut caption
-                    # can connect two incompatible layouts, so the final pass reserves all.
-                    pieces = [replace(p, zoom=False, matte=True) if attempt or any(
-                        a < end and b > start for a, b in conflicts) else p
-                        for p, (start, end) in zip(pieces, times)]
-                else:
-                    raise RuntimeError("Caption exceeds the reserved text strip")
+                # A close face moves the text lower or makes it smaller; it never letterboxes.
+                near_face = write_ass_subtitles(
+                    cues, style, job_dir / ass_name, width=w, height=h, position=options.position,
+                    title=title, title_duration=min(3.2, edited_duration), emphasis=emphasis,
+                    avoid=face_zones(pieces, probe, w, h),
+                    bright=[span for span, p in zip(times, pieces) if p.bright and not p.matte],
+                )
+                if near_face:
+                    # Placed over the chin or forehead on purpose: don't re-render to "fix" it.
+                    check_faces = False
             output_path, render_notes = await self._render(
                 job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
                 options=options, ass_name=ass_name, duration=edited_duration,
@@ -3609,14 +3641,18 @@ class VideoEditor:
             try:
                 if "note.no_burned_captions" in render_notes:
                     raise LayoutError("Requested captions missing from render")
-                w, h = await self._verify_render(output_path, probe, pieces, options, ass_name, edited_duration)
+                w, h = await self._verify_render(output_path, probe, pieces, options, ass_name, edited_duration,
+                                                 check_faces=check_faces)
                 break
             except RenderError as exc:
                 logger.warning("job_id=%d output check %d failed: %s", job_id, retry + 1, exc)
                 if retry:
                     raise
                 layout = isinstance(exc, LayoutError)
-                pieces = [replace(p, zoom=False, matte=p.matte or (layout and not probe.note_crop))
+                # Text near a face: smaller and lower on the full frame, then accept it.
+                face = isinstance(exc, FaceOverlapError)
+                check_faces = not face
+                pieces = [replace(p, zoom=False, matte=p.matte or (layout and not face and not probe.note_crop))
                           for p in pieces]
                 options = replace(options, zoom=False, color=False)
                 if layout:
@@ -3650,7 +3686,7 @@ class VideoEditor:
 
     async def _verify_render(
         self, path: Path, probe: VideoProbe, pieces: list[Piece], options: EditOptions,
-        ass_name: str | None, duration: float,
+        ass_name: str | None, duration: float, check_faces: bool = True,
     ) -> tuple[int, int]:
         if not path.is_file() or not 0 < path.stat().st_size <= self.settings.max_output_mb * 1024 * 1024:
             raise RenderError("Empty, missing or oversized output")
@@ -3668,7 +3704,7 @@ class VideoEditor:
             samples.diameter = _note_diameter(w, h, bool(subtitles)) * 360 / w
         elif subtitles and all(p.matte for p in pieces):
             samples.protected_height = _picture_height(w, h, False) * 360 / w
-        elif subtitles:
+        elif subtitles and check_faces:
             samples.faces = _review_faces
         await inspect_frames(path.resolve(), self.settings.ffmpeg_bin, (w, h), probe.has_audio,
                              subtitles, samples, self.settings.ffmpeg_threads)

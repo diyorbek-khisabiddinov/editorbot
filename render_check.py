@@ -18,6 +18,14 @@ class LayoutError(RenderError):
     """A retry should also change framing and typography."""
 
 
+class FaceOverlapError(LayoutError):
+    """Text touches the speaker's face, or faces can't be checked on this PC.
+
+    The retry makes the text smaller and lower but keeps the full frame: shrinking
+    the picture into a box looks worse than a caption near the chin.
+    """
+
+
 def check_streams(info: dict[str, Any], size: tuple[int, int], duration: float,
                   audio: bool, fps: float) -> tuple[int, int]:
     streams = {s.get("codec_type"): s for s in info.get("streams", [])}
@@ -106,7 +114,7 @@ class Samples:
             for _, cx, cy, fh, fw, _ in self.faces(frame):
                 if np.count_nonzero((np.abs(xs / w - cx) < fw * .48) &
                                     (np.abs(ys / h - cy) < fh * .48)) >= 8:
-                    raise LayoutError("Rendered text overlaps a face")
+                    raise FaceOverlapError("Rendered text overlaps a face")
         # Compare contrasts, not exact colours: lossy compression, antialiasing
         # and the underlying picture all affect semi-transparent glyph edges.
         ink = guide[mask]
