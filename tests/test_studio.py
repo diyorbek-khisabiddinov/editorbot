@@ -154,7 +154,8 @@ class LayoutTests(unittest.TestCase):
                         missing = write_ass_subtitles(
                             cues, style, path, title="Test", height=1080, avoid=[(0, 2, 0, 724)]
                         )
-                        self.assertEqual(missing, [], (key, font, motion))
+                        # Every caption is placed; only the hook may sit over the forehead.
+                        self.assertTrue(all(span == (0., 3.2) for span in missing), (key, font, motion))
                         ass = path.read_text(encoding="utf-8")
                         if motion == "off":
                             self.assertNotRegex(ass, r"\\(?:move|t|fad)\(")
@@ -183,36 +184,64 @@ class LayoutTests(unittest.TestCase):
                             y = int(re.search(r"\\(?:pos|move)\(\d+,(\d+)", row)[1])
                             self.assertLess(y, zones[0][2])  # top now has its own reserved space
 
-    def test_matte_preserves_all_captions(self):
+    def _finish(self, tmp: str, face_h: float, cy: float, verify=None):
+        ed = VideoEditor(CFG, AsyncMock())
+        plan = CaptionPlan(
+            spread_words("Главная ошибка начинающих стартаперов это спешка", 0, 2),
+            [Piece(0, 2, center=(0.5, cy), face_h=face_h)],
+            2, 0, 0, None, "Sarlavha", None, None,
+        )
+        verify = verify or AsyncMock(return_value=(1080, 1920))
+        with (patch.object(ed, "_render", AsyncMock(return_value=(Path("out"), []))) as render,
+              patch.object(ed, "_verify_render", verify)):
+            asyncio.run(ed._finish_edit(
+                job_id=1, input_path=Path("in"), job_dir=Path(tmp), probe=VideoProbe(2, 1080, 1920, True),
+                options=PRESETS["premium"].options, plan=plan, notes=[], progress=None,
+            ))
+        ass = (Path(tmp) / "captions.ass").read_text(encoding="utf-8")
+        ys = [int(m) for m in re.findall(r"Dialogue: 1,[^\n]*?\\(?:pos|move)\(\d+,(\d+)", ass)]
+        return render, ass, ys
+
+    def test_close_face_keeps_the_full_frame(self):
+        # A face filling the frame used to shrink the whole video into a small box.
         with tempfile.TemporaryDirectory() as tmp:
-            ed = VideoEditor(CFG, AsyncMock())
-            plan = CaptionPlan(
-                spread_words("Yuz ochiq qoladi", 0, 2),
-                [Piece(0, 2, center=(0.5, 0.5), face_h=0.8)],
-                2,
-                0,
-                0,
-                None,
-                "Sarlavha",
-                None,
-                None,
-            )
-            with (patch.object(ed, "_render", AsyncMock(return_value=(Path("out"), []))) as render,
-                  patch.object(ed, "_verify_render", AsyncMock(return_value=(1080, 1920)))):
-                asyncio.run(
-                    ed._finish_edit(
-                        job_id=1,
-                        input_path=Path("in"),
-                        job_dir=Path(tmp),
-                        probe=VideoProbe(2, 1080, 1920, True),
-                        options=PRESETS["premium"].options,
-                        plan=plan,
-                        notes=[],
-                        progress=None,
-                    )
-                )
-            self.assertTrue(render.await_args.kwargs["pieces"][0].matte)
-            self.assertIn("qoladi", (Path(tmp) / "captions.ass").read_text(encoding="utf-8"))
+            render, ass, ys = self._finish(tmp, face_h=0.8, cy=0.5)
+            self.assertFalse(any(p.matte for p in render.await_args.kwargs["pieces"]))
+            self.assertIn("спешка", ass)
+            self.assertTrue(ys)
+            # Low, over the chin, but above the app's bottom bar.
+            self.assertTrue(all(1920 * .6 < y < 1920 * .80 for y in ys), ys)
+            # The hook stays, at the top, and the text is known to sit near the face.
+            self.assertIn("Sarlavha", ass)
+
+    def test_near_face_puts_captions_on_the_chest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            render, _, ys = self._finish(tmp, face_h=0.36, cy=0.36)
+            piece = render.await_args.kwargs["pieces"][0]
+            self.assertFalse(piece.matte)
+            zones = face_zones([replace(piece, zoom=False)], VideoProbe(2, 1080, 1920, True), 1080, 1920)
+            chin = max(z[3] for z in zones)
+            self.assertTrue(ys)
+            self.assertTrue(all(chin < y < 1920 * .80 for y in ys), (chin, ys))
+
+    def test_close_up_is_not_rendered_twice_for_face_clearance(self):
+        verify = AsyncMock(return_value=(1080, 1920))
+        with tempfile.TemporaryDirectory() as tmp:
+            render, _, _ = self._finish(tmp, face_h=0.8, cy=0.5, verify=verify)
+        self.assertEqual(render.await_count, 1)
+        self.assertFalse(verify.await_args.kwargs["check_faces"])
+
+    def test_text_on_a_face_is_retried_smaller_not_letterboxed(self):
+        from render_check import FaceOverlapError
+
+        verify = AsyncMock(side_effect=[FaceOverlapError("Rendered text overlaps a face"), (1080, 1920)])
+        with tempfile.TemporaryDirectory() as tmp:
+            render, _, _ = self._finish(tmp, face_h=0.22, cy=0.3, verify=verify)
+            self.assertEqual(render.await_count, 2)
+            self.assertFalse(any(p.matte for p in render.await_args.kwargs["pieces"]))
+            self.assertEqual(render.await_args.kwargs["options"].size, "small")
+            self.assertTrue(verify.await_args_list[0].kwargs["check_faces"])
+            self.assertFalse(verify.await_args_list[1].kwargs["check_faces"])
 
     @unittest.skipUnless(shutil.which(CFG.ffmpeg_bin), "FFmpeg required")
     def test_yunet_detects_two_people_on_the_same_frame(self):
