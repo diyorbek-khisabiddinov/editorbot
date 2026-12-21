@@ -52,6 +52,12 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "✅ Thanks! Subscription confirmed. You can send a video now.",
     ),
     # --- /start -------------------------------------------------------------
+    "edits.free_day": (
+        "kuniga {daily} ta bepul video (har kuni 00:00 da, {zone}; ishlatilmasa yig'ilmaydi)",
+        "{daily} бесплатное видео в день (каждый день в 00:00, {zone}; не накапливается)",
+        "күніне {daily} тегін бейне (күн сайын 00:00-де, {zone}; жиналмайды)",
+        "{daily} free video a day (every day at 00:00, {zone}; unused ones don't add up)",
+    ),
     "edits.limits": (
         "1 soatda {hourly} ta, 24 soatda ko‘pi bilan {daily} ta video",
         "{hourly} видео в час, до {daily} за 24 часа",
@@ -540,6 +546,16 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "🚫 Можно создавать {limit} видео в час. Следующее можно отправить через {wait} мин.",
         "🚫 Сағатына {limit} бейне жасауға болады. Келесісін {wait} минуттан соң жіберіңіз.",
         "🚫 You can create {limit} video per hour. You can send the next one in {wait} min.",
+    ),
+    "rej.free_day": (
+        "🚫 Bugungi bepul video ({limit} ta) ishlatildi. Keyingisi {hours} soat {minutes} daqiqadan keyin "
+        "beriladi (00:00, {zone}).",
+        "🚫 Бесплатное видео на сегодня ({limit}) уже использовано. Следующее будет через {hours} ч "
+        "{minutes} мин (в 00:00, {zone}).",
+        "🚫 Бүгінгі тегін бейне ({limit}) пайдаланылды. Келесісі {hours} сағ {minutes} минуттан кейін "
+        "беріледі (00:00, {zone}).",
+        "🚫 Today's free video ({limit}) is used. The next one comes in {hours} h {minutes} min "
+        "(at 00:00, {zone}).",
     ),
     "rej.daily": (
         "🚫 24 soatda ko‘pi bilan {limit} ta video ishlash mumkin. {hours} soat {minutes} daqiqadan keyin qayta urinib ko‘ring.",

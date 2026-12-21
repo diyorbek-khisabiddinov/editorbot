@@ -12,6 +12,13 @@ import aiosqlite
 logger = logging.getLogger(__name__)
 
 VALID_STATUSES = ("pending", "processing", "done", "failed")
+
+
+def local_day_start(now: float, utc_offset_hours: float) -> float:
+    """Unix time of 00:00 today on a UTC+offset clock (the free-video day)."""
+    shift = utc_offset_hours * 3600.0
+    local = now + shift
+    return local - (local % 86400.0) - shift
 # A job still 'processing' after this many bot restarts is the reason for the restarts.
 MAX_JOB_ATTEMPTS = 2
 CAPTION_TTL_SEC = 7 * 86400
@@ -443,11 +450,15 @@ class JobDatabase:
         unlimited: bool = False,
         preview: bool = False,
         skip_rate_limits: bool = False,
+        day_start: float | None = None,
     ) -> EnqueueCheck:
         """Check rolling edit limits and queue capacity for every user.
 
         Jobs that used a bought video (paid = 1) do not take free hourly/daily slots.
         skip_rate_limits: only the active-job and queue checks (for a video paid with Stars).
+        day_start: count the daily limit per calendar day from this moment (00:00 today), so an
+        unused free video never piles up; without it the daily limit is a rolling 24 hours.
+        user_hourly_limit 0 = no hourly limit.
         """
         conn = self._require_conn()
         now = time.time()
@@ -456,16 +467,21 @@ class JobDatabase:
         async with conn.execute(
             "SELECT created_at FROM jobs WHERE user_id = ? AND created_at > ? AND status != 'failed' "
             "AND paid = 0 AND (style = 'preview') = ? ORDER BY created_at DESC LIMIT ?;",
-            (user_id, now - 86400, int(preview), max(user_hourly_limit, user_daily_limit)),
+            (user_id, now - 86400 if day_start is None else min(day_start, now - 3600), int(preview),
+             max(user_hourly_limit, user_daily_limit, 1)),
         ) as cur:
             recent = [float(row["created_at"]) async for row in cur]
 
         hourly_for_user = sum(created > now - 3600 for created in recent)
         hourly_wait = 0.0
         daily_wait = 0.0
-        if hourly_for_user >= user_hourly_limit:
+        if user_hourly_limit > 0 and hourly_for_user >= user_hourly_limit:
             hourly_wait = recent[user_hourly_limit - 1] + 3600 - now
-        if len(recent) >= user_daily_limit:
+        if day_start is not None:
+            today = sum(created >= day_start for created in recent)
+            if today >= user_daily_limit:
+                daily_wait = day_start + 86400 - now
+        elif user_daily_limit > 0 and len(recent) >= user_daily_limit:
             daily_wait = recent[user_daily_limit - 1] + 86400 - now
         # Both slots must be free before the user can submit the next edit.
         if not unlimited and not skip_rate_limits and (hourly_wait > 0 or daily_wait > 0):

@@ -240,6 +240,50 @@ class DatabaseTests(DbCase):
         run(go())
 
 
+class FreeDayTests(DbCase):
+    """One free video per calendar day (UTC+5 by default); an unused one does not pile up."""
+
+    def test_day_start_and_labels(self) -> None:
+        from bot import utc_label
+        from config import _utc_offset
+        from db import local_day_start
+
+        # 2026-12-21 18:59 UTC is 23:59 in Almaty; 19:00 UTC is already the next day there.
+        before = time.mktime((2026, 12, 21, 18, 59, 0, 0, 0, 0)) - time.timezone
+        self.assertEqual(local_day_start(before, 5) + 86400 - before, 60)
+        self.assertEqual(local_day_start(before + 60, 5), before + 60)
+        self.assertEqual((utc_label(5), utc_label(-3.5), utc_label(0)), ("UTC+5", "UTC-3:30", "UTC+0"))
+        self.assertEqual((_utc_offset("UTC+6", 5), _utc_offset("-2", 5), _utc_offset("x", 5),
+                          _utc_offset("20", 5), _utc_offset(None, 5)), (6, -2, 5, 5, 5))
+
+    def test_one_free_video_per_calendar_day(self) -> None:
+        async def go() -> None:
+            from unittest.mock import patch
+
+            from db import local_day_start
+
+            db = await self.open()
+            limits = dict(max_queue_size=30, user_max_active_jobs=5, user_hourly_limit=0, user_daily_limit=1)
+            midnight = local_day_start(time.time(), 5) - 2 * 86400
+            try:
+                async def check(at: float, **kw):  # type: ignore[no-untyped-def]
+                    with patch("db.time.time", return_value=at):
+                        return await db.check_enqueue_allowed(5, day_start=local_day_start(at, 5), **limits, **kw)
+
+                # Nothing used for days: still only one today.
+                with patch("db.time.time", return_value=midnight + 23 * 3600):
+                    await self.job(db)
+                c = await check(midnight + 23 * 3600 + 60)
+                self.assertEqual((c.reason, round(c.retry_after_sec)), ("daily_limit", 3600 - 60))
+                # Right after midnight a new one, though the last edit was minutes ago.
+                self.assertTrue((await check(midnight + 86400 + 1)).allowed)
+                self.assertTrue((await check(midnight + 86400 + 1, skip_rate_limits=True)).allowed)
+            finally:
+                await db.close()
+
+        run(go())
+
+
 class RouterTests(DbCase):
     def setUp(self) -> None:
         super().setUp()

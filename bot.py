@@ -32,7 +32,7 @@ from aiogram.types import (
 
 from config import Settings, load_settings, setup_logging
 from dashboard import DashboardSync, dashboard_router
-from db import CAPTION_TTL_SEC, EnqueueCheck, JobDatabase
+from db import CAPTION_TTL_SEC, EnqueueCheck, JobDatabase, local_day_start
 from editor import PREVIEW_SEC, CaptionPlan, VideoEditor, cleanup_stale_tmp, probe_audio_filters
 from i18n import (
     LANG_NAMES,
@@ -304,10 +304,18 @@ def _format_rejection(check: EnqueueCheck, settings: Settings, lang: str) -> str
         return t(lang, "rej.hourly", limit=settings.user_hourly_limit, wait=minutes)
     if check.reason == "daily_limit":
         hours, minutes = divmod(math.ceil(check.retry_after_sec / 60), 60)
-        return t(lang, "rej.daily", limit=settings.user_daily_limit, hours=hours, minutes=minutes)
+        return t(lang, "rej.free_day", limit=settings.user_daily_limit, hours=hours, minutes=minutes,
+                 zone=utc_label(settings.free_day_utc_offset))
     if check.reason == "queue_full":
         return t(lang, "rej.queue_full")
     return t(lang, "rej.other")
+
+
+def utc_label(offset: float) -> str:
+    """5 -> "UTC+5", -3.5 -> "UTC-3:30"."""
+    sign = "-" if offset < 0 else "+"
+    hours, rest = divmod(abs(offset), 1)
+    return f"UTC{sign}{int(hours)}" + (f":{round(rest * 60):02d}" if rest else "")
 
 
 def subscription_keyboard(link: str, lang: str) -> InlineKeyboardMarkup:
@@ -568,6 +576,7 @@ def create_router(
                 user_daily_limit=settings.user_daily_limit * factor,
                 preview=preview,
                 skip_rate_limits=skip_rate_limits,
+                day_start=local_day_start(time.time(), settings.free_day_utc_offset),
             )
 
         check = await check_now()
@@ -633,7 +642,8 @@ def create_router(
         if await _unlimited_edits(user):
             limits = t(lang, "edits.unlimited")
         else:
-            limits = t(lang, "edits.limits", hourly=settings.user_hourly_limit, daily=settings.user_daily_limit)
+            limits = t(lang, "edits.free_day", daily=settings.user_daily_limit,
+                       zone=utc_label(settings.free_day_utc_offset))
         text = t(
             lang,
             "start",

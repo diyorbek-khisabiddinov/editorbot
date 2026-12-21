@@ -43,7 +43,7 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 3. **Try on my video** renders up to ten seconds starting near the first speech detected in
    the opening two minutes. The preview uses the current settings, queues like a regular edit
    and leaves the panel open. Auto may choose another style based on the entire recording.
-   Previews have separate hourly and daily allowances, each scaled by the number of ten-second
+   Previews have a separate daily allowance, scaled by the number of ten-second
    clips in the maximum video duration. They do not use edit slots or earn referral rewards.
 4. Tap **Start** to edit or **Save** in `/settings`. **Adjust → Text and subtitles** controls the
    caption style, position, font, size, animation and accent. Manual text and edit choices
@@ -194,8 +194,10 @@ messages are counted from the update that added this. Events older than 6 months
 - Rotation-aware (iPhone portrait), blurred backdrop for landscape input.
 - Bitrate capped to stay under Telegram's 50 MB bot upload limit; an output that still comes out too big is
   re-encoded once to fit. A failed render is retried once in a lighter mode (no zoom, no colour).
-- Only @khissab has unlimited edits. Everyone else, including other admins, can queue one edit
-  per rolling hour and two per rolling 24 hours. The global queue capacity applies to everyone.
+- Only @khissab has unlimited edits. Everyone else, including other admins, gets one free edit
+  per calendar day: it comes at 00:00 (`FREE_DAY_UTC_OFFSET`, default UTC+5, Kazakhstan) and does
+  not pile up when unused. More edits come from video packs bought with Telegram Stars (`/buy`).
+  The global queue capacity applies to everyone.
   Failed and cancelled jobs free their slots. The bot shows how long to wait before the next edit.
 - Persistent SQLite queue with one sequential worker, rate limits and crash recovery; a video that kills the
   bot twice (for example, out of memory) is dropped with a message to the user instead of looping forever.

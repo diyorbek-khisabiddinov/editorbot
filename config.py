@@ -99,8 +99,12 @@ class Settings:
     max_output_mb: int = 48
     max_queue_size: int = 25
     user_max_active_jobs: int = 1
-    user_hourly_limit: int = 1
-    user_daily_limit: int = 2
+    # Free edits: one video per calendar day (it does not pile up when unused). The day starts
+    # at 00:00 on the FREE_DAY_UTC_OFFSET clock (default UTC+5: Almaty / all of Kazakhstan).
+    # 0 = no hourly limit. More than that comes from video packs bought with Stars (payments.py).
+    user_hourly_limit: int = 0
+    user_daily_limit: int = 1
+    free_day_utc_offset: float = 5.0
     job_timeout_sec: int = 600
     worker_poll_interval_sec: float = 1.5
 
@@ -325,6 +329,16 @@ def _keys_from_env_file(env_file: str | Path) -> tuple[dict[str, str], list[str]
     return sources, notes
 
 
+def _utc_offset(raw: str | None, default: float) -> float:
+    """"5", "+5", "UTC+5", "-3.5" -> hours; anything else (or out of range) -> default."""
+    text = (raw or "").strip().upper().replace("UTC", "").replace("GMT", "")
+    try:
+        value = float(text.replace("+", "")) if text else default
+    except ValueError:
+        return default
+    return value if -12 <= value <= 14 else default
+
+
 def load_settings(env_file: str | Path | None = ".env", require_token: bool = True) -> Settings:
     """Load settings from `.env` and environment variables."""
     key_sources: dict[str, str] = {}
@@ -421,6 +435,7 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         links=parse_link_settings(os.environ),
         retention=parse_retention_settings(os.environ),
         payments=parse_payment_settings(os.environ),
+        free_day_utc_offset=_utc_offset(os.getenv("FREE_DAY_UTC_OFFSET"), 5.0),
     )
 
 

@@ -116,7 +116,8 @@ class SubtitleFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.click(render)
         self.assertTrue(self.sent[-1].show_alert)
         self.assertEqual((await self.db.get_stats())["pending"], 0)
-        with patch("db.time.time", return_value=self.job.created_at + 3600):
+        # The next calendar day: the free video of the day was used by the first edit.
+        with patch("db.time.time", return_value=self.job.created_at + 86400):
             await asyncio.gather(self.click(render), self.click(render))
         self.assertEqual((await self.db.get_stats())["pending"], 1)
         await self.db.close()
