@@ -43,7 +43,7 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 3. **Try on my video** renders up to ten seconds starting near the first speech detected in
    the opening two minutes. The preview uses the current settings, queues like a regular edit
    and leaves the panel open. Auto may choose another style based on the entire recording.
-   Previews have separate hourly and daily allowances, each scaled by the number of ten-second
+   Previews have a separate daily allowance, scaled by the number of ten-second
    clips in the maximum video duration. They do not use edit slots or earn referral rewards.
 4. Tap **Start** to edit or **Save** in `/settings`. **Adjust → Text and subtitles** controls the
    caption style, position, font, size, animation and accent. Manual text and edit choices
@@ -194,8 +194,10 @@ messages are counted from the update that added this. Events older than 6 months
 - Rotation-aware (iPhone portrait), blurred backdrop for landscape input.
 - Bitrate capped to stay under Telegram's 50 MB bot upload limit; an output that still comes out too big is
   re-encoded once to fit. A failed render is retried once in a lighter mode (no zoom, no colour).
-- Only @khissab has unlimited edits. Everyone else, including other admins, can queue one edit
-  per rolling hour and two per rolling 24 hours. The global queue capacity applies to everyone.
+- Only @khissab has unlimited edits. Everyone else, including other admins, gets one free edit
+  per calendar day: it comes at 00:00 (`FREE_DAY_UTC_OFFSET`, default UTC+5, Kazakhstan) and does
+  not pile up when unused. More edits come from video packs bought with Telegram Stars (`/buy`).
+  The global queue capacity applies to everyone.
   Failed and cancelled jobs free their slots. The bot shows how long to wait before the next edit.
 - Persistent SQLite queue with one sequential worker, rate limits and crash recovery; a video that kills the
   bot twice (for example, out of memory) is dropped with a message to the user instead of looping forever.
@@ -228,6 +230,7 @@ editorbot/
 ├── key_manager.py    # Per-provider API key rotation and shared error types
 ├── net_tls.py        # HTTPS trust: the PC's own certificates (truststore) + CA_BUNDLE
 ├── subscription.py   # Required channel subscription check (REQUIRED_CHANNEL)
+├── payments.py       # Video packs for Telegram Stars (/buy, /payments, /refund)
 ├── updater.py        # /update steps: git fetch/pull, pip, tests, rollback
 ├── update_bot.py     # /update, /restart, /version admin commands and the after-restart report
 ├── setkey_bot.py     # /setkey: admins write keys into .env from Telegram (env_edit.py edits the file)
@@ -360,6 +363,23 @@ trafikni o'z sertifikati bilan qayta imzolayapti va bot AI xizmatlariga ulana ol
   bilan kelganlar, eslatmani o'chirgan va bloklaganlar.
 
 Hammasi `.env` dagi "Bringing people back" bo'limida sozlanadi.
+
+## Video paketlar (Telegram Stars)
+
+`/buy` Telegram Stars bilan video paketlarni sotadi. Telegram botlar ichidagi raqamli xizmatlar
+uchun faqat Stars'ga ruxsat beradi, shuning uchun BotFather'da hech narsa sozlash shart emas
+(provider token yo'q, valyuta `XTR`).
+
+- Standart paketlar: 4 video 100 ⭐, 12 video 250 ⭐, 30 video 500 ⭐ (`STARS_PACKS`).
+- Paket videolari faqat bepul limit (soatlik/kunlik) tugaganda ishlatiladi, muddati yo'q.
+  Montaj xato bilan tugasa yoki bekor qilinsa, video paketga qaytadi.
+- Video faqat Telegram `successful_payment` yuborgandan keyin beriladi, har bir to'lov
+  (`telegram_payment_charge_id`) bir marta.
+- `/terms`, `/paysupport` (`PAY_SUPPORT`) Telegram talabi bo'yicha har doim ishlaydi.
+- Adminlar: `/payments` (jami va oxirgi to'lovlar, `/payments <user id>`), `/refund <charge id>`
+  (Stars'ni qaytaradi va ishlatilmagan videolarni olib qo'yadi).
+- `PAYMENTS=0` sotishni o'chiradi; sotib olingan videolar baribir ishlaydi.
+- Pulni chiqarish: Stars to'lovdan 21 kun o'tgach Fragment orqali chiqariladi.
 
 ## Required channel subscription
 

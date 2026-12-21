@@ -32,7 +32,7 @@ from aiogram.types import (
 
 from config import Settings, load_settings, setup_logging
 from dashboard import DashboardSync, dashboard_router
-from db import CAPTION_TTL_SEC, EnqueueCheck, JobDatabase
+from db import CAPTION_TTL_SEC, EnqueueCheck, JobDatabase, local_day_start
 from editor import PREVIEW_SEC, CaptionPlan, VideoEditor, cleanup_stale_tmp, probe_audio_filters
 from i18n import (
     LANG_NAMES,
@@ -94,6 +94,7 @@ from retention import (
 )
 from updater import EXIT_RESTART, Updater, is_supervised
 from setkey_bot import create_setkey_router
+from payments import create_payments_router, is_payment_message, limit_hint
 
 logger = logging.getLogger(__name__)
 
@@ -303,10 +304,18 @@ def _format_rejection(check: EnqueueCheck, settings: Settings, lang: str) -> str
         return t(lang, "rej.hourly", limit=settings.user_hourly_limit, wait=minutes)
     if check.reason == "daily_limit":
         hours, minutes = divmod(math.ceil(check.retry_after_sec / 60), 60)
-        return t(lang, "rej.daily", limit=settings.user_daily_limit, hours=hours, minutes=minutes)
+        return t(lang, "rej.free_day", limit=settings.user_daily_limit, hours=hours, minutes=minutes,
+                 zone=utc_label(settings.free_day_utc_offset))
     if check.reason == "queue_full":
         return t(lang, "rej.queue_full")
     return t(lang, "rej.other")
+
+
+def utc_label(offset: float) -> str:
+    """5 -> "UTC+5", -3.5 -> "UTC-3:30"."""
+    sign = "-" if offset < 0 else "+"
+    hours, rest = divmod(abs(offset), 1)
+    return f"UTC{sign}{int(hours)}" + (f":{round(rest * 60):02d}" if rest else "")
 
 
 def subscription_keyboard(link: str, lang: str) -> InlineKeyboardMarkup:
@@ -476,8 +485,9 @@ class SubscriptionMiddleware(BaseMiddleware):
         if user is None or user.is_bot or not self.checker.enabled:
             return await handler(event, data)
         is_check = isinstance(event, CallbackQuery) and event.data == CHECK_CALLBACK
-        if is_opt_out(event):
-            return await handler(event, data)  # turning reminders off must work for everyone
+        if is_opt_out(event) or is_payment_message(event):
+            # Turning reminders off, a finished payment and /paysupport must work for everyone.
+            return await handler(event, data)
         if await self.checker.is_allowed(user.id, fresh=is_check):
             return await handler(event, data)
         with contextlib.suppress(Exception):
@@ -550,24 +560,41 @@ def create_router(
         owner = (await db.get_pinned_admins()).get("khissab")
         return user.id == owner if owner is not None else matches_name
 
-    async def _check_limits(user: User, lang: str, *, preview: bool = False) -> str | None:
+    async def _check_limits(user: User, lang: str, *, preview: bool = False) -> tuple[str | None, bool]:
+        """(rejection text or None, True if this edit needs one of the user's bought videos)."""
         # Separate allowance in units of one short clip. Both share normal queue capacity.
         factor = max(1, settings.max_duration_sec // PREVIEW_SEC) if preview else 1
-        check = await db.check_enqueue_allowed(
-            user.id,
-            unlimited=await _unlimited_edits(user),
-            max_queue_size=settings.max_queue_size,
-            user_max_active_jobs=settings.user_max_active_jobs,
-            user_hourly_limit=settings.user_hourly_limit * factor,
-            user_daily_limit=settings.user_daily_limit * factor,
-            preview=preview,
-        )
+        unlimited = await _unlimited_edits(user)
+
+        async def check_now(skip_rate_limits: bool = False) -> EnqueueCheck:
+            return await db.check_enqueue_allowed(
+                user.id,
+                unlimited=unlimited,
+                max_queue_size=settings.max_queue_size,
+                user_max_active_jobs=settings.user_max_active_jobs,
+                user_hourly_limit=settings.user_hourly_limit * factor,
+                user_daily_limit=settings.user_daily_limit * factor,
+                preview=preview,
+                skip_rate_limits=skip_rate_limits,
+                day_start=local_day_start(time.time(), settings.free_day_utc_offset),
+            )
+
+        check = await check_now()
         if check.allowed:
-            return None
+            return None, False
+        rate_limited = check.reason in ("hourly_limit", "daily_limit")
+        # Free limit reached: a video bought with Telegram Stars (payments.py) lets it through.
+        if rate_limited and not preview and await db.get_paid_videos(user.id) > 0:
+            check = await check_now(skip_rate_limits=True)
+            if check.allowed:
+                return None, True
+            rate_limited = False
         await _log(user.id, "reject", check.reason)
-        if preview and check.reason in ("hourly_limit", "daily_limit"):
-            return t(lang, "clip.limit", wait=math.ceil(check.retry_after_sec / 60))
-        return _format_rejection(check, settings, lang)
+        if preview and rate_limited:
+            return t(lang, "clip.limit", wait=math.ceil(check.retry_after_sec / 60)), False
+        text = _format_rejection(check, settings, lang)
+        hint = limit_hint(settings.payments, lang) if rate_limited else ""
+        return (f"{text}\n\n{hint}" if hint else text), False
 
     # Telegram can deliver two submissions concurrently. Serialize the final check and insert.
     enqueue_lock = asyncio.Lock()
@@ -575,38 +602,59 @@ def create_router(
     async def _enqueue(
         user: User, item: PendingSelection, status_message_id: int, plan: CaptionPlan | None = None,
         *, preview: bool = False,
-    ) -> tuple[int, int] | str:
+    ) -> tuple[int, int, str] | str:
+        """(job id, queue position, extra line for the "queued" message) or a rejection text."""
         assert item.file_id is not None
         async with enqueue_lock:
-            rejection = await _check_limits(user, item.lang, preview=preview)
+            rejection, paid = await _check_limits(user, item.lang, preview=preview)
             if rejection:
                 return rejection
-            return await db.enqueue_job(
-                user_id=item.user_id,
-                chat_id=item.chat_id,
-                file_id=item.file_id,
-                file_unique_id=item.file_unique_id,
-                file_size_bytes=item.file_size_bytes,
-                duration_sec=item.duration_sec,
-                style="preview" if preview else (matching_preset(item.options) or "custom"),
-                status_message_id=status_message_id,
-                options_json=item.options.to_json(),
-                media_kind=item.media_kind,
-                caption_plan_json=plan.to_json() if plan else None,
-            )
+            left: int | None = None
+            if paid:
+                left = await db.spend_paid_video(user.id)
+                if left is None:
+                    return t(item.lang, "rej.other")
+            try:
+                job_id, position = await db.enqueue_job(
+                    user_id=item.user_id,
+                    chat_id=item.chat_id,
+                    file_id=item.file_id,
+                    file_unique_id=item.file_unique_id,
+                    file_size_bytes=item.file_size_bytes,
+                    duration_sec=item.duration_sec,
+                    style="preview" if preview else (matching_preset(item.options) or "custom"),
+                    status_message_id=status_message_id,
+                    options_json=item.options.to_json(),
+                    media_kind=item.media_kind,
+                    caption_plan_json=plan.to_json() if plan else None,
+                    paid=paid,
+                )
+            except Exception:
+                if paid:
+                    await db.return_paid_video(user.id)
+                raise
+            if not paid:
+                return job_id, position, ""
+            await _log(user.id, "pay_use", str(left))
+            return job_id, position, "\n\n" + t(item.lang, "pay.used", left=left)
 
     async def _welcome(user: User, lang: str) -> str:
         if await _unlimited_edits(user):
             limits = t(lang, "edits.unlimited")
         else:
-            limits = t(lang, "edits.limits", hourly=settings.user_hourly_limit, daily=settings.user_daily_limit)
-        return t(
+            limits = t(lang, "edits.free_day", daily=settings.user_daily_limit,
+                       zone=utc_label(settings.free_day_utc_offset))
+        text = t(
             lang,
             "start",
             ai_line=t(lang, "ai.on" if has_ai else "ai.off"),
             max_dur=fmt_dur(settings.max_duration_sec),
             limits=limits,
         )
+        if settings.payments.enabled:
+            left = await db.get_paid_videos(user.id)
+            text += "\n\n" + (t(lang, "pay.start_left", left=left) if left else t(lang, "pay.start"))
+        return text
 
     async def _ask_language(message: Message) -> None:
         current = await db.get_ui_lang(message.from_user.id) if message.from_user else None
@@ -804,7 +852,7 @@ def create_router(
             await reply(t(lang, "too_long", dur=fmt_dur(duration), max_dur=fmt_dur(settings.max_duration_sec)))
             return
 
-        rejection = await _check_limits(user, lang)
+        rejection, _paid = await _check_limits(user, lang)
         if rejection:
             await reply(rejection)
             return
@@ -832,9 +880,9 @@ def create_router(
             if isinstance(result, str):
                 await status.edit_text(result)
                 return
-            job_id, position = result
+            job_id, position, note = result
             await status.edit_text(
-                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)),
+                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)) + note,
                 parse_mode="HTML",
             )
             return
@@ -926,7 +974,7 @@ def create_router(
         if isinstance(result, str):
             await msg.edit_text(result)
         else:
-            job_id, position = result
+            job_id, position, _note = result
             await msg.edit_text(t(item.lang, "clip.wait", job_id=job_id, position=position))
 
     @router.callback_query(F.data.startswith("demo:"))
@@ -1039,13 +1087,13 @@ def create_router(
                 pending[token] = item
             await callback.answer(result, show_alert=True)
             return
-        job_id, position = result
+        job_id, position, note = result
         if plan is not None:
             drafts.pop((item.chat_id, item.user_id), None)
         await callback.answer(t(lang, "queued.toast"))
         with contextlib.suppress(Exception):
             await callback.message.edit_text(  # type: ignore[union-attr]
-                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)),
+                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)) + note,
                 parse_mode="HTML",
             )
 
@@ -1473,6 +1521,8 @@ async def _run(early_logs: list[str]) -> int:
     dp.include_router(
         create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids, ai=ai)
     )
+    # Before the main router, so a finished payment is never taken for an ordinary message.
+    dp.include_router(create_payments_router(db=db, ps=settings.payments, admin_ids=settings.admin_ids))
     sync = DashboardSync(db, settings.admin_ids, lambda: worker.busy or worker.paused)
     dp.include_router(dashboard_router(db, settings.admin_ids, sync))
     dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai, menu=menu))

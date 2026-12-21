@@ -52,6 +52,12 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "✅ Thanks! Subscription confirmed. You can send a video now.",
     ),
     # --- /start -------------------------------------------------------------
+    "edits.free_day": (
+        "kuniga {daily} ta bepul video (har kuni 00:00 da, {zone}; ishlatilmasa yig'ilmaydi)",
+        "{daily} бесплатное видео в день (каждый день в 00:00, {zone}; не накапливается)",
+        "күніне {daily} тегін бейне (күн сайын 00:00-де, {zone}; жиналмайды)",
+        "{daily} free video a day (every day at 00:00, {zone}; unused ones don't add up)",
+    ),
     "edits.limits": (
         "1 soatda {hourly} ta, 24 soatda ko‘pi bilan {daily} ta video",
         "{hourly} видео в час, до {daily} за 24 часа",
@@ -541,6 +547,16 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "🚫 Сағатына {limit} бейне жасауға болады. Келесісін {wait} минуттан соң жіберіңіз.",
         "🚫 You can create {limit} video per hour. You can send the next one in {wait} min.",
     ),
+    "rej.free_day": (
+        "🚫 Bugungi bepul video ({limit} ta) ishlatildi. Keyingisi {hours} soat {minutes} daqiqadan keyin "
+        "beriladi (00:00, {zone}).",
+        "🚫 Бесплатное видео на сегодня ({limit}) уже использовано. Следующее будет через {hours} ч "
+        "{minutes} мин (в 00:00, {zone}).",
+        "🚫 Бүгінгі тегін бейне ({limit}) пайдаланылды. Келесісі {hours} сағ {minutes} минуттан кейін "
+        "беріледі (00:00, {zone}).",
+        "🚫 Today's free video ({limit}) is used. The next one comes in {hours} h {minutes} min "
+        "(at 00:00, {zone}).",
+    ),
     "rej.daily": (
         "🚫 24 soatda ko‘pi bilan {limit} ta video ishlash mumkin. {hours} soat {minutes} daqiqadan keyin qayta urinib ko‘ring.",
         "🚫 Лимит за 24 часа — {limit} видео. Попробуйте через {hours} ч {minutes} мин.",
@@ -1022,6 +1038,127 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "btn.reedit": ("🔁 Boshqa uslubda", "🔁 В другом стиле", "🔁 Басқа стильде", "🔁 Another style"),
     "btn.invite": ("👥 Do'stga ulashish", "👥 Поделиться", "👥 Бөлісу", "👥 Share with a friend"),
     "cmd.invite": ("Do'stlarni taklif qilish", "Пригласить друзей", "Достарды шақыру", "Invite friends"),
+    # --- Telegram Stars video packs (payments.py) ----------------------------
+    "cmd.buy": ("Video paket sotib olish (⭐ Stars)", "Купить пакет видео (⭐ Stars)",
+                "Бейне пакетін сатып алу (⭐ Stars)", "Buy a video pack (⭐ Stars)"),
+    "cmd.payments": ("Stars to'lovlari", "Платежи Stars", "Stars төлемдері", "Stars payments"),
+    "pay.btn": ("{videos} ta video — {stars} ⭐", "{videos} видео — {stars} ⭐",
+                "{videos} бейне — {stars} ⭐", "{videos} videos — {stars} ⭐"),
+    "pay.menu": (
+        "⭐ <b>Video paketlar</b>\nBepul limit tugaganda paketdagi videolar ishlatiladi.\n"
+        "Sizda hozir: <b>{left}</b> ta video.\n",
+        "⭐ <b>Пакеты видео</b>\nКогда бесплатный лимит закончился, тратятся видео из пакета.\n"
+        "У вас сейчас: <b>{left}</b> видео.\n",
+        "⭐ <b>Бейне пакеттері</b>\nТегін шек біткенде пакеттегі бейнелер жұмсалады.\n"
+        "Сізде қазір: <b>{left}</b> бейне.\n",
+        "⭐ <b>Video packs</b>\nPack videos are used when your free limit is reached.\n"
+        "You have: <b>{left}</b> videos.\n",
+    ),
+    "pay.menu_note": (
+        "To'lov Telegram Stars bilan, bot ichida. Video xato bilan tugasa yoki bekor qilinsa, u qaytariladi. "
+        "Shartlar: /terms · Yordam: /paysupport",
+        "Оплата в Telegram Stars, прямо в боте. Если видео завершилось ошибкой или отменено, оно "
+        "возвращается. Условия: /terms · Помощь: /paysupport",
+        "Төлем Telegram Stars арқылы, бот ішінде. Бейне қатемен аяқталса не тоқтатылса, ол қайтарылады. "
+        "Шарттар: /terms · Көмек: /paysupport",
+        "You pay with Telegram Stars, right in the bot. A video that fails or is cancelled is given back. "
+        "Terms: /terms · Help: /paysupport",
+    ),
+    "pay.hint": (
+        "⭐ Kutmasdan davom etish uchun: /buy ({videos} ta video {stars} Stars)",
+        "⭐ Чтобы не ждать: /buy ({videos} видео за {stars} Stars)",
+        "⭐ Күтпей жалғастыру үшін: /buy ({videos} бейне {stars} Stars)",
+        "⭐ To go on without waiting: /buy ({videos} videos for {stars} Stars)",
+    ),
+    "pay.start": (
+        "⭐ Ko'proq video kerakmi? /buy — Telegram Stars bilan video paketlar.",
+        "⭐ Нужно больше видео? /buy — пакеты видео за Telegram Stars.",
+        "⭐ Көбірек бейне керек пе? /buy — Telegram Stars арқылы бейне пакеттері.",
+        "⭐ Need more videos? /buy — video packs for Telegram Stars.",
+    ),
+    "pay.start_left": (
+        "⭐ Paketingizda {left} ta video bor (bepul limit tugaganda ishlatiladi). /buy",
+        "⭐ В вашем пакете {left} видео (тратятся после бесплатного лимита). /buy",
+        "⭐ Пакетіңізде {left} бейне бар (тегін шек біткен соң жұмсалады). /buy",
+        "⭐ You have {left} pack videos (used after the free limit). /buy",
+    ),
+    "pay.off": (
+        "Hozircha sotib olish o'chirilgan.",
+        "Покупка сейчас отключена.",
+        "Қазір сатып алу өшірулі.",
+        "Buying is turned off for now.",
+    ),
+    "pay.gone": (
+        "Bu paket endi sotilmaydi. /buy dan qaytadan tanlang.",
+        "Этот пакет больше не продаётся. Выберите заново в /buy.",
+        "Бұл пакет енді сатылмайды. /buy ішінен қайта таңдаңыз.",
+        "This pack is no longer on sale. Pick again in /buy.",
+    ),
+    "pay.title": ("{videos} ta video montaj", "{videos} видео монтажа", "{videos} бейне монтаж", "{videos} video edits"),
+    "pay.desc": (
+        "{videos} ta video montaj. Bepul limit tugaganda ishlatiladi, muddati yo'q.",
+        "{videos} монтажей видео. Тратятся, когда закончился бесплатный лимит, без срока действия.",
+        "{videos} бейне монтажы. Тегін шек біткенде жұмсалады, мерзімі жоқ.",
+        "{videos} video edits. Used when your free limit is reached; they don't expire.",
+    ),
+    "pay.done": (
+        "✅ To'lov qabul qilindi! <b>+{videos}</b> ta video qo'shildi. Sizda hozir: <b>{left}</b> ta.\n"
+        "Video yuboravering.",
+        "✅ Оплата получена! Добавлено <b>+{videos}</b> видео. У вас сейчас: <b>{left}</b>.\n"
+        "Присылайте видео.",
+        "✅ Төлем қабылданды! <b>+{videos}</b> бейне қосылды. Сізде қазір: <b>{left}</b>.\n"
+        "Бейне жібере беріңіз.",
+        "✅ Payment received! <b>+{videos}</b> videos added. You have: <b>{left}</b>.\n"
+        "Send your video.",
+    ),
+    "pay.used": (
+        "⭐ Paketdan 1 ta video ishlatildi, qoldi: {left}.",
+        "⭐ Из пакета использовано 1 видео, осталось: {left}.",
+        "⭐ Пакеттен 1 бейне жұмсалды, қалды: {left}.",
+        "⭐ 1 pack video used, {left} left.",
+    ),
+    "pay.terms": (
+        "📄 <b>Shartlar</b>\n"
+        "• Video paketlar Telegram Stars bilan sotiladi. Paketdagi videolar bepul limit tugaganda ishlatiladi "
+        "va muddati yo'q.\n"
+        "• Montaj xato bilan tugasa yoki uni bekor qilsangiz, video paketga qaytariladi.\n"
+        "• Ishlatilmagan videolar uchun pulni qaytarishni so'rash mumkin: {support} (/paysupport).\n"
+        "• Bot videoni avtomatik montaj qiladi; natija videoning sifatiga bog'liq.",
+        "📄 <b>Условия</b>\n"
+        "• Пакеты видео продаются за Telegram Stars. Видео из пакета тратятся, когда закончился "
+        "бесплатный лимит, и не сгорают.\n"
+        "• Если монтаж завершился ошибкой или вы его отменили, видео возвращается в пакет.\n"
+        "• За неиспользованные видео можно попросить возврат: {support} (/paysupport).\n"
+        "• Бот монтирует видео автоматически; результат зависит от качества видео.",
+        "📄 <b>Шарттар</b>\n"
+        "• Бейне пакеттері Telegram Stars арқылы сатылады. Пакеттегі бейнелер тегін шек біткенде "
+        "жұмсалады, мерзімі жоқ.\n"
+        "• Монтаж қатемен аяқталса не оны тоқтатсаңыз, бейне пакетке қайтарылады.\n"
+        "• Жұмсалмаған бейнелер үшін ақшаны қайтаруды сұрауға болады: {support} (/paysupport).\n"
+        "• Бот бейнені автоматты түрде монтаждайды; нәтиже бейне сапасына байланысты.",
+        "📄 <b>Terms</b>\n"
+        "• Video packs are sold for Telegram Stars. Pack videos are used when your free limit is reached "
+        "and don't expire.\n"
+        "• If an edit fails or you cancel it, the video goes back to your pack.\n"
+        "• You can ask for a refund for unused videos: {support} (/paysupport).\n"
+        "• The bot edits videos automatically; the result depends on the video's quality.",
+    ),
+    "pay.support": (
+        "💬 To'lov bo'yicha savol yoki pulni qaytarish uchun yozing: {support}\n"
+        "To'lov vaqtini va qaysi paket ekanini ayting.",
+        "💬 По вопросам оплаты или возврата пишите: {support}\n"
+        "Укажите время оплаты и пакет.",
+        "💬 Төлем немесе ақшаны қайтару бойынша жазыңыз: {support}\n"
+        "Төлем уақытын және пакетті айтыңыз.",
+        "💬 For payment questions or a refund, write to: {support}\n"
+        "Say when you paid and which pack.",
+    ),
+    "pay.refunded": (
+        "↩️ {stars} Stars sizga qaytarildi. Paketdagi videolar: {left}.",
+        "↩️ Вам возвращено {stars} Stars. Видео в пакете: {left}.",
+        "↩️ Сізге {stars} Stars қайтарылды. Пакеттегі бейнелер: {left}.",
+        "↩️ {stars} Stars were refunded to you. Pack videos: {left}.",
+    ),
 }
 
 for _key, _font in FONT_CHOICES.items():

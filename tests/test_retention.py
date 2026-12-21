@@ -144,7 +144,9 @@ class SettingsTests(unittest.TestCase):
             os.environ["USER_HOURLY_LIMIT"] = "10"
             settings = load_settings(env_file=None, require_token=False)
             self.assertEqual(settings.retention.referral_bonus, 0)
-            self.assertEqual((settings.user_hourly_limit, settings.user_daily_limit), (1, 2))
+            # Free edits: 1 a calendar day, no hourly limit; .env cannot raise them.
+            self.assertEqual((settings.user_hourly_limit, settings.user_daily_limit), (0, 1))
+            self.assertEqual(settings.free_day_utc_offset, 5.0)
         finally:
             os.environ.clear()
             os.environ.update(old)
@@ -650,7 +652,7 @@ class RouterTests(RetentionTestCase):
             self.assertEqual(rows[0]["referred_by"], 100)
 
             # "🔁 Another style" opens the settings panel for the same upload.
-            job_id = await self.job(db, 1, time.time() - 7200)
+            job_id = await self.job(db, 1, time.time() - 2 * DAY)  # an earlier day: today's free video is unused
             replies: list = []
 
             async def reply(text, **kw):  # type: ignore[no-untyped-def]
@@ -723,11 +725,12 @@ class RouterTests(RetentionTestCase):
                 other.from_user.username = "khissab"
                 await db.set_ui_lang(2, "uz")
                 await start(other)
-                self.assertIn("24 soatda", other.answers[-1][0])
+                self.assertIn("kuniga 1 ta bepul video", other.answers[-1][0])
                 other.video, other.caption = msg.video, "reels_dynamic"
                 await upload(other)
                 await upload(other)
-                self.assertIn("Soatiga 1", other.answers[-1][0])
+                self.assertIn("Bugungi bepul video", other.answers[-1][0])
+                self.assertIn("/buy", other.answers[-1][0])
             finally:
                 await db.close()
 
@@ -753,7 +756,7 @@ class RouterTests(RetentionTestCase):
                 await asyncio.gather(handle(message), handle(message))
                 self.assertEqual((await db.get_stats())["pending"], 1)
                 await handle(message)
-                self.assertIn("Soatiga 1", message.reply.await_args.args[0])
+                self.assertIn("Bugungi bepul video", message.reply.await_args.args[0])
                 self.assertNotIn("/invite", message.reply.await_args.args[0])
                 await db.cancel_pending_jobs(1)
                 await handle(message)
