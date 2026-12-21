@@ -104,7 +104,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(rs, RetentionSettings())
         self.assertTrue(rs.reminders)
         self.assertEqual((rs.idle_days, rs.gap_days, rs.max_unanswered, rs.hours, rs.referral_bonus),
-                         (7.0, 14.0, 3, (10, 20), 0))
+                         (7.0, 14.0, 3, (10, 20), 3))
+        self.assertEqual(rs.max_bonus, 30)
 
     def test_env(self) -> None:
         rs = parse_retention_settings({
@@ -114,7 +115,7 @@ class SettingsTests(unittest.TestCase):
         })
         self.assertFalse(rs.reminders)
         self.assertEqual((rs.idle_days, rs.gap_days, rs.max_unanswered, rs.hours, rs.referral_bonus),
-                         (10.0, 30.0, 1, (9, 21), 0))
+                         (10.0, 30.0, 1, (9, 21), 5))
         self.assertFalse(rs.after_video_buttons)
         self.assertEqual(rs.batch, 30)
         for bad in ("21-9", "25-26", "x", "10"):
@@ -124,6 +125,17 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(parse_retention_settings({"REMINDER_UTC_OFFSET": "UTC+5:00"}).utc_offset, None)
         self.assertEqual(parse_retention_settings({"REMINDER_UTC_OFFSET": "+5.5"}).utc_offset, 5.5)
         self.assertIsNone(parse_retention_settings({"REMINDER_UTC_OFFSET": "99"}).utc_offset)
+
+    def test_referral_bonus_env(self) -> None:
+        self.assertEqual(parse_retention_settings({"REFERRAL_BONUS": "0"}).referral_bonus, 0)
+        self.assertEqual(parse_retention_settings({"REFERRAL_BONUS": "junk"}).referral_bonus, 3)
+        self.assertEqual(parse_retention_settings({"REFERRAL_BONUS": "-4"}).referral_bonus, 0)
+        rs = parse_retention_settings({"REFERRAL_BONUS": "50", "REFERRAL_MAX_BONUS": "10"})
+        self.assertEqual((rs.referral_bonus, rs.max_bonus), (10, 10))  # never more than the ceiling
+        self.assertEqual(retention.invite_hint(RetentionSettings(referral_bonus=0), "uz"), "")
+        for lang in LANGS:
+            self.assertIn("+3", retention.invite_hint(RetentionSettings(), lang))
+            self.assertIn("/invite", retention.invite_hint(RetentionSettings(), lang))
 
     def test_hours_window_with_utc_offset(self) -> None:
         noon_utc = 1797681600.0  # 2026-12-19 12:00 UTC
@@ -143,7 +155,7 @@ class SettingsTests(unittest.TestCase):
             os.environ["REFERRAL_BONUS"] = "3"
             os.environ["USER_HOURLY_LIMIT"] = "10"
             settings = load_settings(env_file=None, require_token=False)
-            self.assertEqual(settings.retention.referral_bonus, 0)
+            self.assertEqual(settings.retention.referral_bonus, 3)
             # Free edits: 1 a calendar day, no hourly limit; .env cannot raise them.
             self.assertEqual((settings.user_hourly_limit, settings.user_daily_limit), (0, 1))
             self.assertEqual(settings.free_day_utc_offset, 5.0)
@@ -166,6 +178,8 @@ class SettingsTests(unittest.TestCase):
             self.assertIn("https://t.me/x", t(lang, "inv.text", bonus=3, link="https://t.me/x", joined=1,
                                               done=0, left=2))
             self.assertIn("5", t(lang, "inv.reward", bonus=3, total=5))
+            for key in ("bonus.used", "bonus.start_left"):
+                self.assertIn("4", t(lang, key, left=4))
             tip = retention.pick_tip(lang, 1, 0, 3, NOW)
             self.assertTrue(tip)
         markup = after_video_keyboard("uz", 123456789)
@@ -355,6 +369,62 @@ class ReferralTests(RetentionTestCase):
             self.assertEqual(len(bot.sent), 3)
             self.assertIn("+1", bot.sent[2][1])
             self.assertEqual(await db.referral_counts(100), (4, 4))
+            await db.close()
+
+        run(go())
+
+    def test_invited_friend_gets_bonus_at_once(self) -> None:
+        async def go() -> None:
+            db = await self.open()
+            await self.user(db, 100, NOW - 50 * DAY)
+            await self.user(db, 1, time.time())
+            rs = RetentionSettings()
+            self.assertTrue(await db.set_referrer(1, 100))
+            self.assertEqual(await retention.welcome_invited(db, rs, 1), 3)
+            self.assertEqual(await db.get_bonus_videos(1), 3)
+            self.assertEqual(await db.get_bonus_videos(100), 0)  # the inviter waits for a video
+            # The friend's first finished video: the inviter gets theirs, the friend nothing more.
+            bot = FakeBot()
+            self.assertEqual(await reward_inviter(db, bot, rs, 1), 100)
+            self.assertEqual((await db.get_bonus_videos(100), await db.get_bonus_videos(1)), (3, 3))
+            self.assertIsNone(await reward_inviter(db, bot, rs, 1))
+            self.assertEqual(await db.get_bonus_videos(100), 3)
+            # Bonuses off: no gift.
+            await self.user(db, 2, time.time())
+            self.assertTrue(await db.set_referrer(2, 100))
+            self.assertEqual(await retention.welcome_invited(db, RetentionSettings(referral_bonus=0), 2), 0)
+            self.assertEqual(await db.get_bonus_videos(2), 0)
+            # Never above the ceiling.
+            self.assertEqual(await db.give_bonus_videos(1, 50, cap=5), (2, 5))
+            await db.close()
+
+        run(go())
+
+    def test_bonus_videos_are_spent_and_given_back(self) -> None:
+        async def go() -> None:
+            db = await self.open()
+            await self.user(db, 1, NOW - DAY)
+            await db.give_bonus_videos(1, 3)
+            limits = dict(max_queue_size=30, user_max_active_jobs=10, user_hourly_limit=1, user_daily_limit=1)
+            self.assertEqual(await db.spend_bonus_video(1), 2)
+            failed, _ = await db.enqueue_job(user_id=1, chat_id=1, file_id="f", file_unique_id="u",
+                                             file_size_bytes=10, duration_sec=5.0, style="custom", bonus=True)
+            # A bonus job does not take the free slot.
+            self.assertTrue((await db.check_enqueue_allowed(1, **limits)).allowed)
+            await db.mark_failed(failed, "boom")
+            self.assertEqual(await db.get_bonus_videos(1), 3)  # came back
+            await db.mark_failed(failed, "again")
+            self.assertEqual(await db.get_bonus_videos(1), 3)  # only once
+            await db.spend_bonus_video(1)
+            await db.enqueue_job(user_id=1, chat_id=1, file_id="f", file_unique_id="u",
+                                 file_size_bytes=10, duration_sec=5.0, style="custom", bonus=True)
+            await db.cancel_pending_jobs(1)
+            self.assertEqual(await db.get_bonus_videos(1), 3)
+            for left in (2, 1, 0):
+                self.assertEqual(await db.spend_bonus_video(1), left)
+            self.assertIsNone(await db.spend_bonus_video(1))
+            await db.return_bonus_video(1)
+            self.assertEqual(await db.get_bonus_videos(1), 1)
             await db.close()
 
         run(go())
@@ -757,10 +827,64 @@ class RouterTests(RetentionTestCase):
                 self.assertEqual((await db.get_stats())["pending"], 1)
                 await handle(message)
                 self.assertIn("Bugungi bepul video", message.reply.await_args.args[0])
-                self.assertNotIn("/invite", message.reply.await_args.args[0])
+                self.assertIn("/invite", message.reply.await_args.args[0])  # both get bonus videos
                 await db.cancel_pending_jobs(1)
                 await handle(message)
                 self.assertEqual((await db.get_stats())["pending"], 1)
+            finally:
+                await db.close()
+
+        run(go())
+
+    def test_invited_friend_spends_bonus_before_bought_videos(self) -> None:
+        from bot import create_router
+        from config import Settings
+
+        async def go() -> None:
+            db = await self.open()
+            try:
+                await self.user(db, 100, time.time() - 30 * DAY)
+                await self.user(db, 7, time.time())
+                await db.set_ui_lang(7, "uz")
+                router = create_router(db=db, settings=Settings(bot_token="x"), pending={})
+                start = handler(router, "message", "cmd_start")
+                hello = FakeMessage(7, "/start r100")
+                await start(hello)
+                self.assertEqual(await db.get_bonus_videos(7), 3)
+                self.assertIn("3 ta bonus video", hello.answers[-1][0])
+                again = FakeMessage(7, "/start r100")
+                await start(again)  # the same link again: no second gift
+                self.assertEqual(await db.get_bonus_videos(7), 3)
+                await db.add_payment(user_id=7, charge_id="c1", videos=4, stars=100, payload="pack:4:100")
+
+                upload = handler(router, "message", "handle_video")
+                status = SimpleNamespace(message_id=42, edit_text=AsyncMock())
+                message = SimpleNamespace(
+                    from_user=SimpleNamespace(id=7, username=None, language_code="uz"),
+                    chat=SimpleNamespace(id=7), caption="reels_dynamic",
+                    video=SimpleNamespace(file_id="f", file_unique_id="u", file_size=100, duration=10),
+                    reply=AsyncMock(return_value=status),
+                )
+                def finish_pending() -> None:
+                    conn = sqlite3.connect(self.path)
+                    conn.execute("UPDATE jobs SET status = 'done' WHERE status = 'pending';")
+                    conn.commit()
+                    conn.close()
+
+                await upload(message)  # today's free video
+                self.assertNotIn("bonus", status.edit_text.await_args.args[0])
+                finish_pending()
+                await upload(message)  # free video used: a bonus one goes first
+                self.assertIn(t("uz", "bonus.used", left=2), status.edit_text.await_args.args[0])
+                self.assertEqual((await db.get_bonus_videos(7), await db.get_paid_videos(7)), (2, 4))
+                await db.cancel_pending_jobs(7)  # cancelled: the bonus video comes back
+                self.assertEqual(await db.get_bonus_videos(7), 3)
+                for left in (2, 1, 0):
+                    await upload(message)
+                    self.assertIn(t("uz", "bonus.used", left=left), status.edit_text.await_args.args[0])
+                    finish_pending()
+                await upload(message)  # no bonus left: a bought video
+                self.assertIn(t("uz", "pay.used", left=3), status.edit_text.await_args.args[0])
             finally:
                 await db.close()
 

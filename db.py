@@ -136,6 +136,9 @@ class JobDatabase:
         # 1 = this job used a video bought with Telegram Stars (payments.py); given back if it fails.
         if "paid" not in columns:
             await conn.execute("ALTER TABLE jobs ADD COLUMN paid INTEGER NOT NULL DEFAULT 0;")
+        # 1 = this job used a bonus video from an invite (retention.py); given back if it fails.
+        if "bonus" not in columns:
+            await conn.execute("ALTER TABLE jobs ADD COLUMN bonus INTEGER NOT NULL DEFAULT 0;")
         # Which finished video this was, counted over all users (the "#90" users see when it's ready).
         if "done_no" not in columns:
             await conn.execute("ALTER TABLE jobs ADD COLUMN done_no INTEGER;")
@@ -457,8 +460,9 @@ class JobDatabase:
     ) -> EnqueueCheck:
         """Check rolling edit limits and queue capacity for every user.
 
-        Jobs that used a bought video (paid = 1) do not take free hourly/daily slots.
-        skip_rate_limits: only the active-job and queue checks (for a video paid with Stars).
+        Jobs that used a bought video (paid = 1) or a bonus video (bonus = 1) do not take free
+        hourly/daily slots.
+        skip_rate_limits: only the active-job and queue checks (for a bonus or bought video).
         day_start: count the daily limit per calendar day from this moment (00:00 today), so an
         unused free video never piles up; without it the daily limit is a rolling 24 hours.
         user_hourly_limit 0 = no hourly limit.
@@ -469,7 +473,7 @@ class JobDatabase:
         # Cancelled jobs are also marked failed. Only the most recent jobs can block a slot.
         async with conn.execute(
             "SELECT created_at FROM jobs WHERE user_id = ? AND created_at > ? AND status != 'failed' "
-            "AND paid = 0 AND (style = 'preview') = ? ORDER BY created_at DESC LIMIT ?;",
+            "AND paid = 0 AND bonus = 0 AND (style = 'preview') = ? ORDER BY created_at DESC LIMIT ?;",
             (user_id, now - 86400 if day_start is None else min(day_start, now - 3600), int(preview),
              max(user_hourly_limit, user_daily_limit, 1)),
         ) as cur:
@@ -546,10 +550,12 @@ class JobDatabase:
         media_kind: str | None = None,
         caption_plan_json: str | None = None,
         paid: bool = False,
+        bonus: bool = False,
     ) -> tuple[int, int]:
         """Insert a new pending job and return `(job_id, queue_position)`.
 
         paid: the job uses a video bought with Stars (given back if the job fails).
+        bonus: the job uses a bonus video from an invite (given back if the job fails).
         """
         conn = self._require_conn()
         now = time.time()
@@ -558,9 +564,9 @@ class JobDatabase:
             INSERT INTO jobs (
                 user_id, chat_id, status_message_id, file_id, file_unique_id,
                 file_size_bytes, duration_sec, style, status, created_at, options, media_kind, caption_plan,
-                paid
+                paid, bonus
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?);
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?);
             """,
             (
                 user_id,
@@ -576,6 +582,7 @@ class JobDatabase:
                 media_kind,
                 caption_plan_json,
                 int(paid),
+                int(bonus),
             ),
         )
         await conn.commit()
@@ -806,6 +813,37 @@ class JobDatabase:
             row = await cur.fetchone()
         return int(row["bonus_videos"] or 0) if row else 0
 
+    async def give_bonus_videos(self, user_id: int, videos: int, *, cap: int = 30) -> tuple[int, int]:
+        """Add up to `videos` bonus videos, never taking the user above `cap`.
+
+        Returns (videos given, bonus videos now).
+        """
+        before = await self.get_bonus_videos(user_id)
+        given = max(0, min(videos, cap - before))
+        if given:
+            conn = self._require_conn()
+            await conn.execute(
+                "UPDATE users SET bonus_videos = bonus_videos + ? WHERE user_id = ?;", (given, user_id)
+            )
+            await conn.commit()
+        return given, before + given
+
+    async def spend_bonus_video(self, user_id: int) -> int | None:
+        """Take one bonus video. Returns how many are left, or None if the user had none."""
+        conn = self._require_conn()
+        cur = await conn.execute(
+            "UPDATE users SET bonus_videos = bonus_videos - 1 WHERE user_id = ? AND bonus_videos > 0;", (user_id,)
+        )
+        await conn.commit()
+        if not cur.rowcount:
+            return None
+        return await self.get_bonus_videos(user_id)
+
+    async def return_bonus_video(self, user_id: int) -> None:
+        conn = self._require_conn()
+        await conn.execute("UPDATE users SET bonus_videos = bonus_videos + 1 WHERE user_id = ?;", (user_id,))
+        await conn.commit()
+
     async def set_referrer(self, user_id: int, referrer_id: int, *, now: float | None = None,
                            new_within_sec: float = 3600.0) -> bool:
         """Remember who invited a new user. Only for someone who just arrived and has no videos."""
@@ -851,14 +889,9 @@ class JobDatabase:
         if not cur.rowcount:
             await conn.commit()
             return None
-        before = await self.get_bonus_videos(inviter)
-        given = max(0, min(bonus, cap - before))
-        if given:
-            await conn.execute(
-                "UPDATE users SET bonus_videos = bonus_videos + ? WHERE user_id = ?;", (given, inviter)
-            )
         await conn.commit()
-        return inviter, before + given, given
+        given, total = await self.give_bonus_videos(inviter, bonus, cap=cap)
+        return inviter, total, given
 
     async def referral_counts(self, user_id: int) -> tuple[int, int]:
         """(friends who came by this user's link, of them who finished a video)."""
@@ -979,17 +1012,20 @@ class JobDatabase:
     # --- Telegram Stars payments (payments.py) ------------------------------------------------
 
     async def _give_back_paid(self, where: str, params: tuple) -> int:
-        """Failed or cancelled jobs do not use up a bought video: return it (no commit here)."""
+        """Failed or cancelled jobs do not use up a bought or bonus video: return it (no commit here)."""
         conn = self._require_conn()
-        cond = f"({where}) AND paid = 1"
-        async with conn.execute(f"SELECT user_id, COUNT(*) AS n FROM jobs WHERE {cond} GROUP BY user_id;",
-                                params) as cur:
-            rows = [(int(r["user_id"]), int(r["n"])) async for r in cur]
-        for uid, n in rows:
-            await conn.execute("UPDATE users SET paid_videos = paid_videos + ? WHERE user_id = ?;", (n, uid))
-        if rows:
-            await conn.execute(f"UPDATE jobs SET paid = 0 WHERE {cond};", params)
-        return sum(n for _, n in rows)
+        total = 0
+        for flag, balance in (("paid", "paid_videos"), ("bonus", "bonus_videos")):
+            cond = f"({where}) AND {flag} = 1"
+            async with conn.execute(f"SELECT user_id, COUNT(*) AS n FROM jobs WHERE {cond} GROUP BY user_id;",
+                                    params) as cur:
+                rows = [(int(r["user_id"]), int(r["n"])) async for r in cur]
+            for uid, n in rows:
+                await conn.execute(f"UPDATE users SET {balance} = {balance} + ? WHERE user_id = ?;", (n, uid))
+            if rows:
+                await conn.execute(f"UPDATE jobs SET {flag} = 0 WHERE {cond};", params)
+            total += sum(n for _, n in rows)
+        return total
 
     async def get_paid_videos(self, user_id: int) -> int:
         conn = self._require_conn()

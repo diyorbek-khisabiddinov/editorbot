@@ -8,7 +8,13 @@ not want block the bot. So everything here is rare and easy to stop:
   REMINDER_GAP_DAYS, never more than REMINDER_MAX in a row without an answer, only between
   REMINDER_HOURS (this PC's clock, or UTC+REMINDER_UTC_OFFSET when set). Every reminder has a "turn off" button; /notify switches
   them on and off. A user who blocked the bot is skipped until they write again.
-- Invites: /invite gives a personal link. Invites do not affect editing limits.
+- Invites: /invite gives a personal link. A brand-new user who comes by it gets REFERRAL_BONUS
+  bonus videos at once; the inviter gets REFERRAL_BONUS too, after that friend's first finished
+  video (so empty fake accounts earn nothing). Only people seen less than an hour ago with no
+  videos yet count as new, nobody can invite themselves, and one person holds at most
+  REFERRAL_MAX_BONUS bonus videos. Bonus videos are used after the free daily video, before
+  videos bought with Stars, and come back if the edit fails or is cancelled. REFERRAL_BONUS=0
+  turns bonuses off (the link still works).
 - Admins: /broadcast sends a message in each user's interface language (after a preview and a confirm button),
   skipping people who turned reminders off or blocked the bot.
 """
@@ -59,7 +65,7 @@ class RetentionSettings:
     hours: tuple[int, int] = (10, 20)  # send only from..to (hours)
     utc_offset: float | None = None  # hours' clock: UTC+offset; None = this PC's own clock
     batch: int = 30  # reminders per hourly run at most
-    referral_bonus: int = 0  # Strict per-user edit limits disable bonus videos.
+    referral_bonus: int = 3  # bonus videos for the inviter and for the friend who came (0 = off)
     max_bonus: int = 30  # one person holds at most this many bonus videos
     after_video_buttons: bool = True  # "🔁 Another style" / "👥 Share" under a finished video
 
@@ -96,6 +102,8 @@ def _offset(raw: str | None) -> float | None:
 
 
 def parse_retention_settings(env: Mapping[str, str]) -> RetentionSettings:
+    max_bonus = max(0, min(1000, int(_num(env, "REFERRAL_MAX_BONUS", 30))))
+    bonus = max(0, min(max_bonus, int(_num(env, "REFERRAL_BONUS", 3))))
     return RetentionSettings(
         reminders=_flag(env.get("REMINDERS"), True),
         first_after_hours=max(1.0, _num(env, "REMINDER_FIRST_HOURS", 24)),
@@ -106,6 +114,8 @@ def parse_retention_settings(env: Mapping[str, str]) -> RetentionSettings:
         hours=_hours(env.get("REMINDER_HOURS"), (10, 20)),
         utc_offset=_offset(env.get("REMINDER_UTC_OFFSET")),
         batch=max(1, min(500, int(_num(env, "REMINDER_BATCH", 30)))),
+        referral_bonus=bonus,
+        max_bonus=max_bonus,
         after_video_buttons=_flag(env.get("AFTER_VIDEO_BUTTONS"), True),
     )
 
@@ -120,6 +130,11 @@ def pick_tip(lang: str, user_id: int, count: int, bonus: int, now: float) -> str
     tips = [k for k in TIPS if k != "tip.invite" or bonus > 0]
     key = tips[(user_id + count + int(now // DAY)) % len(tips)]
     return t(lang, key, bonus=bonus) if key == "tip.invite" else t(lang, key)
+
+
+def invite_hint(rs: RetentionSettings, lang: str) -> str:
+    """One line under "limit reached" messages: invite a friend, both get bonus videos."""
+    return t(lang, "inv.hint", bonus=rs.referral_bonus) if rs.referral_bonus > 0 else ""
 
 
 def reminder_text(lang: str, kind: str, tip: str | None = None) -> str:
@@ -272,6 +287,19 @@ async def reminder_loop(db: JobDatabase, bot, rs: RetentionSettings, *, first_de
         except Exception:  # noqa: BLE001 - reminders must never stop the bot
             logger.warning("Reminder run failed.", exc_info=True)
         await asyncio.sleep(every)
+
+
+async def welcome_invited(db: JobDatabase, rs: RetentionSettings, user_id: int) -> int:
+    """A new user who came by a friend's link: give them their bonus videos at once.
+
+    Call only right after db.set_referrer() said yes (new user, once). Returns videos given.
+    """
+    if rs.referral_bonus <= 0:
+        return 0
+    given, _total = await db.give_bonus_videos(user_id, rs.referral_bonus, cap=rs.max_bonus)
+    if given:
+        await db.log_event(user_id, "ref_new_bonus", str(given))
+    return given
 
 
 async def reward_inviter(db: JobDatabase, bot, rs: RetentionSettings, user_id: int) -> int | None:  # type: ignore[no-untyped-def]

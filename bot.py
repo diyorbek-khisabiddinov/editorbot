@@ -89,7 +89,9 @@ from retention import (
     OFF_CALLBACK,
     REEDIT_PREFIX,
     create_retention_router,
+    invite_hint,
     parse_referral,
+    welcome_invited,
     reminder_loop,
 )
 from updater import EXIT_RESTART, Updater, is_supervised
@@ -560,8 +562,12 @@ def create_router(
         owner = (await db.get_pinned_admins()).get("khissab")
         return user.id == owner if owner is not None else matches_name
 
-    async def _check_limits(user: User, lang: str, *, preview: bool = False) -> tuple[str | None, bool]:
-        """(rejection text or None, True if this edit needs one of the user's bought videos)."""
+    async def _check_limits(user: User, lang: str, *, preview: bool = False) -> tuple[str | None, str | None]:
+        """(rejection text or None, which credit this edit needs: None, "bonus" or "paid").
+
+        The free daily video goes first. After it, a bonus video from an invite, then a video
+        bought with Stars (bonus first, so bought videos stay refundable as long as possible).
+        """
         # Separate allowance in units of one short clip. Both share normal queue capacity.
         factor = max(1, settings.max_duration_sec // PREVIEW_SEC) if preview else 1
         unlimited = await _unlimited_edits(user)
@@ -581,20 +587,28 @@ def create_router(
 
         check = await check_now()
         if check.allowed:
-            return None, False
+            return None, None
         rate_limited = check.reason in ("hourly_limit", "daily_limit")
-        # Free limit reached: a video bought with Telegram Stars (payments.py) lets it through.
-        if rate_limited and not preview and await db.get_paid_videos(user.id) > 0:
+        # Free limit reached: a bonus video (invites) or a video bought with Telegram Stars
+        # (payments.py) lets it through.
+        credit: str | None = None
+        if rate_limited and not preview:
+            if await db.get_bonus_videos(user.id) > 0:
+                credit = "bonus"
+            elif await db.get_paid_videos(user.id) > 0:
+                credit = "paid"
+        if credit is not None:
             check = await check_now(skip_rate_limits=True)
             if check.allowed:
-                return None, True
+                return None, credit
             rate_limited = False
         await _log(user.id, "reject", check.reason)
         if preview and rate_limited:
-            return t(lang, "clip.limit", wait=math.ceil(check.retry_after_sec / 60)), False
+            return t(lang, "clip.limit", wait=math.ceil(check.retry_after_sec / 60)), None
         text = _format_rejection(check, settings, lang)
-        hint = limit_hint(settings.payments, lang) if rate_limited else ""
-        return (f"{text}\n\n{hint}" if hint else text), False
+        hints = [limit_hint(settings.payments, lang), invite_hint(settings.retention, lang)] if rate_limited else []
+        hint = "\n".join(h for h in hints if h)
+        return (f"{text}\n\n{hint}" if hint else text), None
 
     # Telegram can deliver two submissions concurrently. Serialize the final check and insert.
     enqueue_lock = asyncio.Lock()
@@ -606,14 +620,17 @@ def create_router(
         """(job id, queue position, extra line for the "queued" message) or a rejection text."""
         assert item.file_id is not None
         async with enqueue_lock:
-            rejection, paid = await _check_limits(user, item.lang, preview=preview)
+            rejection, credit = await _check_limits(user, item.lang, preview=preview)
             if rejection:
                 return rejection
+            paid, bonus = credit == "paid", credit == "bonus"
             left: int | None = None
             if paid:
                 left = await db.spend_paid_video(user.id)
-                if left is None:
-                    return t(item.lang, "rej.other")
+            elif bonus:
+                left = await db.spend_bonus_video(user.id)
+            if credit is not None and left is None:
+                return t(item.lang, "rej.other")
             try:
                 job_id, position = await db.enqueue_job(
                     user_id=item.user_id,
@@ -628,11 +645,17 @@ def create_router(
                     media_kind=item.media_kind,
                     caption_plan_json=plan.to_json() if plan else None,
                     paid=paid,
+                    bonus=bonus,
                 )
             except Exception:
                 if paid:
                     await db.return_paid_video(user.id)
+                elif bonus:
+                    await db.return_bonus_video(user.id)
                 raise
+            if bonus:
+                await _log(user.id, "bonus_used", str(left))
+                return job_id, position, "\n\n" + t(item.lang, "bonus.used", left=left)
             if not paid:
                 return job_id, position, ""
             await _log(user.id, "pay_use", str(left))
@@ -651,6 +674,9 @@ def create_router(
             max_dur=fmt_dur(settings.max_duration_sec),
             limits=limits,
         )
+        bonus = await db.get_bonus_videos(user.id)
+        if bonus:
+            text += "\n\n" + t(lang, "bonus.start_left", left=bonus)
         if settings.payments.enabled:
             left = await db.get_paid_videos(user.id)
             text += "\n\n" + (t(lang, "pay.start_left", left=left) if left else t(lang, "pay.start"))
@@ -672,6 +698,9 @@ def create_router(
             try:
                 if await db.set_referrer(message.from_user.id, referrer):
                     await _log(message.from_user.id, "ref_join")
+                    # The new friend gets their bonus videos at once; the inviter after the
+                    # friend's first finished video (retention.reward_inviter).
+                    await welcome_invited(db, settings.retention, message.from_user.id)
             except Exception:  # noqa: BLE001 - an invite link must never break /start
                 logger.debug("Could not store referrer.", exc_info=True)
         # First visit: choose the interface language before anything else.
@@ -852,7 +881,7 @@ def create_router(
             await reply(t(lang, "too_long", dur=fmt_dur(duration), max_dur=fmt_dur(settings.max_duration_sec)))
             return
 
-        rejection, _paid = await _check_limits(user, lang)
+        rejection, _credit = await _check_limits(user, lang)
         if rejection:
             await reply(rejection)
             return

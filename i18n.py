@@ -937,10 +937,10 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "The “🔁 Another style” button under a finished video redoes it without uploading again.",
     ),
     "tip.invite": (
-        "Do'stingizni taklif qiling: u birinchi videosini qilsa, sizga +{bonus} bonus video. /invite",
-        "Пригласите друга: когда он смонтирует первое видео, вам +{bonus} бонусных видео. /invite",
-        "Досыңызды шақырыңыз: ол алғашқы бейнесін жасаса, сізге +{bonus} бонус бейне. /invite",
-        "Invite a friend: when they edit their first video, you get +{bonus} bonus videos. /invite",
+        "Do'stingizni taklif qiling: ikkalangizga +{bonus} tadan bonus video. /invite",
+        "Пригласите друга: вам обоим по +{bonus} бонусных видео. /invite",
+        "Досыңызды шақырыңыз: екеуіңізге де +{bonus} бонус бейнеден. /invite",
+        "Invite a friend: you both get +{bonus} bonus videos. /invite",
     ),
     "rm.btn_off": (
         "🔕 Eslatmalarni o'chirish", "🔕 Отключить напоминания", "🔕 Еске салуды өшіру", "🔕 Turn off reminders",
@@ -960,25 +960,51 @@ _T: dict[str, tuple[str, str, str, str]] = {
     ),
     "inv.text": (
         "👥 <b>Do'stlarni taklif qiling</b>\n\n"
-        "Shu havolani do'stingizga yuboring. U botga kirib, birinchi videosini montaj qilsa, sizga "
-        "<b>+{bonus} bonus video</b> beriladi. Bonus soatlik limit tugaganda ishlatiladi.\n\n"
+        "Shu havolani do'stingizga yuboring. U botga birinchi marta shu havola orqali kirsa, unga darhol "
+        "<b>+{bonus} bonus video</b> beriladi. U birinchi videosini montaj qilgach, sizga ham "
+        "<b>+{bonus} bonus video</b> qo'shiladi.\n"
+        "Bonus videolar kunlik bepul video tugaganda ishlatiladi, muddati yo'q.\n\n"
         "🔗 {link}\n\n"
         "Taklif qilganlaringiz: {joined} · video qilganlar: {done}\n🎁 Bonus videolaringiz: {left}",
         "👥 <b>Приглашайте друзей</b>\n\n"
-        "Отправьте эту ссылку другу. Когда он зайдёт в бота и смонтирует первое видео, вы получите "
-        "<b>+{bonus} бонусных видео</b>. Бонус тратится, когда закончился лимит в час.\n\n"
+        "Отправьте эту ссылку другу. Если он впервые зайдёт в бота по ней, он сразу получит "
+        "<b>+{bonus} бонусных видео</b>. Когда он смонтирует первое видео, вы тоже получите "
+        "<b>+{bonus} бонусных видео</b>.\n"
+        "Бонусные видео тратятся после бесплатного видео на день и не сгорают.\n\n"
         "🔗 {link}\n\n"
         "Вы пригласили: {joined} · смонтировали видео: {done}\n🎁 Ваши бонусные видео: {left}",
         "👥 <b>Достарыңызды шақырыңыз</b>\n\n"
-        "Осы сілтемені досыңызға жіберіңіз. Ол ботқа кіріп, алғашқы бейнесін монтаждаса, сізге "
-        "<b>+{bonus} бонус бейне</b> беріледі. Бонус сағаттық шек біткенде қолданылады.\n\n"
+        "Осы сілтемені досыңызға жіберіңіз. Ол ботқа алғаш рет осы сілтеме арқылы кірсе, оған бірден "
+        "<b>+{bonus} бонус бейне</b> беріледі. Ол алғашқы бейнесін монтаждаған соң, сізге де "
+        "<b>+{bonus} бонус бейне</b> қосылады.\n"
+        "Бонус бейнелер күндік тегін бейне біткенде жұмсалады, мерзімі жоқ.\n\n"
         "🔗 {link}\n\n"
         "Шақырғандарыңыз: {joined} · бейне жасағандар: {done}\n🎁 Бонус бейнелеріңіз: {left}",
         "👥 <b>Invite friends</b>\n\n"
-        "Send this link to a friend. When they open the bot and edit their first video, you get "
-        "<b>+{bonus} bonus videos</b>. Bonus videos are used when your hourly limit is reached.\n\n"
+        "Send this link to a friend. If they open the bot for the first time through it, they get "
+        "<b>+{bonus} bonus videos</b> right away. When they edit their first video, you get "
+        "<b>+{bonus} bonus videos</b> too.\n"
+        "Bonus videos are used after your free video of the day and don't expire.\n\n"
         "🔗 {link}\n\n"
         "You invited: {joined} · edited a video: {done}\n🎁 Your bonus videos: {left}",
+    ),
+    "inv.hint": (
+        "🎁 Do'stingizni taklif qiling, ikkalangizga +{bonus} tadan bonus video: /invite",
+        "🎁 Пригласите друга, вам обоим по +{bonus} бонусных видео: /invite",
+        "🎁 Досыңызды шақырыңыз, екеуіңізге де +{bonus} бонус бейнеден: /invite",
+        "🎁 Invite a friend and you both get +{bonus} bonus videos: /invite",
+    ),
+    "bonus.used": (
+        "🎁 1 ta bonus video ishlatildi, qoldi: {left}.",
+        "🎁 Использовано 1 бонусное видео, осталось: {left}.",
+        "🎁 1 бонус бейне жұмсалды, қалды: {left}.",
+        "🎁 1 bonus video used, {left} left.",
+    ),
+    "bonus.start_left": (
+        "🎁 Sizda {left} ta bonus video bor (kunlik bepul video tugaganda ishlatiladi). Ko'proq: /invite",
+        "🎁 У вас {left} бонусных видео (тратятся после бесплатного видео на день). Ещё: /invite",
+        "🎁 Сізде {left} бонус бейне бар (күндік тегін бейне біткенде жұмсалады). Тағы: /invite",
+        "🎁 You have {left} bonus videos (used after your free video of the day). More: /invite",
     ),
     "inv.plain": (
         "👥 Botni do'stlaringizga ulashing:\n\n🔗 {link}",
@@ -995,13 +1021,13 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "inv.btn_share": ("📤 Do'stga yuborish", "📤 Отправить другу", "📤 Досқа жіберу", "📤 Send to a friend"),
     "inv.reward": (
         "🎉 Siz taklif qilgan do'stingiz birinchi videosini tayyorladi! Sizga <b>+{bonus} bonus video</b> "
-        "qo'shildi (jami {total}). Soatlik limit tugaganda o'zi ishlatiladi.",
+        "qo'shildi (jami {total}). Kunlik bepul video tugaganda o'zi ishlatiladi.",
         "🎉 Приглашённый вами друг смонтировал первое видео! Вам добавлено <b>+{bonus} бонусных видео</b> "
-        "(всего {total}). Они тратятся сами, когда закончится лимит в час.",
+        "(всего {total}). Они тратятся сами после бесплатного видео на день.",
         "🎉 Сіз шақырған досыңыз алғашқы бейнесін жасады! Сізге <b>+{bonus} бонус бейне</b> қосылды "
-        "(барлығы {total}). Сағаттық шек біткенде өзі қолданылады.",
+        "(барлығы {total}). Күндік тегін бейне біткенде өзі жұмсалады.",
         "🎉 The friend you invited edited their first video! You got <b>+{bonus} bonus videos</b> "
-        "(total {total}). They are used automatically when your hourly limit is reached.",
+        "(total {total}). They are used automatically after your free video of the day.",
     ),
     "subedit.open": (
         "✏️ Subtitrni tuzatish", "✏️ Исправить субтитры", "✏️ Субтитрді түзету", "✏️ Edit subtitles",
@@ -1043,7 +1069,12 @@ _T: dict[str, tuple[str, str, str, str]] = {
     ),
     "btn.reedit": ("🔁 Boshqa uslubda", "🔁 В другом стиле", "🔁 Басқа стильде", "🔁 Another style"),
     "btn.invite": ("👥 Do'stga ulashish", "👥 Поделиться", "👥 Бөлісу", "👥 Share with a friend"),
-    "cmd.invite": ("Do'stlarni taklif qilish", "Пригласить друзей", "Достарды шақыру", "Invite friends"),
+    "cmd.invite": (
+        "Do'st taklif qilish: ikkalangizga bonus video",
+        "Пригласить друга: бонусные видео вам обоим",
+        "Досты шақыру: екеуіңізге бонус бейне",
+        "Invite a friend: bonus videos for you both",
+    ),
     # --- Telegram Stars video packs (payments.py) ----------------------------
     "cmd.buy": ("Video paket sotib olish (⭐ Stars)", "Купить пакет видео (⭐ Stars)",
                 "Бейне пакетін сатып алу (⭐ Stars)", "Buy a video pack (⭐ Stars)"),
