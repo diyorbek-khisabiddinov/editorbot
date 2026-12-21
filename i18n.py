@@ -418,7 +418,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "btn.classic": ("Avvalgi 6 uslub", "6 прежних стилей", "Бұрынғы 6 стиль", "6 classic styles"),
     "btn.try_clip": ("🎞 Videomda sinash · 10 soniya", "🎞 На моём видео · 10 секунд", "🎞 Өз бейнемде көру · 10 секунд", "🎞 Try on my video · 10 sec"),
     "clip.queue": ("Qisqa namuna tayyorlanmoqda…", "Готовим фрагмент…", "Үзінді дайындалып жатыр…", "Preparing a short preview…"),
-    "clip.wait": ("🎞 Namuna #{job_id} · Navbatda {position}", "🎞 Превью #{job_id} · В очереди {position}", "🎞 Үзінді #{job_id} · Кезекте {position}", "🎞 Preview #{job_id} · Queue position {position}"),
+    "clip.wait": ("🎞 Namuna · Navbatda {position}", "🎞 Превью · В очереди {position}", "🎞 Үзінді · Кезекте {position}", "🎞 Preview · Queue position {position}"),
     "clip.title": ("🎞 Videongizdan namuna", "🎞 Фрагмент вашего видео", "🎞 Бейнеңізден үзінді", "🎞 Your video preview"),
     "clip.limit": ("Yana {wait} daqiqadan keyin namuna olish mumkin.", "Новый фрагмент можно сделать через {wait} мин.", "Жаңа үзіндіні {wait} минуттан кейін көруге болады.", "Try another preview in {wait} min."),
     "clip.again": (
@@ -526,13 +526,13 @@ _T: dict[str, tuple[str, str, str, str]] = {
     ),
     "queued.toast": ("Navbatga qo'shildi", "Добавлено в очередь", "Кезекке қосылды", "Added to the queue"),
     "queued": (
-        "📥 <b>#{job_id}</b> navbatda · o'rni: {position}\n<i>{summary}</i>\n\n"
+        "📥 <b>Navbatda</b> · o'rni: {position}\n<i>{summary}</i>\n\n"
         "Tayyor bo'lishi bilan shu yerga yuboraman.",
-        "📥 <b>#{job_id}</b> в очереди · место: {position}\n<i>{summary}</i>\n\n"
+        "📥 <b>В очереди</b> · место: {position}\n<i>{summary}</i>\n\n"
         "Пришлю сюда, как только будет готово.",
-        "📥 <b>#{job_id}</b> кезекте · орны: {position}\n<i>{summary}</i>\n\n"
+        "📥 <b>Кезекте</b> · орны: {position}\n<i>{summary}</i>\n\n"
         "Дайын болған соң осында жіберемін.",
-        "📥 <b>#{job_id}</b> queued · position: {position}\n<i>{summary}</i>\n\n"
+        "📥 <b>Queued</b> · position: {position}\n<i>{summary}</i>\n\n"
         "I'll send it here as soon as it's ready.",
     ),
     "rej.active": (
@@ -600,7 +600,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Кезекте күтіп тұрған бейнеңіз жоқ (өңделіп жатқан бейне тоқтатылмайды).",
         "You have no queued videos (a video already processing can't be stopped).",
     ),
-    "cancel.job": ("🚫 #{job_id} bekor qilindi.", "🚫 #{job_id} отменено.", "🚫 #{job_id} болдырылмады.", "🚫 #{job_id} cancelled."),
+    "cancel.job": ("🚫 Video bekor qilindi.", "🚫 Видео отменено.", "🚫 Бейне болдырылмады.", "🚫 Video cancelled."),
     "cancel.done": (
         "🚫 {n} ta video navbatdan olib tashlandi.",
         "🚫 Удалено из очереди: {n}.",
@@ -651,25 +651,31 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "📝 <b>Ready post caption</b> — tap the block below to copy it:",
     ),
     "done.status": (
-        "✅ <b>#{job_id}</b> tayyor · {summary}",
-        "✅ <b>#{job_id}</b> готово · {summary}",
-        "✅ <b>#{job_id}</b> дайын · {summary}",
-        "✅ <b>#{job_id}</b> done · {summary}",
+        "✅ <b>#{n}</b> tayyor · {summary}",
+        "✅ <b>#{n}</b> готово · {summary}",
+        "✅ <b>#{n}</b> дайын · {summary}",
+        "✅ <b>#{n}</b> done · {summary}",
+    ),
+    "done.status_plain": (
+        "✅ <b>Tayyor</b> · {summary}",
+        "✅ <b>Готово</b> · {summary}",
+        "✅ <b>Дайын</b> · {summary}",
+        "✅ <b>Done</b> · {summary}",
     ),
     "timeout": (
-        "⏱ <b>#{job_id}</b>: vaqt limiti ({limit} s) tugadi. Qisqaroq video yuboring.",
-        "⏱ <b>#{job_id}</b>: превышен лимит времени ({limit} сек). Отправьте видео покороче.",
-        "⏱ <b>#{job_id}</b>: уақыт шегі ({limit} сек) бітті. Қысқарақ бейне жіберіңіз.",
-        "⏱ <b>#{job_id}</b>: time limit ({limit} s) exceeded. Please send a shorter video.",
+        "⏱ Vaqt limiti ({limit} s) tugadi. Qisqaroq video yuboring.",
+        "⏱ Превышен лимит времени ({limit} сек). Отправьте видео покороче.",
+        "⏱ Уақыт шегі ({limit} сек) бітті. Қысқарақ бейне жіберіңіз.",
+        "⏱ Time limit ({limit} s) exceeded. Please send a shorter video.",
     ),
     "e.crashed": (
-        "❌ <b>#{job_id}</b>: bu video ikki marta botni to'xtatib qo'ydi (kompyuter xotirasi yetmadi). "
+        "❌ Bu video ikki marta botni to'xtatib qo'ydi (kompyuter xotirasi yetmadi). "
         "Qisqaroq yoki kichikroq sifatdagi video yuboring.",
-        "❌ <b>#{job_id}</b>: это видео дважды остановило бота (не хватило памяти компьютера). "
+        "❌ Это видео дважды остановило бота (не хватило памяти компьютера). "
         "Отправьте видео покороче или в меньшем качестве.",
-        "❌ <b>#{job_id}</b>: бұл бейне ботты екі рет тоқтатып тастады (компьютер жадысы жетпеді). "
+        "❌ Бұл бейне ботты екі рет тоқтатып тастады (компьютер жадысы жетпеді). "
         "Қысқарақ не сапасы төменірек бейне жіберіңіз.",
-        "❌ <b>#{job_id}</b>: this video stopped the bot twice (the computer ran out of memory). "
+        "❌ This video stopped the bot twice (the computer ran out of memory). "
         "Please send a shorter or lower-resolution video.",
     ),
     "e.too_long": (
