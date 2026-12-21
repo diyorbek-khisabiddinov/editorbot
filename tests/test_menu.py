@@ -72,8 +72,8 @@ class MenuTextTests(unittest.TestCase):
         for name in USER_COMMANDS + ADMIN_COMMANDS:
             texts = [t(lang, f"cmd.{name}") for lang in LANGS]
             self.assertTrue(all(texts), name)
-        self.assertEqual(t("uz", "cmd.invite"), "Do'stlarni taklif qilish")
-        self.assertEqual(t("ru", "cmd.invite"), "Пригласить друзей")
+        self.assertEqual(t("uz", "cmd.invite"), "Do'st taklif qilish: ikkalangizga bonus video")
+        self.assertEqual(t("ru", "cmd.invite"), "Пригласить друга: бонусные видео вам обоим")
 
     def test_admin_commands_only_for_admins(self) -> None:
         user = [c.command for c in menu_commands("uz")]
