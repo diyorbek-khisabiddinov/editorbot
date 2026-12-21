@@ -65,6 +65,23 @@ class EnqueueCheck:
     retry_after_sec: float = 0.0
 
 
+CANCEL_MARK = "cancelled by user"
+
+# Jobs that count toward the "#N" users see: every finished or failed video, but no previews
+# and no jobs the user cancelled before they started. "o" is the alias of the jobs table.
+COUNTED_JOB_SQL = (
+    "o.style != 'preview' AND (o.status = 'done' OR (o.status = 'failed' "
+    f"AND COALESCE(o.error_message, '') NOT LIKE '%{CANCEL_MARK}%'))"
+)
+# The next number for the job whose id is bound to "?": its old number, or one more than
+# the counted jobs other than itself.
+_NEXT_NUMBER_SQL = f"COALESCE(done_no, (SELECT COUNT(*) FROM jobs o WHERE o.id != ? AND {COUNTED_JOB_SQL}) + 1)"
+
+
+def _is_cancel(error_message: str | None) -> bool:
+    return CANCEL_MARK in (error_message or "")
+
+
 class JobDatabase:
     """Async SQLite queue manager for sequential video processing."""
 
@@ -136,7 +153,7 @@ class JobDatabase:
         # 1 = this job used a video bought with Telegram Stars (payments.py); given back if it fails.
         if "paid" not in columns:
             await conn.execute("ALTER TABLE jobs ADD COLUMN paid INTEGER NOT NULL DEFAULT 0;")
-        # Which finished video this was, counted over all users (the "#90" users see when it's ready).
+        # The video's number over all users, done or failed (the "#90" users see when it's ready).
         if "done_no" not in columns:
             await conn.execute("ALTER TABLE jobs ADD COLUMN done_no INTEGER;")
         await conn.execute(
@@ -405,12 +422,15 @@ class JobDatabase:
             ]
         if rows:
             await self._give_back_paid("status = 'processing' AND attempts >= ?", (max_attempts,))
-            await conn.execute(
-                "UPDATE jobs SET status = 'failed', caption_plan = NULL, finished_at = ?, "
-                "error_message = 'stopped the bot on every attempt' "
-                "WHERE status = 'processing' AND attempts >= ?;",
-                (time.time(), max_attempts),
-            )
+            # One job per statement, so each failed video takes its own number.
+            for job_id, *_ in rows:
+                await conn.execute(
+                    "UPDATE jobs SET status = 'failed', caption_plan = NULL, finished_at = ?, "
+                    "error_message = 'stopped the bot on every attempt', "
+                    f"done_no = CASE WHEN style = 'preview' THEN NULL ELSE {_NEXT_NUMBER_SQL} END "
+                    "WHERE id = ? AND status = 'processing';",
+                    (time.time(), job_id, job_id),
+                )
             await conn.commit()
             logger.error("Gave up on %d job(s) that crashed the bot %d times: %s",
                          len(rows), max_attempts, [r[0] for r in rows])
@@ -678,36 +698,52 @@ class JobDatabase:
         )
 
     async def mark_done(self, job_id: int, caption_plan_json: str | None = None) -> int | None:
-        """Mark the job done. Returns its place among all finished videos (previews not counted).
+        """Mark the job done. Returns its number among all counted videos (see COUNTED_JOB_SQL).
 
-        The number is the same count /stats shows as finished videos, so the 90th finished
-        video says #90, whatever its job id (failed, cancelled and preview jobs use ids too).
+        Done and failed videos both take the next number, so the 100th video the bot worked
+        on is #100 whether or not it came out. Previews and cancelled jobs take none.
         """
         conn = self._require_conn()
         # One statement, so two jobs finishing together can't get the same number.
         await conn.execute(
             "UPDATE jobs SET status = 'done', finished_at = ?, error_message = NULL, caption_plan = ?, "
-            "done_no = CASE WHEN style = 'preview' THEN NULL ELSE COALESCE(done_no, "
-            "(SELECT COUNT(*) FROM jobs o WHERE o.status = 'done' AND o.style != 'preview' AND o.id != ?) + 1) END "
+            f"done_no = CASE WHEN style = 'preview' THEN NULL ELSE {_NEXT_NUMBER_SQL} END "
             "WHERE id = ?;",
             (time.time(), caption_plan_json, job_id, job_id),
         )
-        async with conn.execute("SELECT done_no FROM jobs WHERE id = ?;", (job_id,)) as cur:
-            row = await cur.fetchone()
+        number = await self._job_number(job_id)
         await self._prune_caption_plans()
         await conn.commit()
-        return int(row["done_no"]) if row is not None and row["done_no"] is not None else None
+        return number
 
-    async def mark_failed(self, job_id: int, error_message: str, stage: str | None = None) -> None:
+    async def mark_failed(self, job_id: int, error_message: str, stage: str | None = None) -> int | None:
+        """Mark the job failed. A failed video still takes the next number (cancelled ones don't)."""
         conn = self._require_conn()
         await self._give_back_paid("id = ?", (job_id,))
+        counted = 0 if _is_cancel(error_message) else 1
         await conn.execute(
             "UPDATE jobs SET status = 'failed', caption_plan = NULL, finished_at = ?, "
-            "error_message = ?, fail_stage = ? "
+            "error_message = ?, fail_stage = ?, "
+            f"done_no = CASE WHEN style = 'preview' OR ? = 0 THEN done_no ELSE {_NEXT_NUMBER_SQL} END "
             "WHERE id = ?;",
-            (time.time(), error_message[:1000], stage, job_id),
+            (time.time(), error_message[:1000], stage, counted, job_id, job_id),
         )
+        number = await self._job_number(job_id)
         await conn.commit()
+        return number
+
+    async def _job_number(self, job_id: int) -> int | None:
+        async with self._require_conn().execute("SELECT done_no FROM jobs WHERE id = ?;", (job_id,)) as cur:
+            row = await cur.fetchone()
+        return int(row["done_no"]) if row is not None and row["done_no"] is not None else None
+
+    async def counted_videos(self) -> int:
+        """How many videos have a number so far: done or failed, without previews or cancels."""
+        async with self._require_conn().execute(
+            f"SELECT COUNT(*) AS n FROM jobs o WHERE {COUNTED_JOB_SQL};"
+        ) as cur:
+            row = await cur.fetchone()
+        return int(row["n"] or 0)
 
     async def get_stats(self) -> dict[str, int]:
         """Return counts per status for monitoring/admin `/stats`."""

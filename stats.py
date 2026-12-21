@@ -120,6 +120,7 @@ class StatsReport:
     ui_langs: Counter = field(default_factory=Counter)
     all_time_jobs: int = 0
     all_time_done: int = 0
+    all_time_counted: int = 0  # the "#N" users see: done + failed, without previews and cancels
     events_since: float | None = None
     top_users: list = field(default_factory=list)  # (label, videos) for the period, most first
     # Bringing people back (retention.py)
@@ -189,6 +190,7 @@ async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> S
 
     rows = await db.fetch_all("SELECT COUNT(*) AS n, SUM(status = 'done') AS d FROM jobs WHERE style != 'preview';")
     r.all_time_jobs, r.all_time_done = int(rows[0]["n"] or 0), int(rows[0]["d"] or 0)
+    r.all_time_counted = await db.counted_videos()
 
     for e in await db.fetch_all(
         "SELECT kind, detail, user_id FROM events WHERE ts >= ?;", (since,)
@@ -398,6 +400,7 @@ def format_report(r: StatsReport, now: float | None = None) -> str:
         lines.append(f"• O'rtacha uzunlik {fmt_secs(r.avg_duration)}"
                      + (f", montaj {fmt_secs(r.avg_work)}" if r.avg_work >= 1 else ""))
     lines.append(f"• Hamma vaqt: {r.all_time_jobs} ta, {r.all_time_done} tayyor")
+    lines.append(f"• Videolar raqami (tayyor + xato): #{r.all_time_counted}")
 
     lines += [
         "",
