@@ -15,6 +15,7 @@ from pathlib import Path
 from ai_router import DEFAULT_CHAINS, JOBS, KNOWN_PROVIDERS, AiSettings, normalize_lang
 from subscription import SubscriptionSettings, normalize_channel
 from downloader import LinkSettings, parse_link_settings  # noqa: I001  (kept apart for merges)
+from payments import PaymentSettings, parse_payment_settings
 from retention import RetentionSettings, parse_retention_settings
 
 try:
@@ -150,6 +151,8 @@ class Settings:
     links: LinkSettings = field(default_factory=LinkSettings)
     # Bringing people back: reminders, invites, buttons under a finished video.
     retention: RetentionSettings = field(default_factory=RetentionSettings)
+    # Video packs paid with Telegram Stars (payments.py): PAYMENTS, STARS_PACKS, PAY_SUPPORT.
+    payments: PaymentSettings = field(default_factory=PaymentSettings)
 
     def is_unlimited(self, user_id: int, username: str | None) -> bool:
         """True for users exempt from link download limits (matched by username or numeric ID)."""
@@ -417,6 +420,7 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         ),
         links=parse_link_settings(os.environ),
         retention=parse_retention_settings(os.environ),
+        payments=parse_payment_settings(os.environ),
     )
 
 

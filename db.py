@@ -126,6 +126,9 @@ class JobDatabase:
             await conn.execute("ALTER TABLE jobs ADD COLUMN media_kind TEXT;")
         if "fail_stage" not in columns:
             await conn.execute("ALTER TABLE jobs ADD COLUMN fail_stage TEXT;")
+        # 1 = this job used a video bought with Telegram Stars (payments.py); given back if it fails.
+        if "paid" not in columns:
+            await conn.execute("ALTER TABLE jobs ADD COLUMN paid INTEGER NOT NULL DEFAULT 0;")
         await conn.execute(
             """
             CREATE TABLE IF NOT EXISTS user_prefs (
@@ -196,6 +199,8 @@ class JobDatabase:
             ("referred_by", "INTEGER"),
             ("referral_rewarded", "INTEGER NOT NULL DEFAULT 0"),
             ("bonus_videos", "INTEGER NOT NULL DEFAULT 0"),
+            # Videos bought with Telegram Stars (payments.py), used once the free limit is reached.
+            ("paid_videos", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in user_cols:
                 await conn.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl};")
@@ -203,6 +208,21 @@ class JobDatabase:
             "CREATE INDEX IF NOT EXISTS idx_users_username ON users (username COLLATE NOCASE);"
         )
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_users_referred ON users (referred_by);")
+        # Telegram Stars payments. charge_id is Telegram's telegram_payment_charge_id (needed to refund).
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS payments (
+                charge_id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                videos INTEGER NOT NULL,
+                stars INTEGER NOT NULL,
+                payload TEXT,
+                created_at REAL NOT NULL,
+                refunded_at REAL
+            );
+            """
+        )
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_payments_user ON payments (user_id, created_at);")
         await conn.execute(
             """
             CREATE TABLE IF NOT EXISTS events (
@@ -374,6 +394,7 @@ class JobDatabase:
                 async for r in cur
             ]
         if rows:
+            await self._give_back_paid("status = 'processing' AND attempts >= ?", (max_attempts,))
             await conn.execute(
                 "UPDATE jobs SET status = 'failed', caption_plan = NULL, finished_at = ?, "
                 "error_message = 'stopped the bot on every attempt' "
@@ -421,15 +442,20 @@ class JobDatabase:
         user_daily_limit: int = 2,
         unlimited: bool = False,
         preview: bool = False,
+        skip_rate_limits: bool = False,
     ) -> EnqueueCheck:
-        """Check rolling edit limits and queue capacity for every user."""
+        """Check rolling edit limits and queue capacity for every user.
+
+        Jobs that used a bought video (paid = 1) do not take free hourly/daily slots.
+        skip_rate_limits: only the active-job and queue checks (for a video paid with Stars).
+        """
         conn = self._require_conn()
         now = time.time()
 
         # Cancelled jobs are also marked failed. Only the most recent jobs can block a slot.
         async with conn.execute(
             "SELECT created_at FROM jobs WHERE user_id = ? AND created_at > ? AND status != 'failed' "
-            "AND (style = 'preview') = ? ORDER BY created_at DESC LIMIT ?;",
+            "AND paid = 0 AND (style = 'preview') = ? ORDER BY created_at DESC LIMIT ?;",
             (user_id, now - 86400, int(preview), max(user_hourly_limit, user_daily_limit)),
         ) as cur:
             recent = [float(row["created_at"]) async for row in cur]
@@ -442,7 +468,7 @@ class JobDatabase:
         if len(recent) >= user_daily_limit:
             daily_wait = recent[user_daily_limit - 1] + 86400 - now
         # Both slots must be free before the user can submit the next edit.
-        if not unlimited and (hourly_wait > 0 or daily_wait > 0):
+        if not unlimited and not skip_rate_limits and (hourly_wait > 0 or daily_wait > 0):
             return EnqueueCheck(
                 allowed=False,
                 reason="daily_limit" if daily_wait >= hourly_wait else "hourly_limit",
@@ -500,17 +526,22 @@ class JobDatabase:
         options_json: str | None = None,
         media_kind: str | None = None,
         caption_plan_json: str | None = None,
+        paid: bool = False,
     ) -> tuple[int, int]:
-        """Insert a new pending job and return `(job_id, queue_position)`."""
+        """Insert a new pending job and return `(job_id, queue_position)`.
+
+        paid: the job uses a video bought with Stars (given back if the job fails).
+        """
         conn = self._require_conn()
         now = time.time()
         cursor = await conn.execute(
             """
             INSERT INTO jobs (
                 user_id, chat_id, status_message_id, file_id, file_unique_id,
-                file_size_bytes, duration_sec, style, status, created_at, options, media_kind, caption_plan
+                file_size_bytes, duration_sec, style, status, created_at, options, media_kind, caption_plan,
+                paid
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?);
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?);
             """,
             (
                 user_id,
@@ -525,6 +556,7 @@ class JobDatabase:
                 options_json,
                 media_kind,
                 caption_plan_json,
+                int(paid),
             ),
         )
         await conn.commit()
@@ -638,6 +670,7 @@ class JobDatabase:
 
     async def mark_failed(self, job_id: int, error_message: str, stage: str | None = None) -> None:
         conn = self._require_conn()
+        await self._give_back_paid("id = ?", (job_id,))
         await conn.execute(
             "UPDATE jobs SET status = 'failed', caption_plan = NULL, finished_at = ?, "
             "error_message = ?, fail_stage = ? "
@@ -670,6 +703,7 @@ class JobDatabase:
                 async for r in cur
             ]
         if rows:
+            await self._give_back_paid("user_id = ? AND status = 'pending'", (user_id,))
             await conn.execute(
                 "UPDATE jobs SET status = 'failed', caption_plan = NULL, finished_at = ?, "
                 "error_message = 'cancelled by user' "
@@ -911,3 +945,113 @@ class JobDatabase:
             "ORDER BY last_seen DESC;"
         )
         return [int(r["user_id"]) for r in rows]
+
+    # --- Telegram Stars payments (payments.py) ------------------------------------------------
+
+    async def _give_back_paid(self, where: str, params: tuple) -> int:
+        """Failed or cancelled jobs do not use up a bought video: return it (no commit here)."""
+        conn = self._require_conn()
+        cond = f"({where}) AND paid = 1"
+        async with conn.execute(f"SELECT user_id, COUNT(*) AS n FROM jobs WHERE {cond} GROUP BY user_id;",
+                                params) as cur:
+            rows = [(int(r["user_id"]), int(r["n"])) async for r in cur]
+        for uid, n in rows:
+            await conn.execute("UPDATE users SET paid_videos = paid_videos + ? WHERE user_id = ?;", (n, uid))
+        if rows:
+            await conn.execute(f"UPDATE jobs SET paid = 0 WHERE {cond};", params)
+        return sum(n for _, n in rows)
+
+    async def get_paid_videos(self, user_id: int) -> int:
+        conn = self._require_conn()
+        async with conn.execute("SELECT paid_videos FROM users WHERE user_id = ?;", (user_id,)) as cur:
+            row = await cur.fetchone()
+        return int(row["paid_videos"] or 0) if row else 0
+
+    async def spend_paid_video(self, user_id: int) -> int | None:
+        """Take one bought video. Returns how many are left, or None if the user had none."""
+        conn = self._require_conn()
+        cur = await conn.execute(
+            "UPDATE users SET paid_videos = paid_videos - 1 WHERE user_id = ? AND paid_videos > 0;", (user_id,)
+        )
+        await conn.commit()
+        if not cur.rowcount:
+            return None
+        return await self.get_paid_videos(user_id)
+
+    async def return_paid_video(self, user_id: int) -> None:
+        conn = self._require_conn()
+        await conn.execute("UPDATE users SET paid_videos = paid_videos + 1 WHERE user_id = ?;", (user_id,))
+        await conn.commit()
+
+    async def add_payment(
+        self, *, user_id: int, charge_id: str, videos: int, stars: int, payload: str, now: float | None = None,
+    ) -> int | None:
+        """Store a successful Stars payment and add its videos, once per charge id.
+
+        Returns the user's bought videos now, or None if this charge was already stored.
+        """
+        conn = self._require_conn()
+        ts = time.time() if now is None else now
+        try:
+            cur = await conn.execute(
+                "INSERT OR IGNORE INTO payments (charge_id, user_id, videos, stars, payload, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?);",
+                (charge_id, user_id, videos, stars, payload, ts),
+            )
+            if not cur.rowcount:
+                await conn.rollback()
+                return None
+            await conn.execute(
+                "INSERT OR IGNORE INTO users (user_id, first_seen, last_seen) VALUES (?, ?, ?);", (user_id, ts, ts)
+            )
+            await conn.execute(
+                "UPDATE users SET paid_videos = paid_videos + ? WHERE user_id = ?;", (videos, user_id)
+            )
+            await conn.commit()
+        except Exception:
+            await conn.rollback()
+            raise
+        return await self.get_paid_videos(user_id)
+
+    async def get_payment(self, charge_id: str) -> aiosqlite.Row | None:
+        conn = self._require_conn()
+        async with conn.execute("SELECT * FROM payments WHERE charge_id = ?;", (charge_id,)) as cur:
+            return await cur.fetchone()
+
+    async def mark_refunded(self, charge_id: str, *, now: float | None = None) -> tuple[int, int] | None:
+        """After Telegram refunded a payment: take its unused videos back.
+
+        Returns (videos taken back, videos left) or None if unknown or already refunded.
+        """
+        conn = self._require_conn()
+        ts = time.time() if now is None else now
+        row = await self.get_payment(charge_id)
+        if row is None or row["refunded_at"] is not None:
+            return None
+        user_id, videos = int(row["user_id"]), int(row["videos"])
+        taken = min(videos, await self.get_paid_videos(user_id))
+        await conn.execute("UPDATE payments SET refunded_at = ? WHERE charge_id = ?;", (ts, charge_id))
+        await conn.execute("UPDATE users SET paid_videos = paid_videos - ? WHERE user_id = ?;", (taken, user_id))
+        await conn.commit()
+        return taken, await self.get_paid_videos(user_id)
+
+    async def recent_payments(self, limit: int = 10, user_id: int | None = None) -> list[aiosqlite.Row]:
+        sql = ("SELECT p.*, u.username FROM payments p LEFT JOIN users u ON u.user_id = p.user_id "
+               + ("WHERE p.user_id = ? " if user_id is not None else "")
+               + "ORDER BY p.created_at DESC LIMIT ?;")
+        params = (user_id, limit) if user_id is not None else (limit,)
+        return await self.fetch_all(sql, params)
+
+    async def payment_totals(self, since: float = 0.0) -> dict[str, int]:
+        """Counts for /payments: paid (not refunded) count and Stars, refunds, buyers."""
+        rows = await self.fetch_all(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(stars), 0) AS stars, COUNT(DISTINCT user_id) AS buyers, "
+            "COALESCE(SUM(videos), 0) AS videos FROM payments WHERE refunded_at IS NULL AND created_at >= ?;",
+            (since,),
+        )
+        refunds = await self.fetch_all(
+            "SELECT COUNT(*) AS n FROM payments WHERE refunded_at IS NOT NULL AND created_at >= ?;", (since,)
+        )
+        r = rows[0]
+        return {"count": int(r["n"]), "stars": int(r["stars"]), "buyers": int(r["buyers"]),
+                "videos": int(r["videos"]), "refunds": int(refunds[0]["n"])}

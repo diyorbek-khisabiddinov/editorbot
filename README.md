@@ -228,6 +228,7 @@ editorbot/
 ├── key_manager.py    # Per-provider API key rotation and shared error types
 ├── net_tls.py        # HTTPS trust: the PC's own certificates (truststore) + CA_BUNDLE
 ├── subscription.py   # Required channel subscription check (REQUIRED_CHANNEL)
+├── payments.py       # Video packs for Telegram Stars (/buy, /payments, /refund)
 ├── updater.py        # /update steps: git fetch/pull, pip, tests, rollback
 ├── update_bot.py     # /update, /restart, /version admin commands and the after-restart report
 ├── setkey_bot.py     # /setkey: admins write keys into .env from Telegram (env_edit.py edits the file)
@@ -360,6 +361,23 @@ trafikni o'z sertifikati bilan qayta imzolayapti va bot AI xizmatlariga ulana ol
   bilan kelganlar, eslatmani o'chirgan va bloklaganlar.
 
 Hammasi `.env` dagi "Bringing people back" bo'limida sozlanadi.
+
+## Video paketlar (Telegram Stars)
+
+`/buy` Telegram Stars bilan video paketlarni sotadi. Telegram botlar ichidagi raqamli xizmatlar
+uchun faqat Stars'ga ruxsat beradi, shuning uchun BotFather'da hech narsa sozlash shart emas
+(provider token yo'q, valyuta `XTR`).
+
+- Standart paketlar: 4 video 100 ⭐, 12 video 250 ⭐, 30 video 500 ⭐ (`STARS_PACKS`).
+- Paket videolari faqat bepul limit (soatlik/kunlik) tugaganda ishlatiladi, muddati yo'q.
+  Montaj xato bilan tugasa yoki bekor qilinsa, video paketga qaytadi.
+- Video faqat Telegram `successful_payment` yuborgandan keyin beriladi, har bir to'lov
+  (`telegram_payment_charge_id`) bir marta.
+- `/terms`, `/paysupport` (`PAY_SUPPORT`) Telegram talabi bo'yicha har doim ishlaydi.
+- Adminlar: `/payments` (jami va oxirgi to'lovlar, `/payments <user id>`), `/refund <charge id>`
+  (Stars'ni qaytaradi va ishlatilmagan videolarni olib qo'yadi).
+- `PAYMENTS=0` sotishni o'chiradi; sotib olingan videolar baribir ishlaydi.
+- Pulni chiqarish: Stars to'lovdan 21 kun o'tgach Fragment orqali chiqariladi.
 
 ## Required channel subscription
 
