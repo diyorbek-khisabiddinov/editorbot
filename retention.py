@@ -132,6 +132,13 @@ def pick_tip(lang: str, user_id: int, count: int, bonus: int, now: float) -> str
     return t(lang, key, bonus=bonus) if key == "tip.invite" else t(lang, key)
 
 
+def share_text(rs: RetentionSettings, lang: str) -> str:
+    """What the inviter sends to a friend, in the inviter's own bot language."""
+    if rs.referral_bonus > 0:
+        return t(lang, "inv.share", bonus=rs.referral_bonus)
+    return t(lang, "inv.share_plain")
+
+
 def invite_hint(rs: RetentionSettings, lang: str) -> str:
     """One line under "limit reached" messages: invite a friend, both get bonus videos."""
     return t(lang, "inv.hint", bonus=rs.referral_bonus) if rs.referral_bonus > 0 else ""
@@ -407,7 +414,7 @@ def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids
         else:
             text = t(lang, "inv.plain", link=html.escape(link))
         markup = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text=t(lang, "inv.btn_share"), url=share_url(link, t(lang, "inv.share")))
+            InlineKeyboardButton(text=t(lang, "inv.btn_share"), url=share_url(link, share_text(rs, lang)))
         ]])
         await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup,
                                disable_web_page_preview=True)

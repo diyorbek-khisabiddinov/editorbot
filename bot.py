@@ -675,7 +675,10 @@ def create_router(
             limits=limits,
         )
         bonus = await db.get_bonus_videos(user.id)
-        if bonus:
+        if bonus and await db.is_fresh_invitee(user.id):
+            # Came by a friend's link and has not tried the bot yet: the gift goes first.
+            text = t(lang, "inv.gift", bonus=bonus) + "\n\n" + text
+        elif bonus:
             text += "\n\n" + t(lang, "bonus.start_left", left=bonus)
         if settings.payments.enabled:
             left = await db.get_paid_videos(user.id)

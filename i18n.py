@@ -1013,10 +1013,34 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "👥 Share the bot with your friends:\n\n🔗 {link}",
     ),
     "inv.share": (
+        "🎁 Senga {bonus} ta BEPUL video montaj sovg'a! Bot Reels va Stories videolaringni o'zi montaj "
+        "qiladi: pauzalarni kesadi, chiroyli subtitr qo'shadi. Ulgur: havolani bos va birinchi videongni "
+        "hoziroq montaj qil!",
+        "🎁 Тебе {bonus} БЕСПЛАТНЫХ монтажа видео в подарок! Бот сам смонтирует твои Reels и Stories: "
+        "вырежет паузы, добавит красивые субтитры. Успей: жми на ссылку и смонтируй первое видео прямо "
+        "сейчас!",
+        "🎁 Саған {bonus} ТЕГІН бейне монтажы сыйлыққа! Бот Reels пен Stories бейнелеріңді өзі монтаждайды: "
+        "үзілістерді қияды, әдемі субтитр қосады. Үлгер: сілтемені бас та, алғашқы бейнеңді дәл қазір "
+        "монтаждат!",
+        "🎁 {bonus} FREE video edits for you! This bot edits your Reels and Stories by itself: cuts the "
+        "pauses, adds great-looking subtitles. Hurry: tap the link and get your first video edited right "
+        "now!",
+    ),
+    "inv.share_plain": (
         "Reels va Stories videolarni o'zi montaj qiladigan bot: pauzalarni kesadi, subtitr qo'shadi.",
         "Бот, который сам монтирует Reels и Stories: режет паузы, добавляет субтитры.",
         "Reels пен Stories бейнелерін өзі монтаждайтын бот: үзілістерді қияды, субтитр қосады.",
         "A bot that edits Reels and Stories for you: cuts pauses, adds subtitles.",
+    ),
+    "inv.gift": (
+        "🎁 Do'stingiz sizga <b>{bonus} ta bepul video</b> sovg'a qildi! Ulguring: videongizni hoziroq "
+        "yuboring, montaj qilib beraman.",
+        "🎁 Друг подарил вам <b>{bonus} бесплатных видео</b>! Успейте: пришлите видео прямо сейчас, "
+        "я смонтирую.",
+        "🎁 Досыңыз сізге <b>{bonus} тегін бейне</b> сыйлады! Үлгеріңіз: бейнеңізді дәл қазір жіберіңіз, "
+        "монтаждап беремін.",
+        "🎁 Your friend gave you <b>{bonus} free videos</b>! Don't wait: send your video now and I'll "
+        "edit it.",
     ),
     "inv.btn_share": ("📤 Do'stga yuborish", "📤 Отправить другу", "📤 Досқа жіберу", "📤 Send to a friend"),
     "inv.reward": (
