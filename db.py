@@ -893,6 +893,15 @@ class JobDatabase:
         given, total = await self.give_bonus_videos(inviter, bonus, cap=cap)
         return inviter, total, given
 
+    async def is_fresh_invitee(self, user_id: int) -> bool:
+        """True for someone who came by a friend's link and has not sent a video yet."""
+        rows = await self.fetch_all(
+            "SELECT 1 FROM users u WHERE u.user_id = ? AND u.referred_by IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = u.user_id);",
+            (user_id,),
+        )
+        return bool(rows)
+
     async def referral_counts(self, user_id: int) -> tuple[int, int]:
         """(friends who came by this user's link, of them who finished a video)."""
         rows = await self.fetch_all(

@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from urllib.parse import quote
 
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 
@@ -126,6 +127,18 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(parse_retention_settings({"REMINDER_UTC_OFFSET": "+5.5"}).utc_offset, 5.5)
         self.assertIsNone(parse_retention_settings({"REMINDER_UTC_OFFSET": "99"}).utc_offset)
 
+    def test_share_text_tempts_in_every_language(self) -> None:
+        rs = RetentionSettings()
+        words = {"uz": ("BEPUL", "Ulgur", "montaj qil"), "ru": ("БЕСПЛАТН", "Успей", "смонтируй"),
+                 "kk": ("ТЕГІН", "Үлгер", "монтаждат"), "en": ("FREE", "Hurry", "edited")}
+        for lang in LANGS:
+            text = retention.share_text(rs, lang)
+            self.assertIn("3", text)
+            for word in words[lang]:
+                self.assertIn(word, text)
+            self.assertNotIn("3", retention.share_text(RetentionSettings(referral_bonus=0), lang))
+        self.assertIn("5", retention.share_text(RetentionSettings(referral_bonus=5), "uz"))
+
     def test_referral_bonus_env(self) -> None:
         self.assertEqual(parse_retention_settings({"REFERRAL_BONUS": "0"}).referral_bonus, 0)
         self.assertEqual(parse_retention_settings({"REFERRAL_BONUS": "junk"}).referral_bonus, 3)
@@ -173,13 +186,14 @@ class SettingsTests(unittest.TestCase):
     def test_texts_and_buttons(self) -> None:
         for lang in LANGS:
             for key in ("rm.first", "rm.idle", "rm.off", "rm.on", "rm.btn_off", "btn.reedit", "btn.invite",
-                        "inv.share", "inv.btn_share", "cmd.invite"):
+                        "inv.share_plain", "inv.btn_share", "cmd.invite"):
                 self.assertTrue(t(lang, key))
             self.assertIn("https://t.me/x", t(lang, "inv.text", bonus=3, link="https://t.me/x", joined=1,
                                               done=0, left=2))
             self.assertIn("5", t(lang, "inv.reward", bonus=3, total=5))
             for key in ("bonus.used", "bonus.start_left"):
                 self.assertIn("4", t(lang, key, left=4))
+            self.assertIn("3", t(lang, "inv.gift", bonus=3))
             tip = retention.pick_tip(lang, 1, 0, 3, NOW)
             self.assertTrue(tip)
         markup = after_video_keyboard("uz", 123456789)
@@ -562,7 +576,14 @@ class RouterTests(RetentionTestCase):
             await handler(router, "message", "cmd_invite")(FakeMessage(1, bot=bot))
             text, kw = bot.sent[0][1], bot.sent[0][2]
             self.assertIn("https://t.me/editor_test_bot?start=r1", text)
-            self.assertIn("t.me/share/url", kw["reply_markup"].inline_keyboard[0][0].url)
+            url = kw["reply_markup"].inline_keyboard[0][0].url
+            self.assertIn("t.me/share/url", url)
+            # The text a friend gets is in the inviter's bot language (here: Telegram app = ru).
+            self.assertIn(quote(retention.share_text(RetentionSettings(), "ru"), safe=""), url)
+            await db.set_ui_lang(3, "kk")  # the language chosen in the bot wins over the app's
+            await handler(router, "message", "cmd_invite")(FakeMessage(3, bot=bot))
+            self.assertIn(quote(retention.share_text(RetentionSettings(), "kk"), safe=""),
+                          bot.sent[-1][2]["reply_markup"].inline_keyboard[0][0].url)
 
             # /broadcast from a non-admin: no answer at all.
             stranger = FakeMessage(2, "/broadcast hi")
@@ -851,7 +872,7 @@ class RouterTests(RetentionTestCase):
                 hello = FakeMessage(7, "/start r100")
                 await start(hello)
                 self.assertEqual(await db.get_bonus_videos(7), 3)
-                self.assertIn("3 ta bonus video", hello.answers[-1][0])
+                self.assertTrue(hello.answers[-1][0].startswith(t("uz", "inv.gift", bonus=3)))
                 again = FakeMessage(7, "/start r100")
                 await start(again)  # the same link again: no second gift
                 self.assertEqual(await db.get_bonus_videos(7), 3)
