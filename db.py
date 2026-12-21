@@ -136,9 +136,6 @@ class JobDatabase:
         # 1 = this job used a video bought with Telegram Stars (payments.py); given back if it fails.
         if "paid" not in columns:
             await conn.execute("ALTER TABLE jobs ADD COLUMN paid INTEGER NOT NULL DEFAULT 0;")
-        # Which finished video this was, counted over all users (the "#90" users see when it's ready).
-        if "done_no" not in columns:
-            await conn.execute("ALTER TABLE jobs ADD COLUMN done_no INTEGER;")
         await conn.execute(
             """
             CREATE TABLE IF NOT EXISTS user_prefs (
@@ -677,26 +674,15 @@ class JobDatabase:
             (time.time() - CAPTION_TTL_SEC,),
         )
 
-    async def mark_done(self, job_id: int, caption_plan_json: str | None = None) -> int | None:
-        """Mark the job done. Returns its place among all finished videos (previews not counted).
-
-        The number is the same count /stats shows as finished videos, so the 90th finished
-        video says #90, whatever its job id (failed, cancelled and preview jobs use ids too).
-        """
+    async def mark_done(self, job_id: int, caption_plan_json: str | None = None) -> None:
         conn = self._require_conn()
-        # One statement, so two jobs finishing together can't get the same number.
         await conn.execute(
-            "UPDATE jobs SET status = 'done', finished_at = ?, error_message = NULL, caption_plan = ?, "
-            "done_no = CASE WHEN style = 'preview' THEN NULL ELSE COALESCE(done_no, "
-            "(SELECT COUNT(*) FROM jobs o WHERE o.status = 'done' AND o.style != 'preview' AND o.id != ?) + 1) END "
+            "UPDATE jobs SET status = 'done', finished_at = ?, error_message = NULL, caption_plan = ? "
             "WHERE id = ?;",
-            (time.time(), caption_plan_json, job_id, job_id),
+            (time.time(), caption_plan_json, job_id),
         )
-        async with conn.execute("SELECT done_no FROM jobs WHERE id = ?;", (job_id,)) as cur:
-            row = await cur.fetchone()
         await self._prune_caption_plans()
         await conn.commit()
-        return int(row["done_no"]) if row is not None and row["done_no"] is not None else None
 
     async def mark_failed(self, job_id: int, error_message: str, stage: str | None = None) -> None:
         conn = self._require_conn()

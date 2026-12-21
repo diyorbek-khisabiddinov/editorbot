@@ -86,13 +86,6 @@ def post_caption_html(lang: str, caption: str) -> str:
     return t(lang, "done.post") + "\n<pre>" + html.escape(body, quote=False) + "</pre>"
 
 
-def done_status(lang: str, done_no: int | None, summary: str) -> str:
-    """The status line once a video is ready: its place among all finished videos (#90)."""
-    if done_no:
-        return t(lang, "done.status", n=done_no, summary=summary)
-    return t(lang, "done.status_plain", summary=summary)
-
-
 class JobWorker:
     """Processes SQLite-queued video jobs one at a time to protect CPU and RAM."""
 
@@ -267,7 +260,7 @@ class JobWorker:
             key, lo, hi = _STAGES.get(stage, ("st.other", 0, 100))
             label = t(lang, key)
             pct = lo + (hi - lo) * max(0.0, min(1.0, frac))
-            text = f"{summary}\n\n{label}…\n{_bar(pct)} {pct:.0f}%"
+            text = f"<b>#{job.id}</b> · {summary}\n\n{label}…\n{_bar(pct)} {pct:.0f}%"
             now = time.monotonic()
             # Telegram allows ~1 edit/sec per chat; stay well below.
             if text == last_edit[1] or (now - last_edit[0] < 2.5 and frac < 1.0 and frac > 0.0):
@@ -336,7 +329,7 @@ class JobWorker:
             )
             await progress("send", 0.0)
             await self._send_video(job, video_kwargs, result.output_path)
-            done_no = await self.db.mark_done(job.id, plan.to_json() if plan else None)
+            await self.db.mark_done(job.id, plan.to_json() if plan else None)
             try:
                 if result.srt_path and result.srt_path.exists():
                     await self.bot.send_document(
@@ -353,7 +346,7 @@ class JobWorker:
             except Exception:
                 logger.warning("job_id=%d could not send an attachment.", job.id, exc_info=True)
 
-            await self._safe_edit_status(job, done_status(lang, done_no, summary))
+            await self._safe_edit_status(job, t(lang, "done.status", job_id=job.id, summary=summary))
             try:
                 # A friend invited this user: their first finished video earns the friend a bonus.
                 await reward_inviter(self.db, self.bot, self.settings.retention, job.user_id)
@@ -381,17 +374,17 @@ class JobWorker:
             logger.warning("Job #%d: %s", job.id, exc)
             await self.db.mark_failed(job.id, short_error(exc, 1000), "download")
             await self._safe_edit_status(
-                job, "❌ " + t(lang, "e.too_big", max_mb=exc.max_mb,
+                job, f"❌ <b>#{job.id}</b>: " + t(lang, "e.too_big", max_mb=exc.max_mb,
                                                    size=exc.size_bytes / 1048576)
             )
         except Exception as exc:
             logger.exception("Job #%d failed at stage %s: %s", job.id, current_stage[0], exc)
             await self.db.mark_failed(job.id, short_error(exc, 1000), current_stage[0])
             detail = short_error(exc)
-            text = f"❌ {html.escape(format_error(exc, self.settings, lang))}"
+            text = f"❌ <b>#{job.id}</b>: {html.escape(format_error(exc, self.settings, lang))}"
             if job.user_id in self.settings.admin_ids:
                 # The admin sent it: show the real reason right here, no need to open bot.log.
-                text += f"\n\n<code>#{job.id} {html.escape(current_stage[0])}: {html.escape(detail)}</code>"
+                text += f"\n\n<code>{html.escape(current_stage[0])}: {html.escape(detail)}</code>"
             await self._safe_edit_status(job, text)
             await self._notify_admins(job, detail, current_stage[0])
         finally:
