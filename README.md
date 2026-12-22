@@ -135,6 +135,11 @@ Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom,khiss
   (too big, too long, limits), styles, caption styles, formats and languages used.
   `/stats 1` or `/stats 30` changes the period (default 7 days).
 - `/fails` — the last 10 failed videos: type, length, size, step and the real error.
+- `/invites` — invite leaderboard: for each person who brought friends by their `/invite`
+  link, how many friends came, how many of them finished a video and how many finished
+  videos they made (same count as `/stats`, previews not counted), and how many bonus videos
+  that person really got for it (after the cap) and holds now. Totals on top.
+  `/invites 30` = last 30 days, `/invites top 50` shows more people (default 20).
 - **Automatic dashboard sync** is opt-in. In the private dashboard choose **Botni ulash**
   then **Buyruq olish**. Paste the whole command within ten minutes into the bot's private
   chat from the admin account pinned to `khissab`. The bot tries to delete this message.
@@ -183,7 +188,7 @@ Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom,khiss
   prevent sending. Each recipient gets one message in their selected interface language
   (default Uzbek). Users who turned reminders off or blocked the bot are skipped.
 
-Anyone else who types `/stats`, `/fails`, `/users`, `/ai`, `/update`, `/restart`, `/version`, `/setkey` or `/broadcast` gets no reply, as for an unknown command.
+Anyone else who types `/stats`, `/fails`, `/users`, `/invites`, `/ai`, `/update`, `/restart`, `/version`, `/setkey` or `/broadcast` gets no reply, as for an unknown command.
 
 Set `STATS_DAILY_HOUR=21` to also get a short summary every day at 21:00.
 Telegram user ids, @usernames and first/last names, command names and message types are
@@ -222,7 +227,7 @@ editorbot/
 ├── styles.py         # Cut profiles, caption styles, formats, EditOptions and presets
 ├── db.py             # Async SQLite queue, rate-limiting, usage events, crash recovery
 ├── retention.py      # reminders, /invite, /notify, /broadcast
-├── stats.py          # /stats, /fails and /users text for admins
+├── stats.py          # /stats, /fails, /users and /invites text for admins
 ├── admins.py         # ADMIN_IDS + ADMIN_USERNAMES (pinned to the first account)
 ├── menu.py           # "/" command menu in each user's /language choice; admin commands for admins
 ├── ai_router.py      # Providers, per-job model chains, fallback, model check, alerts, cache, usage

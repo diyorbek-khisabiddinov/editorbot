@@ -732,6 +732,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
     # Admin menu: shown only in admins' own chats (menu.py).
     "cmd.stats": ("Statistika", "Статистика", "Статистика", "Statistics"),
     "cmd.users": ("Foydalanuvchilar", "Пользователи", "Пайдаланушылар", "Users"),
+    "cmd.invites": ("Takliflar reytingi", "Рейтинг приглашений", "Шақырулар рейтингі", "Invite leaderboard"),
     "cmd.fails": ("Xato bo'lgan videolar", "Видео с ошибками", "Қатесі бар бейнелер", "Failed videos"),
     "cmd.broadcast": ("Hammaga xabar yuborish", "Рассылка всем", "Барлығына хабарлама", "Message everyone"),
     "cmd.ai": ("AI holati", "Состояние AI", "AI күйі", "AI status"),

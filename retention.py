@@ -303,7 +303,10 @@ async def welcome_invited(db: JobDatabase, rs: RetentionSettings, user_id: int) 
     """
     if rs.referral_bonus <= 0:
         return 0
-    given, _total = await db.give_bonus_videos(user_id, rs.referral_bonus, cap=rs.max_bonus)
+    rows = await db.fetch_all("SELECT referred_by FROM users WHERE user_id = ?;", (user_id,))
+    inviter = rows[0]["referred_by"] if rows else None
+    given, _total = await db.give_bonus_videos(user_id, rs.referral_bonus, cap=rs.max_bonus,
+                                               reason="welcome", other_id=inviter)
     if given:
         await db.log_event(user_id, "ref_new_bonus", str(given))
     return given

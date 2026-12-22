@@ -477,3 +477,157 @@ def parse_days(arg: str | None, default: int = 7) -> int:
         return max(1, min(365, int((arg or "").strip())))
     except ValueError:
         return default
+
+
+# --- Invites (/invites) ---------------------------------------------------------------------
+
+INVITES_DEFAULT = 20
+INVITES_MAX = 100
+
+
+@dataclass
+class InvitesQuery:
+    days: int | None = None  # None = all time
+    limit: int = INVITES_DEFAULT
+
+
+def parse_invites_args(arg: str | None) -> InvitesQuery:
+    """`/invites` (all time, top 20), `/invites 30` (last 30 days), `/invites top 50`, `/invites 7 top 10`."""
+    q = InvitesQuery()
+    words = (arg or "").lower().split()
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word in ("top", "eng") and i + 1 < len(words) and words[i + 1].isdigit():
+            q.limit = max(1, min(INVITES_MAX, int(words[i + 1])))
+            i += 2
+            continue
+        if word.isdigit():
+            q.days = max(1, min(365, int(word)))
+        i += 1
+    return q
+
+
+@dataclass
+class InviterRow:
+    user_id: int
+    label: str
+    joined: int = 0  # friends who came by this user's link
+    made_video: int = 0  # of them, how many finished at least one video
+    videos: int = 0  # finished videos those friends made
+    bonus_earned: int = 0  # bonus videos this user really got for those invites
+    bonus_left: int = 0  # bonus videos this user holds now (from any invite)
+
+
+@dataclass
+class InvitesReport:
+    days: int | None
+    total_users: int = 0
+    inviters: int = 0  # people with at least one friend who came
+    joined: int = 0
+    made_video: int = 0
+    videos: int = 0
+    bonus_to_inviters: int = 0
+    bonus_to_friends: int = 0
+    rows: list[InviterRow] = field(default_factory=list)
+
+
+# A "finished video" is the same as in /stats and the "#90" number: status done, previews not counted.
+_FINISHED = "j.status = 'done' AND j.style != 'preview'"
+
+
+async def collect_invites(db: JobDatabase, q: InvitesQuery, now: float | None = None) -> InvitesReport:
+    """Who brought friends by their /invite link, what those friends made, what bonus was given.
+
+    With days: friends who came in that time, their finished videos made in that time, and the
+    bonus videos given in that time. Without days: everything since the start.
+    """
+    ts = time.time() if now is None else now
+    since = ts - q.days * DAY if q.days else 0.0
+    r = InvitesReport(days=q.days)
+    rows = await db.fetch_all("SELECT COUNT(*) AS n FROM users;")
+    r.total_users = int(rows[0]["n"] or 0)
+
+    friends = (
+        "SELECT f.user_id, f.referred_by, "
+        f"(SELECT COUNT(*) FROM jobs j WHERE j.user_id = f.user_id AND {_FINISHED} AND j.created_at >= ?) AS videos "
+        "FROM users f WHERE f.referred_by IS NOT NULL AND f.first_seen >= ?"
+    )
+    bonus = (
+        "SELECT user_id, COALESCE(SUM(videos), 0) AS v FROM referral_bonuses "
+        "WHERE kind = 'invite' AND ts >= ? GROUP BY user_id"
+    )
+    sql = (
+        f"WITH fr AS ({friends}), bn AS ({bonus}), ids AS (SELECT referred_by AS uid FROM fr "
+        "UNION SELECT user_id FROM bn) "
+        "SELECT ids.uid AS user_id, u.username, u.first_name, u.last_name, "
+        "COALESCE(u.bonus_videos, 0) AS bonus_left, "
+        "(SELECT COUNT(*) FROM fr WHERE fr.referred_by = ids.uid) AS joined, "
+        "(SELECT COUNT(*) FROM fr WHERE fr.referred_by = ids.uid AND fr.videos > 0) AS made_video, "
+        "(SELECT COALESCE(SUM(fr.videos), 0) FROM fr WHERE fr.referred_by = ids.uid) AS videos, "
+        "COALESCE((SELECT bn.v FROM bn WHERE bn.user_id = ids.uid), 0) AS bonus_earned "
+        "FROM ids LEFT JOIN users u ON u.user_id = ids.uid "
+        "ORDER BY joined DESC, made_video DESC, videos DESC, bonus_earned DESC, ids.uid;"
+    )
+    for row in await db.fetch_all(sql, (since, since, since)):
+        item = InviterRow(
+            user_id=int(row["user_id"]),
+            label=user_label(row),
+            joined=int(row["joined"]),
+            made_video=int(row["made_video"]),
+            videos=int(row["videos"]),
+            bonus_earned=int(row["bonus_earned"]),
+            bonus_left=int(row["bonus_left"]),
+        )
+        r.joined += item.joined
+        r.made_video += item.made_video
+        r.videos += item.videos
+        r.bonus_to_inviters += item.bonus_earned
+        if item.joined:
+            r.inviters += 1
+        if len(r.rows) < q.limit:
+            r.rows.append(item)
+    rows = await db.fetch_all(
+        "SELECT COALESCE(SUM(videos), 0) AS v FROM referral_bonuses WHERE kind = 'welcome' AND ts >= ?;", (since,)
+    )
+    r.bonus_to_friends = int(rows[0]["v"] or 0)
+    return r
+
+
+def format_invites(r: InvitesReport, limit_chars: int = 3900) -> list[str]:
+    """Telegram messages (each under 4096 chars): totals, then the leaderboard."""
+    period = f"oxirgi {r.days} kun" if r.days else "boshidan beri"
+    share = f" ({round(100 * r.joined / r.total_users)}% foydalanuvchilar)" if not r.days and r.total_users and r.joined else ""
+    head = (
+        f"🎁 <b>Takliflar</b> · {period}\n\n"
+        f"👥 Taklif bilan kelganlar: <b>{r.joined}</b>{share} · taklif qilganlar: {r.inviters}\n"
+        f"🎬 Ulardan video tayyorlaganlar: <b>{r.made_video}</b> · tayyor videolari: <b>{r.videos}</b>\n"
+        f"🎁 Bonus: taklif qilganlarga <b>{r.bonus_to_inviters}</b> ta, kelgan do'stlarga "
+        f"<b>{r.bonus_to_friends}</b> ta video"
+    )
+    if not r.rows:
+        return [head + "\n\nHali hech kim do'st taklif qilmagan."]
+    lines = []
+    for i, row in enumerate(r.rows, 1):
+        medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(i, f"{i}.")
+        lines.append(
+            f"{medal} <b>{row.label}</b> · <code>{row.user_id}</code>\n"
+            f"   👥 {row.joined} keldi · 🎬 {row.made_video} tasi video qildi ({row.videos} ta video)"
+            f" · 🎁 +{row.bonus_earned} bonus oldi, {row.bonus_left} qoldi"
+        )
+    foot = "\n/invites 30 · /invites top 50"
+    messages: list[str] = []
+    current = head + "\n\n🏆 <b>Reyting</b>"
+    for line in lines:
+        if len(current) + len(line) + 2 > limit_chars:
+            messages.append(current)
+            current = line
+        else:
+            current += "\n\n" + line
+    if len(current) + len(foot) > limit_chars:
+        messages.append(current)
+        current = foot.strip()
+    else:
+        current += "\n" + foot
+    messages.append(current)
+    return messages
