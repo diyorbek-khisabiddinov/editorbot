@@ -286,6 +286,9 @@ def parse_ai_settings(env: Mapping[str, str], sources: Mapping[str, str] | None 
         chains={k: v for k, v in chains.items() if v},
         timeout_sec=float((env.get("LLM_TIMEOUT_SEC") or "25").strip()),
         wait_for_best_sec=max(0.0, float((env.get("AI_WAIT_FOR_BEST_SEC") or "65").strip())),
+        retry_rounds=max(0, int((env.get("AI_RETRY_ROUNDS") or "2").strip())),
+        retry_wait_sec=max(0.0, float((env.get("AI_RETRY_WAIT_SEC") or "20").strip())),
+        retry_max_sec=max(0.0, float((env.get("AI_RETRY_MAX_SEC") or "120").strip())),
         auto_languages=tuple(
             normalize_lang(x) or x for x in (_csv(env.get("AUTO_LANGUAGES")) or ["uz", "ru", "kk", "en"])
         ),
