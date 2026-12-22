@@ -267,6 +267,7 @@ def parse_chain(spec: str, known: set[str] | None = None) -> list[ModelRef]:
 class HttpResponse:
     status: int
     text: str
+    headers: Mapping[str, str] = field(default_factory=dict)
 
     def json(self) -> Any:
         return json.loads(self.text)
@@ -320,7 +321,7 @@ class HttpxTransport:
                         continue
                     raise RetryableKeyError(f"network: certificate: {exc}") from exc
                 raise RetryableKeyError(f"network: {type(exc).__name__}: {exc}") from exc
-            return HttpResponse(resp.status_code, resp.text)
+            return HttpResponse(resp.status_code, resp.text, dict(resp.headers))
         raise AssertionError("unreachable")  # pragma: no cover
 
 
@@ -368,6 +369,34 @@ def retry_wait_sec(text: str) -> float | None:
 
 
 _WAIT_HINT = re.compile(r"HTTP 429 \(retry in (\d+(?:\.\d+)?)s\)")
+_ANY_WAIT_HINT = re.compile(r"\(retry in (\d+(?:\.\d+)?)s\)")
+
+
+def retry_after_sec(headers: Mapping[str, str] | None) -> float | None:
+    """Seconds from a `Retry-After: 30` header (the date form is ignored)."""
+    for name, value in (headers or {}).items():
+        if name.lower() == "retry-after":
+            try:
+                sec = float(str(value).strip())
+            except ValueError:
+                return None
+            return sec if 0 <= sec <= 3600 else None
+    return None
+
+
+# Errors that pass by themselves: the service is overloaded (503 "high demand"), down for a
+# moment (5xx), rate-limited (429), slow (timeout) or the network dropped. A refused key, a
+# bad request or a retired model never gets better by waiting.
+_TRANSIENT = re.compile(
+    r"HTTP (?:408|425|429|5\d\d)\b|network:|timeout|timed out|cooling down|overloaded|high demand|"
+    r"unavailable|ConnectError|ReadError|WriteError|RemoteProtocolError|PoolTimeout",
+    re.I,
+)
+_NOT_TRANSIENT = re.compile(r"HTTP 40[0-4]\b|no keys configured|no quota", re.I)
+
+
+def is_transient_error(text: str) -> bool:
+    return bool(_TRANSIENT.search(text)) and not _NOT_TRANSIENT.search(text)
 
 
 def classify_response(resp: HttpResponse) -> None:
@@ -381,9 +410,15 @@ def classify_response(resp: HttpResponse) -> None:
         raise NoQuotaError(f"HTTP 429 (no quota for this model): {text[:200]}")
     if status == 429:
         wait = retry_wait_sec(resp.text[:4000])
+        if wait is None:
+            wait = retry_after_sec(resp.headers)
         hint = f" (retry in {wait:g}s)" if wait is not None else ""
         raise RetryableKeyError(f"HTTP 429{hint}: {text[:160]}", status_code=status)
-    if status in (401, 402, 403, 408, 409) or status >= 500:
+    if status >= 500 or status == 408:
+        wait = retry_after_sec(resp.headers)
+        hint = f" (retry in {wait:g}s)" if wait is not None else ""
+        raise RetryableKeyError(f"HTTP {status}{hint}: {text[:160]}", status_code=status)
+    if status in (401, 402, 403, 409):
         raise RetryableKeyError(f"HTTP {status}: {text[:160]}", status_code=status)
     if status == 400 and _BAD_KEY.search(text):  # Gemini answers a bad key with 400, not 401
         raise RetryableKeyError(f"HTTP 401 (bad key, sent as 400): {text[:160]}", status_code=401)
@@ -513,6 +548,14 @@ class AiSettings:
     # When the best model of a quality job (listen, transcribe, edit) only hit a per-minute
     # limit, wait up to this long and use it instead of a weaker model (0 = never wait).
     wait_for_best_sec: float = 65.0
+    # When every model of a step failed only with passing errors (503 "high demand", 5xx,
+    # 429, timeouts), wait and try the chain again before the local fallback: the wait is
+    # `retry_wait_sec` x round number (or the service's Retry-After), at most `retry_rounds`
+    # times, and the step never spends more than `retry_max_sec` on these waits and rounds.
+    # 0 rounds = fall back at once (the default here; .env turns it on, see config.py).
+    retry_rounds: int = 0
+    retry_wait_sec: float = 20.0
+    retry_max_sec: float = 120.0
     # Language set to "auto": the only languages the speaker uses (AUTO_LANGUAGES). Speech
     # services may not answer with another one, e.g. Uzbek heard as Turkish.
     auto_languages: tuple[str, ...] = ("uz", "ru", "kk", "en")
@@ -550,6 +593,9 @@ class AiRouter:
         self.cache_hits = 0
         self._notifier: Notifier | None = None
         self._alerted: dict[str, float] = {}
+        # A step whose retries all failed is not retried again for a while: the next parts of
+        # the same video then fall back at once instead of each waiting again.
+        self._gave_up_until: dict[str, float] = {}
         self.last_check: str = ""
 
     # -- status ---------------------------------------------------------------
@@ -790,8 +836,44 @@ class AiRouter:
             self.cache_hits += 1
             logger.info("AI %s served from cache.", name)
             return cached
-        errors: list[str] = []
+        best = refs[0]
         waited: set[str] = set()
+        started = time.monotonic()
+        todo = refs
+        rounds = 0
+        while True:
+            data, errors, again = await self._chat_pass(
+                job, name, todo, best, waited, system, user, max_tokens, audio, key)
+            if data is not None:
+                self._gave_up_until.pop(job, None)
+                if rounds:
+                    logger.info("AI %s worked on retry %d.", name, rounds)
+                return data
+            wait = self._retry_wait(job, rounds, started, errors)
+            todo = self._ready_again(again) if wait is not None else []
+            if not todo:
+                break
+            rounds += 1
+            logger.warning("AI %s: every model is busy or down for now (%s); waiting %.0fs, then retry %d/%d.",
+                           name, " | ".join(errors)[:300], wait, rounds, self.cfg.retry_rounds)
+            await self.sleep(wait)
+            todo = self._ready_again(todo)  # keys that failed meanwhile in another job
+            if not todo:
+                break
+        if rounds or again:
+            self._give_up(job, again)
+        note = f" (after {rounds} retr{'y' if rounds == 1 else 'ies'})" if rounds else ""
+        await self.alert(f"failed:{job}", f"⚠️ AI step '{name}' failed on every model{note}, local fallback used: "
+                         + " | ".join(errors)[:900])
+        return None
+
+    async def _chat_pass(
+        self, job: str, name: str, refs: list[ModelRef], best: ModelRef, waited: set[str], system: str,
+        user: str, max_tokens: int, audio: tuple[bytes, str] | None, key: str,
+    ) -> tuple[dict[str, Any] | None, list[str], list[ModelRef]]:
+        """One pass down the chain: (answer, errors, models that failed only with a passing error)."""
+        errors: list[str] = []
+        again: list[ModelRef] = []
         for ref in refs:
             provider = self.providers[ref.provider]
             stat = self._stat(ref)
@@ -820,10 +902,12 @@ class AiRouter:
                     await self._model_gone(ref, job, exc)
                 except KeysExhaustedError as exc:
                     stat.failed += 1
-                    if ref is refs[0] and ref.label not in waited and await self._wait_for_best(ref, job, exc):
+                    if ref is best and ref.label not in waited and await self._wait_for_best(ref, job, exc):
                         waited.add(ref.label)
                         continue
                     errors.append(f"{ref.label}: {exc}")
+                    if is_transient_error(str(exc)):
+                        again.append(ref)
                     await self._keys_failed(ref, exc)
                 except PermanentApiError as exc:
                     stat.failed += 1
@@ -832,17 +916,49 @@ class AiRouter:
                     if data is not None:
                         stat.ok += 1
                         logger.info("AI %s answered by %s.", name, ref.label)
-                        if ref is refs[0]:
+                        if ref is best:
                             # Only the best model's answers are kept: a fallback's answer must
                             # not stand in for the best one when the same video comes again.
                             await self.cache.set(key, data)
-                        return data
+                        return data, errors, again
                     stat.failed += 1
                     errors.append(f"{ref.label}: unusable answer")
                 break
-        await self.alert(f"failed:{job}", f"⚠️ AI step '{name}' failed on every model, local fallback used: "
-                         + " | ".join(errors)[:900])
-        return None
+        return None, errors, again
+
+    # -- retry after passing errors -------------------------------------------------
+
+    def _retry_wait(self, job: str, rounds: int, started: float, errors: list[str]) -> float | None:
+        """Seconds to wait before trying the chain again, or None to fall back now."""
+        base = self.cfg.retry_wait_sec
+        if rounds >= self.cfg.retry_rounds or base <= 0:
+            return None
+        if self._gave_up_until.get(job, 0.0) > time.monotonic():
+            return None
+        wait = base * (rounds + 1)
+        hints = [float(m.group(1)) for e in errors for m in [_ANY_WAIT_HINT.search(e)] if m]
+        if hints:  # the service said how long to wait (Retry-After / retryDelay)
+            wait = max(wait, min(hints))
+        if time.monotonic() - started + wait > self.cfg.retry_max_sec:
+            return None
+        return wait
+
+    def _ready_again(self, refs: list[ModelRef]) -> list[ModelRef]:
+        """Models worth one more try: keys that only cooled down after a passing error come
+        back; a model whose keys were all refused (401/403) stays out."""
+        ready: list[ModelRef] = []
+        for ref in refs:
+            if ref.dead_reason is not None or ref.provider not in self.providers:
+                continue
+            km = self.providers[ref.provider].keys_for(ref.model)
+            km.reset_cooldowns()
+            if km.available_count() > 0:
+                ready.append(ref)
+        return ready
+
+    def _give_up(self, job: str, again: list[ModelRef]) -> None:
+        if again and self.cfg.retry_rounds > 0:
+            self._gave_up_until[job] = time.monotonic() + max(180.0, self.cfg.retry_max_sec)
 
     async def _chat_once(
         self, provider: Provider, ref: ModelRef, api_key: str, system: str, user: str, max_tokens: int,
@@ -898,81 +1014,112 @@ class AiRouter:
     ) -> dict[str, Any] | None:
         """`verbose_json` transcript with word timestamps from the first working model, or None."""
         refs = self.usable("transcribe")
-        errors: list[str] = []
-        for ref in refs:
-            provider = self.providers[ref.provider]
-            stat = self._stat(ref)
-            stat.calls += 1
+        if not refs:
+            return None
+        best = refs[0]
 
-            async def call(
-                api_key: str, r: ModelRef = ref, p: Provider = provider, forced: str | None = None
-            ) -> dict[str, Any] | None:
-                lang = forced or language
-                if p.name == "elevenlabs":
-                    return await self._scribe(p, r, api_key, audio, filename, lang)
-                if p.name == "gladia":
-                    return await self._gladia(p, r, api_key, audio, filename, language)
-                if p.name == "deepgram":
-                    return await self._deepgram(p, r, api_key, audio, language, prompt)
-                if p.name == "cloudflare":
-                    return await self._cloudflare(p, r, api_key, audio, lang, prompt)
-                fields: dict[str, Any] = {
-                    "model": r.model,
-                    "response_format": "verbose_json",
-                    "temperature": "0",
-                    "timestamp_granularities[]": ["word", "segment"],
-                    **{k: str(v) for k, v in r.params.items()},
-                }
-                if lang:
-                    fields["language"] = lang
-                if prompt:
-                    fields["prompt"] = prompt
-                resp = await self.transport.request(
-                    "POST", f"{p.base_url}/audio/transcriptions",
-                    headers=auth_headers(p.name, api_key), data=fields,
-                    files={"file": (filename, audio, "audio/wav")}, timeout=max(60.0, self.cfg.timeout_sec * 4),
-                )
-                classify_response(resp)
-                payload = resp.json()
-                return payload if isinstance(payload, dict) and payload.get("words") else None
+        async def one_pass(todo: list[ModelRef]) -> tuple[dict[str, Any] | None, list[str], list[ModelRef]]:
+            errors: list[str] = []
+            again: list[ModelRef] = []
+            for ref in todo:
+                provider = self.providers[ref.provider]
+                stat = self._stat(ref)
+                stat.calls += 1
 
-            try:
+                async def call(
+                    api_key: str, r: ModelRef = ref, p: Provider = provider, forced: str | None = None
+                ) -> dict[str, Any] | None:
+                    lang = forced or language
+                    if p.name == "elevenlabs":
+                        return await self._scribe(p, r, api_key, audio, filename, lang)
+                    if p.name == "gladia":
+                        return await self._gladia(p, r, api_key, audio, filename, language)
+                    if p.name == "deepgram":
+                        return await self._deepgram(p, r, api_key, audio, language, prompt)
+                    if p.name == "cloudflare":
+                        return await self._cloudflare(p, r, api_key, audio, lang, prompt)
+                    fields: dict[str, Any] = {
+                        "model": r.model,
+                        "response_format": "verbose_json",
+                        "temperature": "0",
+                        "timestamp_granularities[]": ["word", "segment"],
+                        **{k: str(v) for k, v in r.params.items()},
+                    }
+                    if lang:
+                        fields["language"] = lang
+                    if prompt:
+                        fields["prompt"] = prompt
+                    resp = await self.transport.request(
+                        "POST", f"{p.base_url}/audio/transcriptions",
+                        headers=auth_headers(p.name, api_key), data=fields,
+                        files={"file": (filename, audio, "audio/wav")}, timeout=max(60.0, self.cfg.timeout_sec * 4),
+                    )
+                    classify_response(resp)
+                    payload = resp.json()
+                    return payload if isinstance(payload, dict) and payload.get("words") else None
+
                 try:
-                    payload = await provider.keys_for(ref.model).run(call, task_name="transcribe")
+                    try:
+                        payload = await provider.keys_for(ref.model).run(call, task_name="transcribe")
+                    except KeysExhaustedError as exc:
+                        if ref is not best or not await self._wait_for_best(ref, "transcribe", exc):
+                            raise
+                        stat.calls += 1
+                        payload = await provider.keys_for(ref.model).run(call, task_name="transcribe")
+                except ModelUnavailableError as exc:
+                    stat.failed += 1
+                    errors.append(f"{ref.label}: gone")
+                    await self._model_gone(ref, "transcribe", exc)
+                    continue
                 except KeysExhaustedError as exc:
-                    if ref is not refs[0] or not await self._wait_for_best(ref, "transcribe", exc):
-                        raise
-                    stat.calls += 1
-                    payload = await provider.keys_for(ref.model).run(call, task_name="transcribe")
-            except ModelUnavailableError as exc:
-                stat.failed += 1
-                errors.append(f"{ref.label}: gone")
-                await self._model_gone(ref, "transcribe", exc)
-                continue
-            except KeysExhaustedError as exc:
-                stat.failed += 1
-                errors.append(f"{ref.label}: {exc}")
-                await self._keys_failed(ref, exc)
-                continue
-            except PermanentApiError as exc:
-                stat.failed += 1
-                errors.append(f"{ref.label}: {exc}")
-                continue
-            if payload is not None and language is None:
-                payload = await self._fit_auto_language(ref, provider, call, payload)
-            if payload is None:
-                stat.failed += 1
-                errors.append(f"{ref.label}: no word timestamps")
-                continue
-            stat.ok += 1
-            stat.audio_sec += float(payload.get("duration") or 0.0)
-            logger.info("Transcribed by %s.", ref.label)
-            payload["stt_best"] = ref is refs[0]  # a fallback's transcript is not cached
-            payload["stt_model"] = ref.label
-            return payload
-        if refs:
-            await self.alert("failed:transcribe", "⚠️ Cloud transcription failed on every model, local whisper used: "
-                             + " | ".join(errors)[:900])
+                    stat.failed += 1
+                    errors.append(f"{ref.label}: {exc}")
+                    if is_transient_error(str(exc)):
+                        again.append(ref)
+                    await self._keys_failed(ref, exc)
+                    continue
+                except PermanentApiError as exc:
+                    stat.failed += 1
+                    errors.append(f"{ref.label}: {exc}")
+                    continue
+                if payload is not None and language is None:
+                    payload = await self._fit_auto_language(ref, provider, call, payload)
+                if payload is None:
+                    stat.failed += 1
+                    errors.append(f"{ref.label}: no word timestamps")
+                    continue
+                stat.ok += 1
+                stat.audio_sec += float(payload.get("duration") or 0.0)
+                logger.info("Transcribed by %s.", ref.label)
+                payload["stt_best"] = ref is best  # a fallback's transcript is not cached
+                payload["stt_model"] = ref.label
+                return payload, errors, again
+            return None, errors, again
+
+        started = time.monotonic()
+        todo = refs
+        rounds = 0
+        while True:
+            payload, errors, again = await one_pass(todo)
+            if payload is not None:
+                self._gave_up_until.pop("transcribe", None)
+                return payload
+            wait = self._retry_wait("transcribe", rounds, started, errors)
+            todo = self._ready_again(again) if wait is not None else []
+            if not todo:
+                break
+            rounds += 1
+            logger.warning("Transcription: every service is busy or down for now (%s); waiting %.0fs, then retry %d/%d.",
+                           " | ".join(errors)[:300], wait, rounds, self.cfg.retry_rounds)
+            await self.sleep(wait)
+            todo = self._ready_again(todo)
+            if not todo:
+                break
+        if rounds or again:
+            self._give_up("transcribe", again)
+        note = f" (after {rounds} retr{'y' if rounds == 1 else 'ies'})" if rounds else ""
+        await self.alert("failed:transcribe", f"⚠️ Cloud transcription failed on every model{note}, local whisper "
+                         "used: " + " | ".join(errors)[:900])
         return None
 
     async def _scribe(

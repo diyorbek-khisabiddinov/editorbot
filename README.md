@@ -620,6 +620,13 @@ preview uses the same speech providers as a full edit, on the short excerpt only
   multiple windows the text model considers the assembled transcript for cuts and the hook.
 - `AI_WAIT_FOR_BEST_SEC` controls waiting on a temporary rate limit. Without a listen key
   the bot can use text review. Without keys the local models work after their first download.
+- When every model of a step fails only because the services are busy or down for a moment
+  (Gemini 503 "high demand", other 5xx, 429, timeouts, network drops), the bot waits
+  `AI_RETRY_WAIT_SEC` (20 s), then twice that, and tries the chain again
+  (`AI_RETRY_ROUNDS`, default 2), honouring a `Retry-After` the service sends. A step never
+  spends more than `AI_RETRY_MAX_SEC` (120 s) on this. Refused keys and bad requests are not
+  retried. The "failed on every model" admin alert comes only after the retries; if they
+  failed, the next parts of the video fall back at once for 3 minutes instead of waiting again.
 
 **Local models**
 
