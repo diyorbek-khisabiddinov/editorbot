@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 USER_COMMANDS: tuple[str, ...] = ("start", "settings", "buy", "invite", "language", "cancel")
 ADMIN_COMMANDS: tuple[str, ...] = (
-    "stats", "users", "fails", "payments", "broadcast", "ai", "ytdlp", "cookies", "version", "update", "restart", "setkey",
+    "stats", "users", "invites", "fails", "payments", "broadcast", "ai", "ytdlp", "cookies", "version", "update", "restart", "setkey",
 )
 RETRY_AFTER_ERROR_SEC = 600.0  # after a failed call, wait before trying that chat again
 _CACHE_MAX = 20_000

@@ -257,6 +257,7 @@ class JobDatabase:
             );
             """
         )
+        await self._create_referral_bonus_schema()
         if not had_users:
             await conn.execute(
                 """
@@ -268,6 +269,53 @@ class JobDatabase:
                 ) GROUP BY user_id;
                 """
             )
+
+    async def _create_referral_bonus_schema(self) -> None:
+        """Every bonus video given for an invite, for the admin /invites numbers.
+
+        kind 'invite' = the inviter's reward after their friend's first finished video
+        (other_id = that friend); kind 'welcome' = what a new user got for coming by a link
+        (other_id = who invited them). Only videos really given are stored (the cap may give
+        fewer or none). On the first run after an update the table is filled from the
+        'ref_bonus' / 'ref_new_bonus' events the bot already logged, so older invites count too.
+        """
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'referral_bonuses';"
+        ) as cur:
+            existed = await cur.fetchone() is not None
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS referral_bonuses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts REAL NOT NULL,
+                user_id INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                other_id INTEGER,
+                videos INTEGER NOT NULL
+            );
+            """
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_referral_bonuses_user ON referral_bonuses (user_id, kind);"
+        )
+        if existed:
+            return
+        async with conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events';"
+        ) as cur:
+            if await cur.fetchone() is None:
+                return
+        await conn.execute(
+            """
+            INSERT INTO referral_bonuses (ts, user_id, kind, other_id, videos)
+            SELECT e.ts, e.user_id, CASE e.kind WHEN 'ref_bonus' THEN 'invite' ELSE 'welcome' END,
+                   CASE e.kind WHEN 'ref_new_bonus' THEN u.referred_by END, CAST(e.detail AS INTEGER)
+            FROM events e LEFT JOIN users u ON u.user_id = e.user_id
+            WHERE e.kind IN ('ref_bonus', 'ref_new_bonus') AND CAST(e.detail AS INTEGER) > 0
+            ORDER BY e.ts, e.id;
+            """
+        )
 
     async def touch_user(
         self,
@@ -813,18 +861,25 @@ class JobDatabase:
             row = await cur.fetchone()
         return int(row["bonus_videos"] or 0) if row else 0
 
-    async def give_bonus_videos(self, user_id: int, videos: int, *, cap: int = 30) -> tuple[int, int]:
+    async def give_bonus_videos(self, user_id: int, videos: int, *, cap: int = 30,
+                                reason: str | None = None, other_id: int | None = None) -> tuple[int, int]:
         """Add up to `videos` bonus videos, never taking the user above `cap`.
 
+        reason ('invite' or 'welcome') stores what was given in referral_bonuses, for /invites.
         Returns (videos given, bonus videos now).
         """
         before = await self.get_bonus_videos(user_id)
         given = max(0, min(videos, cap - before))
         if given:
             conn = self._require_conn()
-            await conn.execute(
+            cur = await conn.execute(
                 "UPDATE users SET bonus_videos = bonus_videos + ? WHERE user_id = ?;", (given, user_id)
             )
+            if reason and cur.rowcount:
+                await conn.execute(
+                    "INSERT INTO referral_bonuses (ts, user_id, kind, other_id, videos) VALUES (?, ?, ?, ?, ?);",
+                    (time.time(), user_id, reason, other_id, given),
+                )
             await conn.commit()
         return given, before + given
 
@@ -890,7 +945,7 @@ class JobDatabase:
             await conn.commit()
             return None
         await conn.commit()
-        given, total = await self.give_bonus_videos(inviter, bonus, cap=cap)
+        given, total = await self.give_bonus_videos(inviter, bonus, cap=cap, reason="invite", other_id=user_id)
         return inviter, total, given
 
     async def is_fresh_invitee(self, user_id: int) -> bool:

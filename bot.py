@@ -54,10 +54,13 @@ import bot_api_server
 from bot_api_client import connect as connect_telegram
 from stats import (
     collect,
+    collect_invites,
+    format_invites,
     format_report,
     format_users,
     list_users,
     parse_days,
+    parse_invites_args,
     parse_users_args,
     recent_failures,
 )
@@ -818,6 +821,27 @@ def create_router(
         total_rows = await db.fetch_all("SELECT COUNT(*) AS n FROM users;")
         total = int(total_rows[0]["n"]) if total_rows else len(rows)
         for chunk in format_users(rows, query, total):
+            await message.answer(chunk, parse_mode="HTML")
+
+    @router.message(Command("invites"))
+    async def cmd_invites(message: Message) -> None:
+        """Admin: who brought friends by /invite, what they made, bonus given. `/invites 30`, `/invites top 50`."""
+        if not await _admin_only(message):
+            return
+        parts = (message.text or "").split(maxsplit=1)
+        query = parse_invites_args(parts[1] if len(parts) > 1 else None)
+        report = await collect_invites(db, query)
+        ids = [row.user_id for row in report.rows]
+        if ids and message.bot is not None:
+            marks = ",".join("?" * len(ids))
+            profiles = await db.fetch_all(
+                "SELECT user_id, username, first_name, last_name, profile_checked FROM users "
+                f"WHERE user_id IN ({marks});",
+                tuple(ids),
+            )
+            if await fill_missing_profiles(db, message.bot, profiles):
+                report = await collect_invites(db, query)
+        for chunk in format_invites(report):
             await message.answer(chunk, parse_mode="HTML")
 
     speech_check_lock = asyncio.Lock()
