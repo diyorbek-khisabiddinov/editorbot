@@ -334,6 +334,11 @@ Run unit tests:
 python3 -m unittest discover -s tests -v
 ```
 
+`/update` runs the same tests through `run_tests.py`, which also writes which test is running.
+If the run takes longer than 15 minutes, the bot names the test that was stuck, the slowest ones
+and where it was waiting. Tests never use the internet or real API keys (CI also runs them on
+Linux with the network switched off), so a slow network can't hold up an update.
+
 ## Universitet yoki ofis tarmog'i (SSL sertifikat xatosi)
 
 Xato `CERTIFICATE_VERIFY_FAILED: self-signed certificate in certificate chain` bo'lsa, tarmoq

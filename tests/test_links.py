@@ -236,8 +236,16 @@ class EncodePlanTests(unittest.TestCase):
 class QueueTests(unittest.TestCase):
     def make(self, **kw) -> LinkDownloader:
         self.now = 1000.0
+        self.cmds: list[list[str]] = []
+
+        async def runner(cmd: list[str], timeout: float):
+            # Never the real yt-dlp or pip: an auto-update here would reach the internet
+            # and upgrade the bot's own Python (it made /update's test run hang on a slow network).
+            self.cmds.append(list(cmd))
+            return (0, "2026.12.20\n", "") if "--version" in cmd else (0, "Successfully installed yt-dlp", "")
+
         d = LinkDownloader(LinkSettings(**kw), tmp_dir=Path(tempfile.gettempdir()), max_upload_bytes=1,
-                           clock=lambda: self.now)
+                           clock=lambda: self.now, runner=runner)
         d.version, d.version_checked = "2026.12.12", True
         return d
 
@@ -302,6 +310,9 @@ class QueueTests(unittest.TestCase):
             run(d.record_failure("instagram", "login", "ERROR: login required"))
         self.assertEqual(len(sent), 1)
         self.assertIn("/cookies", sent[0])
+        pip = [c for c in self.cmds if "pip" in c]
+        self.assertEqual(len(pip), 1)  # the auto-update ran once, through the runner
+        self.assertIn("Avto-yangilash: ✅", sent[0])
         for _ in range(3):
             run(d.record_failure("tiktok", "private"))
         self.assertEqual(len(sent), 1)  # a private video is not a problem of the bot
