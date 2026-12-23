@@ -70,7 +70,9 @@ class SubtitleFlowTests(unittest.IsolatedAsyncioTestCase):
         self.db = JobDatabase(self.root / "jobs.sqlite")
         await self.db.connect()
         self.addAsyncCleanup(self.db.close)
-        self.settings = replace(load_settings(env_file=None, require_token=False), tmp_dir=self.root)
+        # One free video a day here, so the re-render below has to wait for the next day.
+        self.settings = replace(load_settings(env_file=None, require_token=False), tmp_dir=self.root,
+                                user_daily_limit=1)
         self.options = EditOptions(captions="minimal", cut="off", srt=True, audio_mode="original",
                                    hook=False, zoom=False)
         self.job_id, _ = await self.db.enqueue_job(

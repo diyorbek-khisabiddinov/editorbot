@@ -199,9 +199,9 @@ messages are counted from the update that added this. Events older than 6 months
 - Rotation-aware (iPhone portrait), blurred backdrop for landscape input.
 - Bitrate capped to stay under Telegram's 50 MB bot upload limit; an output that still comes out too big is
   re-encoded once to fit. A failed render is retried once in a lighter mode (no zoom, no colour).
-- Only @khissab has unlimited edits. Everyone else, including other admins, gets one free edit
-  per calendar day: it comes at 00:00 (`FREE_DAY_UTC_OFFSET`, default UTC+5, Kazakhstan) and does
-  not pile up when unused. More edits come from video packs bought with Telegram Stars (`/buy`).
+- Only @khissab has unlimited edits. Everyone else, including other admins, gets two free edits
+  per calendar day (`FREE_VIDEOS_PER_DAY`, default 2), usable at any hour: they come at 00:00
+  (`FREE_DAY_UTC_OFFSET`, default UTC+5, Kazakhstan) and do not pile up when unused. More edits come from video packs bought with Telegram Stars (`/buy`).
   The global queue capacity applies to everyone.
   Failed and cancelled jobs free their slots. The bot shows how long to wait before the next edit.
 - Persistent SQLite queue with one sequential worker, rate limits and crash recovery; a video that kills the

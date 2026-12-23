@@ -16,7 +16,7 @@ Bot **24/7** ishlaydigan lokal kompyuterda (`8 GB RAM`, `7-avlod CPU`, `512 GB S
 1. **Davomiylik limiti:** Maksimal video uzunligi **60 yoki 120 soniya** (konfiguratsiyada sozlanadigan `MAX_DURATION_SEC`). Undan uzun videolarni darhol rad etish va resurs sarflamaslik.
 2. **Fayl hajmi limiti:** Masalan, maksimal `100–200 MB` (konfiguratsiyada sozlanadi).
 3. **Bitta ketma-ket Worker:** Parallel ravishda bir nechta og'ir montaj jarayonini yurgizmaslik. Barcha vazifalar **SQLite navbatiga** (`pending`, `processing`, `done`, `failed`) tushadi va bitta `worker` ketma-ket bajaradi.
-4. **Montaj limiti:** @khissab uchun montajlar soni cheksiz. Kanalga obuna bo'lgan har bir foydalanuvchiga kuniga 1 ta bepul video (00:00 da yangilanadi, `FREE_DAY_UTC_OFFSET`, standart UTC+5); ishlatilmasa yig'ilmaydi. Undan ko'pi Telegram Stars bilan sotib olinadigan video paketlardan (`/buy`). Bekor qilingan va xato bilan tugagan vazifalar hisoblanmaydi.
+4. **Montaj limiti:** @khissab uchun montajlar soni cheksiz. Kanalga obuna bo'lgan har bir foydalanuvchiga kuniga 2 ta bepul video, kun davomida istalgan soatda (`FREE_VIDEOS_PER_DAY`, standart 2; 00:00 da yangilanadi, `FREE_DAY_UTC_OFFSET`, standart UTC+5); ishlatilmasa yig'ilmaydi. Undan ko'pi Telegram Stars bilan sotib olinadigan video paketlardan (`/buy`). Bekor qilingan va xato bilan tugagan vazifalar hisoblanmaydi.
 5. **Navbat uzunligi cheklovi:** Navbatda, masalan, 25–30 ta vazifa bo'lsa, foydalanuvchiga vaqtincha kutish haqida xabar berish.
 6. **Timeout va tozalash:** Har bir vazifaga vaqt chegarasi (`JOB_TIMEOUT_SEC`). Har bir vazifa uchun `tmp/job_<id>/` papka ochiladi va ish tugashi bilan (`finally` blokida) o'chiriladi. Bot ishga tushganda eski `tmp/` qoldiqlari tozalanadi.
 
