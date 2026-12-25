@@ -347,12 +347,13 @@ class ReferralTests(RetentionTestCase):
             self.assertFalse(await db.set_referrer(1, 999))  # unknown inviter
             self.assertTrue(await db.set_referrer(1, 100))
             self.assertFalse(await db.set_referrer(1, 100))  # only once
-            await self.user(db, 2, time.time() - 5 * DAY)  # an old user can't be "invited"
-            self.assertFalse(await db.set_referrer(2, 100))
+            await self.user(db, 2, time.time() - 5 * DAY)  # pressed /start long ago, no videos: counts
+            self.assertTrue(await db.set_referrer(2, 100))
+            self.assertFalse(await db.set_referrer(100, 2))  # two people can't invite each other
             await self.user(db, 3, time.time())
             await self.job(db, 3, time.time())
             self.assertFalse(await db.set_referrer(3, 100))  # already sent a video
-            self.assertEqual(await db.referral_counts(100), (1, 0))
+            self.assertEqual(await db.referral_counts(100), (2, 0))
 
             bot = FakeBot()
             rs = RetentionSettings(referral_bonus=3)
@@ -360,7 +361,7 @@ class ReferralTests(RetentionTestCase):
             self.assertIsNone(await reward_inviter(db, bot, rs, 1))  # only the first video
             self.assertIsNone(await reward_inviter(db, bot, rs, 3))  # nobody invited them
             self.assertEqual(await db.get_bonus_videos(100), 3)
-            self.assertEqual(await db.referral_counts(100), (1, 1))
+            self.assertEqual(await db.referral_counts(100), (2, 1))
             self.assertEqual(len(bot.sent), 1)
             self.assertEqual(bot.sent[0][0], 100)
             self.assertIn("+3", bot.sent[0][1])
@@ -852,6 +853,36 @@ class RouterTests(RetentionTestCase):
                 await db.cancel_pending_jobs(1)
                 await handle(message)
                 self.assertEqual((await db.get_stats())["pending"], 1)
+            finally:
+                await db.close()
+
+        run(go())
+
+    def test_old_starter_without_videos_accepts_an_invite(self) -> None:
+        from bot import create_router
+        from config import Settings
+
+        async def go() -> None:
+            db = await self.open()
+            try:
+                await self.user(db, 100, time.time() - 60 * DAY)
+                await self.user(db, 8, time.time() - 30 * DAY)  # pressed /start a month ago
+                await db.set_ui_lang(8, "ru")
+                await self.user(db, 9, time.time() - 30 * DAY)
+                await self.job(db, 9, time.time() - 20 * DAY, status="failed")  # already sent a video
+                router = create_router(db=db, settings=Settings(bot_token="x"), pending={})
+                start = handler(router, "message", "cmd_start")
+                old = FakeMessage(8, "/start r100")
+                await start(old)
+                self.assertEqual(await db.get_bonus_videos(8), 3)
+                self.assertTrue(old.answers[-1][0].startswith(t("ru", "inv.gift", bonus=3)))
+                tried = FakeMessage(9, "/start r100")
+                await db.set_ui_lang(9, "uz")
+                await start(tried)
+                self.assertEqual(await db.get_bonus_videos(9), 0)
+                self.assertNotIn(t("uz", "inv.gift", bonus=3), tried.answers[-1][0])
+                # The inviter still waits for the friend's first finished video.
+                self.assertEqual(await db.get_bonus_videos(100), 0)
             finally:
                 await db.close()
 

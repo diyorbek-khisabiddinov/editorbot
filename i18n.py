@@ -961,28 +961,28 @@ _T: dict[str, tuple[str, str, str, str]] = {
     ),
     "inv.text": (
         "👥 <b>Do'stlarni taklif qiling</b>\n\n"
-        "Shu havolani do'stingizga yuboring. U botga birinchi marta shu havola orqali kirsa, unga darhol "
+        "Shu havolani do'stingizga yuboring. U botda hali birorta video qilmagan bo'lsa, shu havola orqali kirganda unga darhol "
         "<b>+{bonus} bonus video</b> beriladi. U birinchi videosini montaj qilgach, sizga ham "
         "<b>+{bonus} bonus video</b> qo'shiladi.\n"
         "Bonus videolar kunlik bepul video tugaganda ishlatiladi, muddati yo'q.\n\n"
         "🔗 {link}\n\n"
         "Taklif qilganlaringiz: {joined} · video qilganlar: {done}\n🎁 Bonus videolaringiz: {left}",
         "👥 <b>Приглашайте друзей</b>\n\n"
-        "Отправьте эту ссылку другу. Если он впервые зайдёт в бота по ней, он сразу получит "
+        "Отправьте эту ссылку другу. Если он ещё не делал в боте ни одного видео, по этой ссылке он сразу получит "
         "<b>+{bonus} бонусных видео</b>. Когда он смонтирует первое видео, вы тоже получите "
         "<b>+{bonus} бонусных видео</b>.\n"
         "Бонусные видео тратятся после бесплатного видео на день и не сгорают.\n\n"
         "🔗 {link}\n\n"
         "Вы пригласили: {joined} · смонтировали видео: {done}\n🎁 Ваши бонусные видео: {left}",
         "👥 <b>Достарыңызды шақырыңыз</b>\n\n"
-        "Осы сілтемені досыңызға жіберіңіз. Ол ботқа алғаш рет осы сілтеме арқылы кірсе, оған бірден "
+        "Осы сілтемені досыңызға жіберіңіз. Ол ботта әлі бірде-бір бейне жасамаған болса, осы сілтеме арқылы кіргенде оған бірден "
         "<b>+{bonus} бонус бейне</b> беріледі. Ол алғашқы бейнесін монтаждаған соң, сізге де "
         "<b>+{bonus} бонус бейне</b> қосылады.\n"
         "Бонус бейнелер күндік тегін бейне біткенде жұмсалады, мерзімі жоқ.\n\n"
         "🔗 {link}\n\n"
         "Шақырғандарыңыз: {joined} · бейне жасағандар: {done}\n🎁 Бонус бейнелеріңіз: {left}",
         "👥 <b>Invite friends</b>\n\n"
-        "Send this link to a friend. If they open the bot for the first time through it, they get "
+        "Send this link to a friend. If they haven't edited a video in the bot yet, they get "
         "<b>+{bonus} bonus videos</b> right away. When they edit their first video, you get "
         "<b>+{bonus} bonus videos</b> too.\n"
         "Bonus videos are used after your free video of the day and don't expire.\n\n"
