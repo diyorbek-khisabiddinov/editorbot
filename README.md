@@ -357,11 +357,12 @@ trafikni o'z sertifikati bilan qayta imzolayapti va bot AI xizmatlariga ulana ol
   boshqa vaqt mintaqasidagi serverda `REMINDER_UTC_OFFSET=5`). Har eslatmada
   "🔕 Eslatmalarni o'chirish" tugmasi bor, `/notify` bilan ham o'chadi va yoqiladi.
   Botni bloklaganlar belgilanadi va ularga boshqa yozilmaydi.
-- **Taklif**: `/invite` do'stlarga yuborish uchun shaxsiy havola beradi. Botga shu havola orqali
-  birinchi marta kirgan yangi odamga darhol **+3 bonus video**, taklif qilganga esa o'sha do'st
+- **Taklif**: `/invite` do'stlarga yuborish uchun shaxsiy havola beradi. Shu havola orqali kirgan,
+  hali birorta video qilmagan odamga darhol **+3 bonus video**, taklif qilganga esa o'sha do'st
   birinchi videosini xatosiz tayyorlagach **+3 bonus video** beriladi (bo'sh soxta akkauntlar
-  bonus olib bermaydi). Yangi deb faqat botni 1 soat ichida birinchi marta ochgan, hali video
-  yubormagan odam hisoblanadi; o'zini o'zi taklif qilib bo'lmaydi; bir odamda ko'pi bilan 30 ta
+  bonus olib bermaydi). Oldin /start bosgan, lekin hali video
+  qilmagan odam ham hisoblanadi; har kim bitta taklifni bir marta qabul qiladi; o'zini o'zi yoki
+  o'zini taklif qilgan do'stini taklif qilib bo'lmaydi; bir odamda ko'pi bilan 30 ta
   bonus video turadi. Bonus videolar kunlik bepul video tugagach, Stars paketidan oldin
   ishlatiladi, muddati yo'q, montaj xato bilan tugasa yoki bekor qilinsa qaytadi.
   Sozlash: `REFERRAL_BONUS=3` (0 = bonus yo'q), `REFERRAL_MAX_BONUS=30`.

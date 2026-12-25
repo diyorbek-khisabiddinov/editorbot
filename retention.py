@@ -8,10 +8,11 @@ not want block the bot. So everything here is rare and easy to stop:
   REMINDER_GAP_DAYS, never more than REMINDER_MAX in a row without an answer, only between
   REMINDER_HOURS (this PC's clock, or UTC+REMINDER_UTC_OFFSET when set). Every reminder has a "turn off" button; /notify switches
   them on and off. A user who blocked the bot is skipped until they write again.
-- Invites: /invite gives a personal link. A brand-new user who comes by it gets REFERRAL_BONUS
+- Invites: /invite gives a personal link. A user with no videos yet who comes by it gets REFERRAL_BONUS
   bonus videos at once; the inviter gets REFERRAL_BONUS too, after that friend's first finished
-  video (so empty fake accounts earn nothing). Only people seen less than an hour ago with no
-  videos yet count as new, nobody can invite themselves, and one person holds at most
+  video (so empty fake accounts earn nothing). Anyone who has never sent a video counts as new, also
+  if they pressed /start long ago; each person accepts one invite, nobody can invite themselves
+  or the friend who invited them, and one person holds at most
   REFERRAL_MAX_BONUS bonus videos. Bonus videos are used after the free daily videos, before
   videos bought with Stars, and come back if the edit fails or is cancelled. REFERRAL_BONUS=0
   turns bonuses off (the link still works).
