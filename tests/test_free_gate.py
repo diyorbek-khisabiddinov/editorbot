@@ -88,7 +88,7 @@ class FreeGateTests(unittest.TestCase):
     async def setup(self, *, payments: PaymentSettings | None = None, admins: set[int] | None = None):  # type: ignore[no-untyped-def]
         db = JobDatabase(self.path)
         await db.connect()
-        settings = Settings(bot_token="x", admin_ids=admins or set(), user_max_active_jobs=10,
+        settings = Settings(bot_token="x", admin_ids=admins or set(), user_max_active_jobs=10, user_daily_limit=1,
                             payments=payments or PaymentSettings())
         checker = SubscriptionChecker(SubscriptionSettings(channel="@khissabiddin"), self.tg,
                                       exempt_ids=settings.admin_ids)
@@ -244,7 +244,7 @@ class FreeGateTests(unittest.TestCase):
             db = JobDatabase(self.path)
             await db.connect()
             try:
-                settings = Settings(bot_token="x")
+                settings = Settings(bot_token="x", user_daily_limit=1)
                 checker = SubscriptionChecker(SubscriptionSettings(channel="@khissabiddin"), self.tg)
                 pending: dict = {}
                 router = create_router(db=db, settings=settings, pending=pending, subscription=checker)
