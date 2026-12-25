@@ -175,7 +175,7 @@ class ConfigAndTextTests(unittest.TestCase):
 
     def test_texts_in_every_language(self) -> None:
         for lang in LANGS:
-            self.assertIn("@khissabiddin", t(lang, "sub.need", channel="@khissabiddin"))
+            self.assertIn("@khissabiddin", t(lang, "sub.free_need", channel="@khissabiddin", daily=1))
             for key in ("sub.btn_join", "sub.btn_check", "sub.not_yet", "sub.ok"):
                 self.assertTrue(t(lang, key))
             self.assertLessEqual(len(t(lang, "sub.not_yet")), 200)  # Telegram's alert limit

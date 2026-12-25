@@ -99,7 +99,7 @@ from retention import (
 )
 from updater import EXIT_RESTART, Updater, is_supervised
 from setkey_bot import create_setkey_router
-from payments import create_payments_router, is_payment_message, limit_hint
+from payments import BUY_PREFIX, PaymentSettings, create_payments_router, limit_hint, pack_button_text
 
 logger = logging.getLogger(__name__)
 
@@ -475,48 +475,53 @@ def is_opt_out(event: object) -> bool:
     return command_name(getattr(event, "text", None)) in ("notify", "reminders")
 
 
-class SubscriptionMiddleware(BaseMiddleware):
-    """Outer middleware: stops messages and button presses from users not in REQUIRED_CHANNEL."""
+class GateText(str):
+    """A rejection text that comes with buttons (the subscribe-or-buy message)."""
 
-    def __init__(self, checker: SubscriptionChecker, db: JobDatabase) -> None:
-        self.checker = checker
-        self.db = db
+    markup: InlineKeyboardMarkup | None = None
 
-    async def _lang(self, user: User) -> str:
-        return norm_lang(await self.db.get_ui_lang(user.id) or guess_lang(user.language_code))
-
-    async def __call__(self, handler, event, data):  # type: ignore[no-untyped-def]
-        user = getattr(event, "from_user", None)
-        if user is None or user.is_bot or not self.checker.enabled:
-            return await handler(event, data)
-        is_check = isinstance(event, CallbackQuery) and event.data == CHECK_CALLBACK
-        if is_opt_out(event) or is_payment_message(event):
-            # Turning reminders off, a finished payment and /paysupport must work for everyone.
-            return await handler(event, data)
-        if await self.checker.is_allowed(user.id, fresh=is_check):
-            return await handler(event, data)
-        with contextlib.suppress(Exception):
-            await self.db.log_event(user.id, "sub_block")
-        lang = await self._lang(user)
-        text = t(lang, "sub.need", channel=html.escape(str(self.checker.settings.channel)))
-        markup = subscription_keyboard(self.checker.link, lang)
-        if isinstance(event, CallbackQuery):
-            await event.answer(t(lang, "sub.not_yet"), show_alert=True)
-            if is_check:
-                return None
-        chat = getattr(getattr(event, "message", None), "chat", None) or getattr(event, "chat", None)
-        await data["bot"].send_message(chat.id if chat else user.id, text, reply_markup=markup)
-        return None
+    def __new__(cls, text: str, markup: InlineKeyboardMarkup | None = None) -> GateText:
+        obj = super().__new__(cls, text)
+        obj.markup = markup
+        return obj
 
 
-def create_subscription_router(db: JobDatabase) -> Router:
-    """Handles the "Check again" button once the middleware has let a subscribed user through."""
+def reply_markup_of(text: object) -> InlineKeyboardMarkup | None:
+    return getattr(text, "markup", None)
+
+
+def free_gate(
+    checker: SubscriptionChecker, ps: PaymentSettings, lang: str, *, daily: int, bonus: int = 0
+) -> GateText:
+    """The message for someone outside REQUIRED_CHANNEL whose edit would use a free video:
+    subscribe for the free daily videos, or buy a pack (the cheapest one is on a button)."""
+    lines = [t(lang, "sub.free_need", channel=str(checker.settings.channel), daily=daily)]
+    if bonus > 0:
+        lines.append(t(lang, "sub.bonus_wait", left=bonus))
+    cheapest = ps.packs[0] if ps.enabled and ps.packs else None
+    if cheapest is not None:
+        lines.append(t(lang, "sub.or_buy", videos=cheapest.videos, stars=cheapest.stars))
+    lines.append(t(lang, "sub.after_join"))
+    markup = subscription_keyboard(checker.link, lang)
+    if cheapest is not None:
+        markup.inline_keyboard.append(
+            [InlineKeyboardButton(text="⭐ " + pack_button_text(lang, cheapest),
+                                  callback_data=f"{BUY_PREFIX}{cheapest.videos}")]
+        )
+    return GateText("\n\n".join(lines), markup)
+
+
+def create_subscription_router(db: JobDatabase, checker: SubscriptionChecker) -> Router:
+    """The "Check again" button under the subscribe-or-buy message."""
     router = Router()
 
     @router.callback_query(F.data == CHECK_CALLBACK)
     async def handle_check(callback: CallbackQuery) -> None:
         user = callback.from_user
         lang = norm_lang(await db.get_ui_lang(user.id) or guess_lang(user.language_code))
+        if not await checker.is_allowed(user.id, fresh=True):
+            await callback.answer(t(lang, "sub.not_yet"), show_alert=True)
+            return
         await callback.answer()
         if isinstance(callback.message, Message):
             with contextlib.suppress(Exception):
@@ -535,8 +540,13 @@ def create_router(
     has_ai: bool = False,
     ai: AiRouter | None = None,
     menu: CommandMenu | None = None,
+    subscription: SubscriptionChecker | None = None,
 ) -> Router:
-    """Create the main aiogram Router with command, video, and callback handlers."""
+    """Create the main aiogram Router with command, video, and callback handlers.
+
+    subscription: REQUIRED_CHANNEL check. Only free videos (the daily ones, invite bonus videos
+    and free preview clips) need it; the rest of the bot and bought videos work for everyone.
+    """
     router = Router()
 
     drafts: dict[tuple[int, int], SubtitleDraft] = {}
@@ -565,6 +575,18 @@ def create_router(
         owner = (await db.get_pinned_admins()).get("khissab")
         return user.id == owner if owner is not None else matches_name
 
+    async def _subscribed(user: User) -> bool:
+        """In REQUIRED_CHANNEL right now (no cache: someone who left gets no more free videos).
+        True when the check is off, for admins, and when Telegram can't tell (fails open)."""
+        if subscription is None or not subscription.enabled:
+            return True
+        return await subscription.is_allowed(user.id, fresh=True)
+
+    async def _free_gate(user: User, lang: str, *, bonus: int = 0) -> GateText:
+        assert subscription is not None
+        await _log(user.id, "sub_block")
+        return free_gate(subscription, settings.payments, lang, daily=settings.user_daily_limit, bonus=bonus)
+
     async def _check_limits(user: User, lang: str, *, preview: bool = False) -> tuple[str | None, str | None]:
         """(rejection text or None, which credit this edit needs: None, "bonus" or "paid").
 
@@ -589,17 +611,25 @@ def create_router(
             )
 
         check = await check_now()
-        if check.allowed:
-            return None, None
-        rate_limited = check.reason in ("hourly_limit", "daily_limit")
-        # Free limit reached: a bonus video (invites) or a video bought with Telegram Stars
-        # (payments.py) lets it through.
         credit: str | None = None
-        if rate_limited and not preview:
-            if await db.get_bonus_videos(user.id) > 0:
+        if check.allowed:
+            # A free video (or free clip): only for members of REQUIRED_CHANNEL, checked now.
+            if unlimited or await _subscribed(user):
+                return None, None
+            if preview or await db.get_paid_videos(user.id) <= 0:
+                return await _free_gate(user, lang), None
+            credit = "paid"
+        rate_limited = check.reason in ("hourly_limit", "daily_limit")
+        # Free limit reached: a bonus video (invites, needs the channel too) or a video bought
+        # with Telegram Stars (payments.py, works without the channel) lets it through.
+        if credit is None and rate_limited and not preview:
+            bonus_left = await db.get_bonus_videos(user.id)
+            if bonus_left > 0 and await _subscribed(user):
                 credit = "bonus"
             elif await db.get_paid_videos(user.id) > 0:
                 credit = "paid"
+            elif bonus_left > 0:
+                return await _free_gate(user, lang, bonus=bonus_left), None
         if credit is not None:
             check = await check_now(skip_rate_limits=True)
             if check.allowed:
@@ -677,6 +707,8 @@ def create_router(
             max_dur=fmt_dur(settings.max_duration_sec),
             limits=limits,
         )
+        if subscription is not None and subscription.enabled and not await _unlimited_edits(user):
+            text += "\n\n" + t(lang, "sub.start_note", channel=html.escape(str(subscription.settings.channel)))
         bonus = await db.get_bonus_videos(user.id)
         if bonus and await db.is_fresh_invitee(user.id):
             # Came by a friend's link and has not tried the bot yet: the gift goes first.
@@ -910,7 +942,7 @@ def create_router(
 
         rejection, _credit = await _check_limits(user, lang)
         if rejection:
-            await reply(rejection)
+            await reply(rejection, reply_markup=reply_markup_of(rejection))
             return
 
         options = await _user_options(user_id)
@@ -934,7 +966,7 @@ def create_router(
             status = await reply(t(lang, "queuing"))
             result = await _enqueue(user, item, status.message_id)
             if isinstance(result, str):
-                await status.edit_text(result)
+                await status.edit_text(result, reply_markup=reply_markup_of(result))
                 return
             job_id, position, note = result
             await status.edit_text(
@@ -1028,7 +1060,7 @@ def create_router(
         msg = await callback.message.answer(t(item.lang, "clip.queue"))
         result = await _enqueue(callback.from_user, snapshot, msg.message_id, preview=True)
         if isinstance(result, str):
-            await msg.edit_text(result)
+            await msg.edit_text(result, reply_markup=reply_markup_of(result))
         else:
             job_id, position, _note = result
             await msg.edit_text(t(item.lang, "clip.wait", job_id=job_id, position=position))
@@ -1141,7 +1173,14 @@ def create_router(
         if isinstance(result, str):
             if token is not None:
                 pending[token] = item
-            await callback.answer(result, show_alert=True)
+            markup = reply_markup_of(result)
+            if markup is None:
+                await callback.answer(result, show_alert=True)
+                return
+            # Subscribe or buy: an alert can't hold buttons, so it comes as a message; the panel
+            # stays, so the user can tap Start again after subscribing.
+            await callback.answer()
+            await callback.message.answer(result, reply_markup=markup)
             return
         job_id, position, note = result
         if plan is not None:
@@ -1538,6 +1577,7 @@ async def _run(early_logs: list[str]) -> int:
     dp.message.outer_middleware(activity)
     dp.callback_query.outer_middleware(activity)
 
+    checker: SubscriptionChecker | None = None
     if settings.subscription.enabled:
         async def fetch_member(channel: str | int, user_id: int) -> tuple[str, bool | None]:
             member = await bot.get_chat_member(chat_id=channel, user_id=user_id)
@@ -1548,10 +1588,9 @@ async def _run(early_logs: list[str]) -> int:
         )
         me = await bot.get_me()
         await checker.verify_bot_access(me.id)
-        gate = SubscriptionMiddleware(checker, db)
-        dp.message.outer_middleware(gate)
-        dp.callback_query.outer_middleware(gate)
-        dp.include_router(create_subscription_router(db))
+        # No middleware any more: the bot, /buy and bought videos work for everyone; only a
+        # free video asks for the channel (create_router's _check_limits).
+        dp.include_router(create_subscription_router(db, checker))
 
     exit_code = [0]
 
@@ -1581,7 +1620,11 @@ async def _run(early_logs: list[str]) -> int:
     dp.include_router(create_payments_router(db=db, ps=settings.payments, admin_ids=settings.admin_ids))
     sync = DashboardSync(db, settings.admin_ids, lambda: worker.busy or worker.paused)
     dp.include_router(dashboard_router(db, settings.admin_ids, sync))
-    dp.include_router(create_router(db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai, menu=menu))
+    dp.include_router(
+        create_router(
+            db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai, menu=menu, subscription=checker,
+        )
+    )
     if settings.links.enabled:
         # After the main router: commands and videos go there first; a link is never an edit job.
         dp.include_router(create_link_router(db=db, settings=settings, downloader=links))
