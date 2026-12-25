@@ -132,6 +132,12 @@ class StatsReport:
     ref_rewarded: int = 0
     bonus_used: int = 0
     reedits: int = 0
+    scripts: int = 0  # /script answers written (each version counts)
+    script_again: int = 0  # of them, "Another version"
+    script_users: int = 0
+    script_fails: int = 0
+    script_limit: int = 0  # times someone hit the daily script limit
+    script_sub: int = 0  # asked for a script without the channel subscription
     notify_off: int = 0
     blocked: int = 0
 
@@ -214,6 +220,20 @@ async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> S
             r.bonus_used += 1
         elif kind == "reedit":
             r.reedits += 1
+        elif kind == "script":
+            r.scripts += 1
+            if str(detail or "").startswith("again"):
+                r.script_again += 1
+        elif kind == "script_fail":
+            r.script_fails += 1
+        elif kind == "script_limit":
+            r.script_limit += 1
+        elif kind == "script_sub":
+            r.script_sub += 1
+    rows = await db.fetch_all(
+        "SELECT COUNT(DISTINCT user_id) AS n FROM events WHERE kind = 'script' AND ts >= ?;", (since,)
+    )
+    r.script_users = int(rows[0]["n"] or 0)
     rows = await db.fetch_all(
         "SELECT COUNT(DISTINCT user_id) AS n FROM events WHERE kind = 'sub_block' AND ts >= ?;", (since,)
     )
@@ -416,6 +436,9 @@ def format_report(r: StatsReport, now: float | None = None) -> str:
                      f" · bonus ishlatildi: {r.bonus_used}")
     if r.reedits:
         lines.append(f"• «Boshqa uslubda» bosildi: {r.reedits}")
+    if r.scripts or r.script_fails or r.script_limit or r.script_sub:
+        lines.append(f"• 📝 Ssenariy: {r.scripts} ta ({r.script_users} kishi, boshqa variant {r.script_again})"
+                     f" · xato {r.script_fails} · limitga yetdi {r.script_limit} · obunasiz so'radi {r.script_sub}")
     lines.append(f"• Eslatmani o'chirgan: {r.notify_off} · botni bloklagan: {r.blocked}")
 
     lines += ["", "⚠️ <b>Xato sabablari</b>"]
