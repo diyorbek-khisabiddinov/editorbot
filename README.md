@@ -401,8 +401,15 @@ uchun faqat Stars'ga ruxsat beradi, shuning uchun BotFather'da hech narsa sozlas
 
 ## Required channel subscription
 
-Set `REQUIRED_CHANNEL=@yourchannel` in `.env` and the bot works only for people subscribed to that
-channel. Everyone else gets the channel link and a "✅ Check" button instead of the bot's answer.
+Set `REQUIRED_CHANNEL=@yourchannel` in `.env` and free videos (the daily ones, invite bonus videos
+and free preview clips) are given only to people subscribed to that channel. The rest of the bot,
+`/buy` and videos bought with Stars work for everyone, also for someone who left the channel.
+
+The channel is checked again for every free video (no cache), so leaving the channel stops free
+videos at once. A non-subscriber whose video would be free gets one message with both ways: the
+channel link and "✅ Check" (subscribe for the daily free videos), or a button for the cheapest
+Stars pack. A non-subscriber with bought videos simply uses one, with no message. Bonus videos of a
+non-subscriber are kept and used once they subscribe.
 
 1. Add the bot to the channel as an admin (no rights need to be turned on). Telegram shows a channel's
    members only to its admins.

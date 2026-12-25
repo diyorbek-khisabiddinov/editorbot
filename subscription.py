@@ -1,12 +1,16 @@
-"""Required channel subscription: the bot works only for members of one Telegram channel.
+"""Required channel subscription: free videos are only for members of one Telegram channel.
 
 Set `REQUIRED_CHANNEL=@yourchannel` in `.env` (empty = off). The bot must be an admin of that
 channel, otherwise Telegram does not let it see who is subscribed.
 
-This module has no aiogram imports, so the logic is testable on its own; `bot.py` wires it in
-as a middleware. If the check itself fails (bot not admin, channel renamed, Telegram down) the
-user is let through and admins get one alert per cooldown, so a setup mistake never locks every
-user out without anyone knowing.
+The bot itself, /buy and videos bought with Stars work for everyone. Only an edit that would use
+a free video (the daily ones, invite bonus videos, free preview clips) asks for the channel, and
+`bot.py` checks it fresh each time (`is_allowed(fresh=True)`), so someone who left gets no more
+free videos. A non-member is shown both ways: subscribe, or buy a pack.
+
+This module has no aiogram imports, so the logic is testable on its own. If the check itself
+fails (bot not admin, channel renamed, Telegram down) the user is let through and admins get one
+alert per cooldown, so a setup mistake never locks every user out without anyone knowing.
 """
 
 from __future__ import annotations

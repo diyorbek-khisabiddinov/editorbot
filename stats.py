@@ -382,7 +382,7 @@ def format_report(r: StatsReport, now: float | None = None) -> str:
         f"• Faol: 24 soat {r.active.get('1', 0)} · 7 kun {r.active.get('7', 0)} · 30 kun {r.active.get('30', 0)}",
     ]
     if r.sub_blocked_users:
-        lines.append(f"• Kanalga obuna bo'lmay to'xtaganlar: {r.sub_blocked_users}")
+        lines.append(f"• Obunasiz bepul video ololmaganlar: {r.sub_blocked_users}")
     if r.top_users:
         lines.append("• Eng ko'p video: " + " · ".join(f"{name} {n}" for name, n in r.top_users))
         lines.append("• Ro'yxat: /users")

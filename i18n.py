@@ -27,15 +27,43 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "✅ Bot language: English",
     ),
     # --- required channel subscription --------------------------------------
-    "sub.need": (
-        "📢 Botdan foydalanish uchun avval {channel} kanaliga obuna bo'ling.\n\n"
+    "sub.free_need": (
+        "📢 Bepul videolar faqat {channel} kanaliga obuna bo'lganlarga beriladi. Obuna bo'lsangiz, "
+        "har kuni {daily} ta video bepul.",
+        "📢 Бесплатные видео только для подписчиков канала {channel}. Подпишитесь, и каждый день "
+        "у вас будет бесплатных видео: {daily}.",
+        "📢 Тегін бейнелер тек {channel} арнасына жазылғандарға беріледі. Жазылсаңыз, күн сайын "
+        "{daily} бейне тегін.",
+        "📢 Free videos are only for subscribers of the {channel} channel. Subscribe and you get "
+        "{daily} free videos every day.",
+    ),
+    "sub.bonus_wait": (
+        "🎁 Sizdagi {left} ta bonus video ham obuna bo'lgach ishlatiladi.",
+        "🎁 Ваши бонусные видео ({left}) тоже заработают после подписки.",
+        "🎁 Сіздегі {left} бонус бейне де жазылғаннан кейін жұмсалады.",
+        "🎁 Your {left} bonus videos also work once you subscribe.",
+    ),
+    "sub.or_buy": (
+        "⭐ Yoki obunasiz: {videos} ta video {stars} Stars (eng arzon paket, boshqalari: /buy).",
+        "⭐ Или без подписки: {videos} видео за {stars} Stars (самый дешёвый пакет, остальные: /buy).",
+        "⭐ Немесе жазылымсыз: {videos} бейне {stars} Stars (ең арзан пакет, басқалары: /buy).",
+        "⭐ Or without subscribing: {videos} videos for {stars} Stars (cheapest pack, others: /buy).",
+    ),
+    "sub.after_join": (
         "Obuna bo'lgach, «✅ Tekshirish» tugmasini bosing.",
-        "📢 Чтобы пользоваться ботом, сначала подпишитесь на канал {channel}.\n\n"
         "После подписки нажмите «✅ Проверить».",
-        "📢 Ботты пайдалану үшін алдымен {channel} арнасына жазылыңыз.\n\n"
         "Жазылған соң «✅ Тексеру» батырмасын басыңыз.",
-        "📢 To use the bot, first subscribe to the {channel} channel.\n\n"
-        "Then tap “✅ Check”.",
+        "After subscribing, tap “✅ Check”.",
+    ),
+    "sub.start_note": (
+        "📢 Bepul videolar {channel} kanaliga obuna bo'lganlarga beriladi. Sotib olingan videolar "
+        "obunasiz ham ishlaydi: /buy",
+        "📢 Бесплатные видео для подписчиков канала {channel}. Купленные видео работают и без "
+        "подписки: /buy",
+        "📢 Тегін бейнелер {channel} арнасына жазылғандарға беріледі. Сатып алынған бейнелер "
+        "жазылымсыз да жұмыс істейді: /buy",
+        "📢 Free videos are for subscribers of the {channel} channel. Bought videos work without "
+        "subscribing too: /buy",
     ),
     "sub.btn_join": ("📢 Kanalga o'tish", "📢 Перейти в канал", "📢 Арнаға өту", "📢 Open the channel"),
     "sub.btn_check": ("✅ Tekshirish", "✅ Проверить", "✅ Тексеру", "✅ Check"),
@@ -46,10 +74,14 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "You haven't subscribed to the channel yet.",
     ),
     "sub.ok": (
-        "✅ Rahmat! Obuna tasdiqlandi. Endi video yuborishingiz mumkin.",
-        "✅ Спасибо! Подписка подтверждена. Теперь можно отправлять видео.",
-        "✅ Рахмет! Жазылым расталды. Енді бейне жібере аласыз.",
-        "✅ Thanks! Subscription confirmed. You can send a video now.",
+        "✅ Rahmat! Obuna tasdiqlandi. Endi bepul video olasiz: videoni yuboring yoki montajni qayta "
+        "boshlang.",
+        "✅ Спасибо! Подписка подтверждена. Теперь бесплатные видео ваши: отправьте видео или "
+        "запустите монтаж ещё раз.",
+        "✅ Рахмет! Жазылым расталды. Енді тегін бейне аласыз: бейнені жіберіңіз немесе монтажды "
+        "қайта бастаңыз.",
+        "✅ Thanks! Subscription confirmed. Free videos are yours now: send the video or start the "
+        "edit again.",
     ),
     # --- /start -------------------------------------------------------------
     "edits.free_day": (
