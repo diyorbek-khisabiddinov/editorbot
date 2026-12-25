@@ -53,10 +53,14 @@ _T: dict[str, tuple[str, str, str, str]] = {
     ),
     # --- /start -------------------------------------------------------------
     "edits.free_day": (
-        "kuniga {daily} ta bepul video (har kuni 00:00 da, {zone}; ishlatilmasa yig'ilmaydi)",
-        "{daily} бесплатное видео в день (каждый день в 00:00, {zone}; не накапливается)",
-        "күніне {daily} тегін бейне (күн сайын 00:00-де, {zone}; жиналмайды)",
-        "{daily} free video a day (every day at 00:00, {zone}; unused ones don't add up)",
+        "kuniga {daily} ta bepul video, kun davomida istalgan soatda (har kuni 00:00 da yangilanadi, "
+        "{zone}; ishlatilmasa yig'ilmaydi)",
+        "бесплатных видео в день: {daily}, в любое время суток (обновляются в 00:00, {zone}; "
+        "не накапливаются)",
+        "күніне {daily} тегін бейне, тәуліктің кез келген уақытында (күн сайын 00:00-де жаңарады, "
+        "{zone}; жиналмайды)",
+        "free videos a day: {daily}, at any hour (renewed every day at 00:00, {zone}; unused ones "
+        "don't add up)",
     ),
     "edits.limits": (
         "1 soatda {hourly} ta, 24 soatda ko‘pi bilan {daily} ta video",
@@ -548,13 +552,13 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "🚫 You can create {limit} video per hour. You can send the next one in {wait} min.",
     ),
     "rej.free_day": (
-        "🚫 Bugungi bepul video ({limit} ta) ishlatildi. Keyingisi {hours} soat {minutes} daqiqadan keyin "
-        "beriladi (00:00, {zone}).",
-        "🚫 Бесплатное видео на сегодня ({limit}) уже использовано. Следующее будет через {hours} ч "
+        "🚫 Bugungi bepul videolar ({limit} ta) ishlatildi. Yangilari {hours} soat {minutes} daqiqadan "
+        "keyin beriladi (00:00, {zone}).",
+        "🚫 Бесплатные видео на сегодня (всего {limit}) уже использованы. Новые будут через {hours} ч "
         "{minutes} мин (в 00:00, {zone}).",
-        "🚫 Бүгінгі тегін бейне ({limit}) пайдаланылды. Келесісі {hours} сағ {minutes} минуттан кейін "
+        "🚫 Бүгінгі тегін бейнелер ({limit}) пайдаланылды. Жаңалары {hours} сағ {minutes} минуттан кейін "
         "беріледі (00:00, {zone}).",
-        "🚫 Today's free video ({limit}) is used. The next one comes in {hours} h {minutes} min "
+        "🚫 Today's free videos ({limit} in total) are used. New ones come in {hours} h {minutes} min "
         "(at 00:00, {zone}).",
     ),
     "rej.daily": (
@@ -964,28 +968,28 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Shu havolani do'stingizga yuboring. U botda hali birorta video qilmagan bo'lsa, shu havola orqali kirganda unga darhol "
         "<b>+{bonus} bonus video</b> beriladi. U birinchi videosini montaj qilgach, sizga ham "
         "<b>+{bonus} bonus video</b> qo'shiladi.\n"
-        "Bonus videolar kunlik bepul video tugaganda ishlatiladi, muddati yo'q.\n\n"
+        "Bonus videolar kunlik bepul videolar tugaganda ishlatiladi, muddati yo'q.\n\n"
         "🔗 {link}\n\n"
         "Taklif qilganlaringiz: {joined} · video qilganlar: {done}\n🎁 Bonus videolaringiz: {left}",
         "👥 <b>Приглашайте друзей</b>\n\n"
         "Отправьте эту ссылку другу. Если он ещё не делал в боте ни одного видео, по этой ссылке он сразу получит "
         "<b>+{bonus} бонусных видео</b>. Когда он смонтирует первое видео, вы тоже получите "
         "<b>+{bonus} бонусных видео</b>.\n"
-        "Бонусные видео тратятся после бесплатного видео на день и не сгорают.\n\n"
+        "Бонусные видео тратятся после бесплатных видео на день и не сгорают.\n\n"
         "🔗 {link}\n\n"
         "Вы пригласили: {joined} · смонтировали видео: {done}\n🎁 Ваши бонусные видео: {left}",
         "👥 <b>Достарыңызды шақырыңыз</b>\n\n"
         "Осы сілтемені досыңызға жіберіңіз. Ол ботта әлі бірде-бір бейне жасамаған болса, осы сілтеме арқылы кіргенде оған бірден "
         "<b>+{bonus} бонус бейне</b> беріледі. Ол алғашқы бейнесін монтаждаған соң, сізге де "
         "<b>+{bonus} бонус бейне</b> қосылады.\n"
-        "Бонус бейнелер күндік тегін бейне біткенде жұмсалады, мерзімі жоқ.\n\n"
+        "Бонус бейнелер күндік тегін бейнелер біткенде жұмсалады, мерзімі жоқ.\n\n"
         "🔗 {link}\n\n"
         "Шақырғандарыңыз: {joined} · бейне жасағандар: {done}\n🎁 Бонус бейнелеріңіз: {left}",
         "👥 <b>Invite friends</b>\n\n"
         "Send this link to a friend. If they haven't edited a video in the bot yet, they get "
         "<b>+{bonus} bonus videos</b> right away. When they edit their first video, you get "
         "<b>+{bonus} bonus videos</b> too.\n"
-        "Bonus videos are used after your free video of the day and don't expire.\n\n"
+        "Bonus videos are used after your free videos of the day and don't expire.\n\n"
         "🔗 {link}\n\n"
         "You invited: {joined} · edited a video: {done}\n🎁 Your bonus videos: {left}",
     ),
@@ -1002,10 +1006,10 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "🎁 1 bonus video used, {left} left.",
     ),
     "bonus.start_left": (
-        "🎁 Sizda {left} ta bonus video bor (kunlik bepul video tugaganda ishlatiladi). Ko'proq: /invite",
-        "🎁 У вас {left} бонусных видео (тратятся после бесплатного видео на день). Ещё: /invite",
-        "🎁 Сізде {left} бонус бейне бар (күндік тегін бейне біткенде жұмсалады). Тағы: /invite",
-        "🎁 You have {left} bonus videos (used after your free video of the day). More: /invite",
+        "🎁 Sizda {left} ta bonus video bor (kunlik bepul videolar tugaganda ishlatiladi). Ko'proq: /invite",
+        "🎁 У вас {left} бонусных видео (тратятся после бесплатных видео на день). Ещё: /invite",
+        "🎁 Сізде {left} бонус бейне бар (күндік тегін бейнелер біткенде жұмсалады). Тағы: /invite",
+        "🎁 You have {left} bonus videos (used after your free videos of the day). More: /invite",
     ),
     "inv.plain": (
         "👥 Botni do'stlaringizga ulashing:\n\n🔗 {link}",
@@ -1046,13 +1050,13 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "inv.btn_share": ("📤 Do'stga yuborish", "📤 Отправить другу", "📤 Досқа жіберу", "📤 Send to a friend"),
     "inv.reward": (
         "🎉 Siz taklif qilgan do'stingiz birinchi videosini tayyorladi! Sizga <b>+{bonus} bonus video</b> "
-        "qo'shildi (jami {total}). Kunlik bepul video tugaganda o'zi ishlatiladi.",
+        "qo'shildi (jami {total}). Kunlik bepul videolar tugaganda o'zi ishlatiladi.",
         "🎉 Приглашённый вами друг смонтировал первое видео! Вам добавлено <b>+{bonus} бонусных видео</b> "
-        "(всего {total}). Они тратятся сами после бесплатного видео на день.",
+        "(всего {total}). Они тратятся сами после бесплатных видео на день.",
         "🎉 Сіз шақырған досыңыз алғашқы бейнесін жасады! Сізге <b>+{bonus} бонус бейне</b> қосылды "
-        "(барлығы {total}). Күндік тегін бейне біткенде өзі жұмсалады.",
+        "(барлығы {total}). Күндік тегін бейнелер біткенде өзі жұмсалады.",
         "🎉 The friend you invited edited their first video! You got <b>+{bonus} bonus videos</b> "
-        "(total {total}). They are used automatically after your free video of the day.",
+        "(total {total}). They are used automatically after your free videos of the day.",
     ),
     "subedit.open": (
         "✏️ Subtitrni tuzatish", "✏️ Исправить субтитры", "✏️ Субтитрді түзету", "✏️ Edit subtitles",

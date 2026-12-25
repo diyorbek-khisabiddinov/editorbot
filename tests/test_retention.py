@@ -169,8 +169,12 @@ class SettingsTests(unittest.TestCase):
             os.environ["USER_HOURLY_LIMIT"] = "10"
             settings = load_settings(env_file=None, require_token=False)
             self.assertEqual(settings.retention.referral_bonus, 3)
-            # Free edits: 1 a calendar day, no hourly limit; .env cannot raise them.
-            self.assertEqual((settings.user_hourly_limit, settings.user_daily_limit), (0, 1))
+            # Free edits: 2 a calendar day by default, no hourly limit; USER_HOURLY_LIMIT is ignored.
+            os.environ.pop("FREE_VIDEOS_PER_DAY", None)
+            settings = load_settings(env_file=None, require_token=False)
+            self.assertEqual((settings.user_hourly_limit, settings.user_daily_limit), (0, 2))
+            os.environ["FREE_VIDEOS_PER_DAY"] = "3"
+            self.assertEqual(load_settings(env_file=None, require_token=False).user_daily_limit, 3)
             self.assertEqual(settings.free_day_utc_offset, 5.0)
         finally:
             os.environ.clear()
@@ -817,11 +821,16 @@ class RouterTests(RetentionTestCase):
                 other.from_user.username = "khissab"
                 await db.set_ui_lang(2, "uz")
                 await start(other)
-                self.assertIn("kuniga 1 ta bepul video", other.answers[-1][0])
+                self.assertIn("kuniga 2 ta bepul video", other.answers[-1][0])
                 other.video, other.caption = msg.video, "reels_dynamic"
+                for _ in range(2):  # two free videos, one after the other, with no wait
+                    await upload(other)
+                    conn = sqlite3.connect(self.path)
+                    conn.execute("UPDATE jobs SET status = 'done' WHERE status = 'pending';")
+                    conn.commit()
+                    conn.close()
                 await upload(other)
-                await upload(other)
-                self.assertIn("Bugungi bepul video", other.answers[-1][0])
+                self.assertIn("Bugungi bepul videolar", other.answers[-1][0])
                 self.assertIn("/buy", other.answers[-1][0])
             finally:
                 await db.close()
@@ -845,14 +854,25 @@ class RouterTests(RetentionTestCase):
                     video=SimpleNamespace(file_id="f", file_unique_id="u", file_size=100, duration=10),
                     reply=AsyncMock(return_value=status),
                 )
+                def finish_pending() -> None:
+                    conn = sqlite3.connect(self.path)
+                    conn.execute("UPDATE jobs SET status = 'done' WHERE status = 'pending';")
+                    conn.commit()
+                    conn.close()
+
                 await asyncio.gather(handle(message), handle(message))
                 self.assertEqual((await db.get_stats())["pending"], 1)
-                await handle(message)
-                self.assertIn("Bugungi bepul video", message.reply.await_args.args[0])
-                self.assertIn("/invite", message.reply.await_args.args[0])  # both get bonus videos
-                await db.cancel_pending_jobs(1)
+                await db.cancel_pending_jobs(1)  # a cancelled edit gives its free video back
                 await handle(message)
                 self.assertEqual((await db.get_stats())["pending"], 1)
+                finish_pending()
+                await handle(message)  # the second free video of the day
+                self.assertEqual((await db.get_stats())["pending"], 1)
+                finish_pending()
+                await handle(message)
+                self.assertIn("Bugungi bepul videolar", message.reply.await_args.args[0])
+                self.assertIn("/invite", message.reply.await_args.args[0])  # both get bonus videos
+                self.assertEqual((await db.get_stats())["pending"], 0)
             finally:
                 await db.close()
 
@@ -923,10 +943,11 @@ class RouterTests(RetentionTestCase):
                     conn.commit()
                     conn.close()
 
-                await upload(message)  # today's free video
-                self.assertNotIn("bonus", status.edit_text.await_args.args[0])
-                finish_pending()
-                await upload(message)  # free video used: a bonus one goes first
+                for _ in range(2):  # today's two free videos
+                    await upload(message)
+                    self.assertNotIn("bonus", status.edit_text.await_args.args[0])
+                    finish_pending()
+                await upload(message)  # free videos used: a bonus one goes first
                 self.assertIn(t("uz", "bonus.used", left=2), status.edit_text.await_args.args[0])
                 self.assertEqual((await db.get_bonus_videos(7), await db.get_paid_videos(7)), (2, 4))
                 await db.cancel_pending_jobs(7)  # cancelled: the bonus video comes back

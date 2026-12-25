@@ -32,6 +32,17 @@ def _parse_int(name: str, default: int) -> int:
     return int(raw.strip())
 
 
+def _free_videos_per_day(raw: str | None, default: int = 2) -> int:
+    """Free videos per calendar day: a whole number from 0 (none) to 100; a bad value keeps 2."""
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(float(raw.strip()))
+    except ValueError:
+        return default
+    return min(100, max(0, value))
+
+
 def _parse_float(name: str, default: float) -> float:
     raw = os.getenv(name)
     if raw is None or not raw.strip():
@@ -99,11 +110,12 @@ class Settings:
     max_output_mb: int = 48
     max_queue_size: int = 25
     user_max_active_jobs: int = 1
-    # Free edits: one video per calendar day (it does not pile up when unused). The day starts
-    # at 00:00 on the FREE_DAY_UTC_OFFSET clock (default UTC+5: Almaty / all of Kazakhstan).
-    # 0 = no hourly limit. More than that comes from video packs bought with Stars (payments.py).
+    # Free edits: FREE_VIDEOS_PER_DAY videos per calendar day (default 2), at any hour; unused
+    # ones do not pile up. The day starts at 00:00 on the FREE_DAY_UTC_OFFSET clock (default
+    # UTC+5: Almaty / all of Kazakhstan). 0 = no hourly limit. More than that comes from invite
+    # bonus videos and video packs bought with Stars (payments.py).
     user_hourly_limit: int = 0
-    user_daily_limit: int = 1
+    user_daily_limit: int = 2
     free_day_utc_offset: float = 5.0
     job_timeout_sec: int = 600
     worker_poll_interval_sec: float = 1.5
@@ -438,6 +450,7 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         links=parse_link_settings(os.environ),
         retention=parse_retention_settings(os.environ),
         payments=parse_payment_settings(os.environ),
+        user_daily_limit=_free_videos_per_day(os.getenv("FREE_VIDEOS_PER_DAY")),
         free_day_utc_offset=_utc_offset(os.getenv("FREE_DAY_UTC_OFFSET"), 5.0),
     )
 

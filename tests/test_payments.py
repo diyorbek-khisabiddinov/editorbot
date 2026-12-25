@@ -283,6 +283,54 @@ class FreeDayTests(DbCase):
 
         run(go())
 
+    def test_two_free_videos_a_day_at_any_hour(self) -> None:
+        async def go() -> None:
+            from unittest.mock import patch
+
+            from db import local_day_start
+
+            db = await self.open()
+            limits = dict(max_queue_size=30, user_max_active_jobs=5, user_hourly_limit=0, user_daily_limit=2)
+            midnight = local_day_start(time.time(), 5) - 2 * 86400
+            try:
+                async def check(at: float):  # type: ignore[no-untyped-def]
+                    with patch("db.time.time", return_value=at):
+                        return await db.check_enqueue_allowed(5, day_start=local_day_start(at, 5), **limits)
+
+                # Two in the same minute: no wait between them.
+                at = midnight + 10 * 3600
+                self.assertTrue((await check(at)).allowed)
+                with patch("db.time.time", return_value=at):
+                    await self.job(db)
+                self.assertTrue((await check(at + 30)).allowed)
+                with patch("db.time.time", return_value=at + 30):
+                    await self.job(db)
+                # The third waits for midnight, not for an hour.
+                c = await check(at + 60)
+                self.assertEqual((c.reason, round(c.retry_after_sec)), ("daily_limit", 14 * 3600 - 60))
+                c = await check(midnight + 86400 - 1)
+                self.assertEqual(c.reason, "daily_limit")
+                # A new day: two again (nothing carried over from an unused day either).
+                self.assertTrue((await check(midnight + 86400 + 1)).allowed)
+                with patch("db.time.time", return_value=midnight + 86400 + 1):
+                    await self.job(db)
+                self.assertTrue((await check(midnight + 86400 + 2)).allowed)
+                with patch("db.time.time", return_value=midnight + 86400 + 2):
+                    await self.job(db)
+                self.assertEqual((await check(midnight + 86400 + 3)).reason, "daily_limit")
+            finally:
+                await db.close()
+
+        run(go())
+
+    def test_free_videos_per_day_setting(self) -> None:
+        from config import _free_videos_per_day
+
+        self.assertEqual(
+            [_free_videos_per_day(v) for v in (None, "", "2", "3", "0", "-1", "x", "1000", " 1 ")],
+            [2, 2, 2, 3, 0, 0, 2, 100, 1],
+        )
+
 
 class RouterTests(DbCase):
     def setUp(self) -> None:

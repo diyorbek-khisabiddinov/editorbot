@@ -13,7 +13,7 @@ not want block the bot. So everything here is rare and easy to stop:
   video (so empty fake accounts earn nothing). Anyone who has never sent a video counts as new, also
   if they pressed /start long ago; each person accepts one invite, nobody can invite themselves
   or the friend who invited them, and one person holds at most
-  REFERRAL_MAX_BONUS bonus videos. Bonus videos are used after the free daily video, before
+  REFERRAL_MAX_BONUS bonus videos. Bonus videos are used after the free daily videos, before
   videos bought with Stars, and come back if the edit fails or is cancelled. REFERRAL_BONUS=0
   turns bonuses off (the link still works).
 - Admins: /broadcast sends a message in each user's interface language (after a preview and a confirm button),

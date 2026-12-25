@@ -568,7 +568,7 @@ def create_router(
     async def _check_limits(user: User, lang: str, *, preview: bool = False) -> tuple[str | None, str | None]:
         """(rejection text or None, which credit this edit needs: None, "bonus" or "paid").
 
-        The free daily video goes first. After it, a bonus video from an invite, then a video
+        The free daily videos go first. After them, a bonus video from an invite, then a video
         bought with Stars (bonus first, so bought videos stay refundable as long as possible).
         """
         # Separate allowance in units of one short clip. Both share normal queue capacity.
