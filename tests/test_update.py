@@ -209,6 +209,73 @@ class ApplyTests(unittest.TestCase):
         self.assertFalse(result.tested)
         self.assertFalse(git.ran("unittest"))
 
+    def test_run_tests_py_is_used_with_a_progress_file(self) -> None:
+        (self.tmp / "run_tests.py").write_text("", encoding="utf-8")
+        seen: list[list[str]] = []
+
+        async def tests(args, timeout):  # noqa: ANN001
+            seen.append(list(args))
+            return CmdResult(0, "Ran 5 tests\n\nOK")
+
+        (self.tmp / ".git").mkdir(exist_ok=True)
+        updater = Updater(self.tmp, python="python", runner=FakeGit(), test_runner=tests)
+        arun(updater.apply(NEW))
+        self.assertEqual(seen[0][:3], ["python", "run_tests.py", "--progress"])
+        self.assertIn("--dump-after", seen[0])
+
+    def test_timeout_names_the_stuck_test(self) -> None:
+        (self.tmp / "run_tests.py").write_text("", encoding="utf-8")
+
+        async def tests(args, timeout):  # noqa: ANN001
+            progress = Path(args[args.index("--progress") + 1])
+            progress.write_text(
+                "S test_a.T.test_ok\nE test_a.T.test_ok 0.10\n"
+                "S test_b.T.test_slow\nE test_b.T.test_slow 42.00\n"
+                "S test_links.QueueTests.test_hangs\n",
+                encoding="utf-8",
+            )
+            progress.with_name(progress.name + ".stack").write_text(
+                'Thread 0x1 (most recent call first):\n'
+                '  File "' + str(self.tmp / "downloader.py") + '", line 690 in update\n'
+                '  File "' + str(self.tmp / "run_tests.py") + '", line 58 in main\n',
+                encoding="utf-8",
+            )
+            return CmdResult(-1, f"python run_tests.py --progress did not finish in {int(timeout)} s")
+
+        (self.tmp / ".git").mkdir(exist_ok=True)
+        git = FakeGit()
+        updater = Updater(self.tmp, python="python", runner=git, test_runner=tests, test_timeout=900)
+        with self.assertRaises(UpdateError) as ctx:
+            arun(updater.apply(NEW))
+        detail = ctx.exception.detail
+        self.assertEqual(ctx.exception.step, "tests")
+        self.assertIn("did not finish in 900 s", detail)
+        self.assertIn("stuck in: test_links.QueueTests.test_hangs", detail)
+        self.assertIn("test_slow 42 s", detail)
+        self.assertIn('File "downloader.py", line 690 in update', detail)
+        self.assertEqual(git.head, OLD)  # rolled back
+
+    def test_real_run_tests_py_reports_a_hung_test(self) -> None:
+        """run_tests.py itself, killed by the real runner: the progress file still names the test."""
+        repo = Path(__file__).resolve().parent.parent
+        shutil.copy(repo / "run_tests.py", self.tmp / "run_tests.py")
+        tests = self.tmp / "tests"
+        tests.mkdir()
+        (tests / "__init__.py").write_text("", encoding="utf-8")
+        (tests / "test_h.py").write_text(
+            "import time, unittest\n\nclass T(unittest.TestCase):\n"
+            "    def test_fast(self):\n        pass\n\n"
+            "    def test_zz_hangs(self):\n        time.sleep(60)\n",
+            encoding="utf-8",
+        )
+        updater = Updater(self.tmp, python=sys.executable, test_timeout=6)
+        with self.assertRaises(UpdateError) as ctx:
+            arun(updater._run_tests())
+        detail = ctx.exception.detail
+        self.assertIn("stuck in: test_h.T.test_zz_hangs", detail)
+        self.assertIn("finished: 1 tests", detail)
+        self.assertIn("test_zz_hangs", detail.split("waiting at:")[-1])
+
     def test_refuses_dirty_tree_and_same_version(self) -> None:
         with self.assertRaises(UpdateError):
             arun(make_updater(self.tmp, FakeGit(dirty=" M bot.py\n")).apply(NEW))
