@@ -551,7 +551,7 @@ async def collect_invites(db: JobDatabase, q: InvitesQuery, now: float | None = 
     friends = (
         "SELECT f.user_id, f.referred_by, "
         f"(SELECT COUNT(*) FROM jobs j WHERE j.user_id = f.user_id AND {_FINISHED} AND j.created_at >= ?) AS videos "
-        "FROM users f WHERE f.referred_by IS NOT NULL AND f.first_seen >= ?"
+        "FROM users f WHERE f.referred_by IS NOT NULL AND COALESCE(f.referred_at, f.first_seen) >= ?"
     )
     bonus = (
         "SELECT user_id, COALESCE(SUM(videos), 0) AS v FROM referral_bonuses "

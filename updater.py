@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import sys
+import tempfile
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -169,6 +170,50 @@ def test_summary(out: str, limit: int = 1500) -> str:
     if not picked:
         return tail(out, limit)
     text = "\n".join(picked)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def hang_summary(progress: Path, timeout: float, repo_dir: Path | None = None, limit: int = 1500) -> str:
+    """For a test run that was killed: the test still running, the slowest ones, where it waited."""
+    lines: list[str] = [f"tests did not finish in {int(timeout)} s"]
+    try:
+        rows = progress.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        rows = []
+    started: list[str] = []
+    done: dict[str, float] = {}
+    for row in rows:
+        kind, _, rest = row.partition(" ")
+        if kind == "S" and rest:
+            started.append(rest)
+        elif kind == "E" and rest:
+            name, _, sec = rest.rpartition(" ")
+            try:
+                done[name] = float(sec)
+            except ValueError:
+                pass
+    running = [name for name in started if name not in done]
+    if running:
+        lines.append(f"stuck in: {running[-1]}")
+    if rows:
+        lines.append(f"finished: {len(done)} tests, {sum(done.values()):.0f} s")
+    slow = sorted(((sec, name) for name, sec in done.items() if sec >= 5), reverse=True)[:5]
+    if slow:
+        lines.append("slowest: " + ", ".join(f"{name.rsplit('.', 1)[-1]} {sec:.0f} s" for sec, name in slow))
+    try:
+        stack = progress.with_name(progress.name + ".stack").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        stack = ""
+    # The main thread's frames, innermost first: the few lines that say what it waited for.
+    blocks = [b for b in stack.split("\n\n") if "run_tests.py" in b] or stack.split("\n\n")
+    frames = [ln.strip() for ln in blocks[-1].splitlines() if ln.strip().startswith("File ")]
+    # unittest's own frames say nothing about the test.
+    frames = [ln for ln in frames if not re.search(r"[\\/]unittest[\\/]", ln)]
+    if frames:
+        lines.append("waiting at:")
+        root = str(repo_dir) if repo_dir is not None else None
+        lines += ["  " + (ln.replace(root + os.sep, "") if root else ln) for ln in frames[:6]]
+    text = "\n".join(lines)
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -337,16 +382,35 @@ class Updater:
                 installed = True
             if run_tests:
                 await say("tests")
-                res = await self.run_tests_cmd(
-                    [self.python, "-m", "unittest", "discover", "-s", "tests"], self.test_timeout
-                )
-                if res.code != 0:
-                    raise UpdateError("tests", test_summary(res.out))
+                await self._run_tests()
             new = await self.current()
         except UpdateError as exc:
             exc.rolled_back = await self.rollback(old.sha)
             raise
         return UpdateResult(old=old, new=new, changed_files=changed, installed=installed, tested=run_tests)
+
+    async def _run_tests(self) -> None:
+        """The new version's tests. Its run_tests.py, when it has one, writes which test is
+        running, so a run killed for taking too long still says where it got stuck."""
+        if not (self.repo_dir / "run_tests.py").is_file():
+            res = await self.run_tests_cmd(
+                [self.python, "-m", "unittest", "discover", "-s", "tests"], self.test_timeout
+            )
+            if res.code != 0:
+                raise UpdateError("tests", test_summary(res.out))
+            return
+        with tempfile.TemporaryDirectory(prefix="editorbot-tests-", ignore_cleanup_errors=True) as tmp:
+            progress = Path(tmp) / "progress.txt"
+            dump_after = max(1, int(self.test_timeout - min(60.0, self.test_timeout / 10)))
+            res = await self.run_tests_cmd(
+                [self.python, "run_tests.py", "--progress", str(progress), "--dump-after", str(dump_after)],
+                self.test_timeout,
+            )
+            if res.code == 0:
+                return
+            if res.code == -1:  # killed: did not finish in time
+                raise UpdateError("tests", hang_summary(progress, self.test_timeout, self.repo_dir))
+            raise UpdateError("tests", test_summary(res.out))
 
 
 # --- state file shared with run.py -------------------------------------------------------------
