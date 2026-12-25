@@ -402,6 +402,15 @@ class JobDatabase:
         )
         await conn.commit()
 
+    async def count_events(self, user_id: int, kind: str, since: float) -> int:
+        """How many `kind` events this user had since `since` (e.g. scripts written today)."""
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT COUNT(*) FROM events WHERE user_id = ? AND kind = ? AND ts >= ?;", (user_id, kind[:32], since)
+        ) as cur:
+            row = await cur.fetchone()
+        return int(row[0] or 0) if row else 0
+
     async def prune_events(self, older_than_sec: float = 180 * 86400.0) -> None:
         """Keep the events table small: drop entries older than ~6 months."""
         conn = self._require_conn()

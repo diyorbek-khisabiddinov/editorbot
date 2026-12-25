@@ -1257,6 +1257,184 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "↩️ Сізге {stars} Stars қайтарылды. Пакеттегі бейнелер: {left}.",
         "↩️ {stars} Stars were refunded to you. Pack videos: {left}.",
     ),
+    # --- /script: Reels script and hooks from a topic (script_bot.py) --------
+    "cmd.script": (
+        "Video uchun ssenariy va hook yozish",
+        "Сценарий и хук для видео",
+        "Бейнеге сценарий және хук жазу",
+        "Write a video script and hooks",
+    ),
+    "scr.start_note": (
+        "📝 /script — mavzuni yozing, men 30-60 soniyalik ssenariy va 3 ta hook yozib beraman "
+        "(kuniga {n} ta bepul).",
+        "📝 /script — напишите тему, я напишу сценарий на 30-60 секунд и 3 хука "
+        "(бесплатно {n} в день).",
+        "📝 /script — тақырыпты жазыңыз, мен 30-60 секундтық сценарий мен 3 хук жазамын "
+        "(күніне {n} тегін).",
+        "📝 /script — send a topic and I'll write a 30-60 second script and 3 hooks "
+        "({n} free a day).",
+    ),
+    "scr.ask": (
+        "📝 <b>Video mavzusini yozing</b> yoki ovozli xabar yuboring.\n\n"
+        "Masalan: <i>«Kafe ochmoqchi bo'lganlar qiladigan 3 xato»</i> yoki "
+        "<i>«Mening do'konimdagi yangi qishki kurtkalar»</i>.\n"
+        "Kimga mo'ljallanganini ham yozsangiz, ssenariy yanada aniq chiqadi.",
+        "📝 <b>Напишите тему видео</b> или отправьте голосовое.\n\n"
+        "Например: <i>«3 ошибки тех, кто хочет открыть кафе»</i> или "
+        "<i>«Новые зимние куртки в моём магазине»</i>.\n"
+        "Если укажете, для кого видео, сценарий будет точнее.",
+        "📝 <b>Бейне тақырыбын жазыңыз</b> немесе дауыстық хабар жіберіңіз.\n\n"
+        "Мысалы: <i>«Кафе ашқысы келетіндердің 3 қатесі»</i> немесе "
+        "<i>«Дүкенімдегі жаңа қысқы күртелер»</i>.\n"
+        "Кімге арналғанын жазсаңыз, сценарий нақтырақ шығады.",
+        "📝 <b>Send the video topic</b> as text or a voice message.\n\n"
+        "For example: <i>“3 mistakes people make when opening a cafe”</i> or "
+        "<i>“New winter jackets in my shop”</i>.\n"
+        "Say who it's for and the script gets sharper.",
+    ),
+    "scr.writing": (
+        "✍️ Ssenariy yozilmoqda...",
+        "✍️ Пишу сценарий...",
+        "✍️ Сценарий жазылып жатыр...",
+        "✍️ Writing your script...",
+    ),
+    "scr.heard": (
+        "🎙 Mavzu: «{topic}»",
+        "🎙 Тема: «{topic}»",
+        "🎙 Тақырып: «{topic}»",
+        "🎙 Topic: “{topic}”",
+    ),
+    "scr.title": (
+        "📝 <b>Ssenariy</b> · taxminan {sec} soniya",
+        "📝 <b>Сценарий</b> · примерно {sec} сек",
+        "📝 <b>Сценарий</b> · шамамен {sec} секунд",
+        "📝 <b>Script</b> · about {sec} seconds",
+    ),
+    "scr.hooks": (
+        "🎣 <b>Birinchi 3 soniya</b> — bittasini tanlab, shu bilan boshlang:",
+        "🎣 <b>Первые 3 секунды</b> — выберите один хук и начните с него:",
+        "🎣 <b>Алғашқы 3 секунд</b> — біреуін таңдап, сонымен бастаңыз:",
+        "🎣 <b>First 3 seconds</b> — pick one hook and open with it:",
+    ),
+    "scr.body": (
+        "🎬 <b>Keyin shuni gapiring</b> (bosib nusxalang):",
+        "🎬 <b>Дальше скажите это</b> (нажмите, чтобы скопировать):",
+        "🎬 <b>Содан кейін осыны айтыңыз</b> (көшіру үшін басыңыз):",
+        "🎬 <b>Then say this</b> (tap to copy):",
+    ),
+    "scr.post": (
+        "📲 <b>Post matni:</b>",
+        "📲 <b>Текст поста:</b>",
+        "📲 <b>Пост мәтіні:</b>",
+        "📲 <b>Post caption:</b>",
+    ),
+    "scr.film": (
+        "🎥 <b>Suratga olish:</b> telefonni tik ushlang, yuzingiz kadrda bo'lsin, hookdan boshlab bir dublda "
+        "gapiring. Adashsangiz to'xtamang: gapni boshidan qayta ayting, men takror va pauzalarni kesaman, "
+        "subtitr va sarlavha qo'yaman.\n👉 Tayyor videoni shu yerga yuboring.",
+        "🎥 <b>Съёмка:</b> держите телефон вертикально, лицо в кадре, начните с хука и говорите одним дублем. "
+        "Ошиблись — не останавливайтесь: скажите фразу заново, я вырежу повторы и паузы, добавлю субтитры "
+        "и заголовок.\n👉 Готовое видео отправьте сюда.",
+        "🎥 <b>Түсіру:</b> телефонды тік ұстаңыз, бетіңіз кадрда болсын, хуктан бастап бір дубльмен "
+        "сөйлеңіз. Қателессеңіз тоқтамаңыз: сөйлемді қайта айтыңыз, мен қайталау мен үзілістерді кесемін, "
+        "субтитр мен тақырып қоямын.\n👉 Дайын бейнені осында жіберіңіз.",
+        "🎥 <b>Filming:</b> hold the phone upright, keep your face in frame, start with the hook and talk in "
+        "one take. Slipped up? Don't stop: just say the line again. I cut the repeats and pauses and add "
+        "subtitles and a title.\n👉 Send the finished video here.",
+    ),
+    "scr.left": (
+        "Bugun yana {left} ta ssenariy bepul.",
+        "Сегодня бесплатно ещё сценариев: {left}.",
+        "Бүгін тағы {left} сценарий тегін.",
+        "{left} more free scripts today.",
+    ),
+    "scr.btn_again": ("🔄 Boshqa variant", "🔄 Другой вариант", "🔄 Басқа нұсқа", "🔄 Another version"),
+    "scr.btn_new": ("✍️ Yangi mavzu", "✍️ Новая тема", "✍️ Жаңа тақырып", "✍️ New topic"),
+    "scr.btn_retry": ("🔄 Qayta urinish", "🔄 Попробовать снова", "🔄 Қайта көру", "🔄 Try again"),
+    "scr.btn_subscribed": (
+        "✅ Obuna bo'ldim, yozing",
+        "✅ Я подписался, пишите",
+        "✅ Жазылдым, жазыңыз",
+        "✅ I've subscribed, write it",
+    ),
+    "scr.sub_need": (
+        "📢 Ssenariy yozish {channel} kanaliga obuna bo'lganlarga bepul: kuniga {limit} ta.\n"
+        "Obuna bo'lgach, pastdagi «✅ Obuna bo'ldim, yozing» tugmasini bosing.",
+        "📢 Сценарии бесплатны для подписчиков канала {channel}: {limit} в день.\n"
+        "После подписки нажмите «✅ Я подписался, пишите».",
+        "📢 Сценарий жазу {channel} арнасына жазылғандарға тегін: күніне {limit}.\n"
+        "Жазылған соң төмендегі «✅ Жазылдым, жазыңыз» батырмасын басыңыз.",
+        "📢 Scripts are free for subscribers of the {channel} channel: {limit} a day.\n"
+        "After subscribing, tap “✅ I've subscribed, write it”.",
+    ),
+    "scr.sub_not_yet": (
+        "Siz hali kanalga obuna bo'lmagansiz.",
+        "Вы ещё не подписались на канал.",
+        "Сіз әлі арнаға жазылмадыңыз.",
+        "You haven't subscribed to the channel yet.",
+    ),
+    "scr.limit": (
+        "📝 Bugungi {limit} ta bepul ssenariy ishlatildi. Yangilari {hours} soat {minutes} daqiqadan keyin "
+        "({zone} bo'yicha 00:00 da).\nShu orada yozilgan ssenariy bilan videoni suratga olib, menga yuboring.",
+        "📝 Сегодняшние бесплатные сценарии ({limit}) закончились. Новые через {hours} ч {minutes} мин "
+        "(в 00:00 по {zone}).\nА пока снимите видео по готовому сценарию и пришлите мне.",
+        "📝 Бүгінгі {limit} тегін сценарий жұмсалды. Жаңалары {hours} сағат {minutes} минуттан кейін "
+        "({zone} бойынша 00:00-де).\nӘзірге дайын сценариймен бейне түсіріп, маған жіберіңіз.",
+        "📝 Today's {limit} free scripts are used. New ones in {hours} h {minutes} min "
+        "(00:00 {zone}).\nMeanwhile, film a video from a script you have and send it to me.",
+    ),
+    "scr.fail": (
+        "⚠️ Hozir ssenariy yoza olmadim: AI xizmatlari band. Bir daqiqadan keyin «🔄 Qayta urinish»ni "
+        "bosing. Bu urinish limitdan ketmadi.",
+        "⚠️ Сейчас не получилось написать сценарий: AI-сервисы заняты. Нажмите «🔄 Попробовать снова» "
+        "через минуту. Эта попытка не считается.",
+        "⚠️ Қазір сценарий жаза алмадым: AI қызметтері бос емес. Бір минуттан кейін «🔄 Қайта көру» "
+        "батырмасын басыңыз. Бұл әрекет есептелмейді.",
+        "⚠️ I couldn't write the script right now: the AI services are busy. Tap “🔄 Try again” in a "
+        "minute. This try doesn't count.",
+    ),
+    "scr.no_ai": (
+        "⚠️ Ssenariy yozish hozircha ishlamayapti (AI ulanmagan). Admin allaqachon xabardor.",
+        "⚠️ Сценарии сейчас недоступны (AI не подключён). Админ уже в курсе.",
+        "⚠️ Сценарий жазу әзірге жұмыс істемейді (AI қосылмаған). Әкімші біледі.",
+        "⚠️ Scripts aren't available right now (no AI connected). The admin knows.",
+    ),
+    "scr.off": (
+        "Ssenariy yozish hozircha o'chirilgan.",
+        "Сценарии сейчас отключены.",
+        "Сценарий жазу әзірге өшірулі.",
+        "Script writing is turned off for now.",
+    ),
+    "scr.short": (
+        "Mavzu juda qisqa. Videoda nima haqida gapirmoqchisiz, bir-ikki gap bilan yozing.",
+        "Тема слишком короткая. Напишите в паре предложений, о чём хотите рассказать.",
+        "Тақырып тым қысқа. Бейнеде не туралы айтқыңыз келетінін бір-екі сөйлеммен жазыңыз.",
+        "That topic is too short. Write a sentence or two about what you want to say.",
+    ),
+    "scr.voice_fail": (
+        "🎙 Ovozli xabarni tushuna olmadim. Mavzuni matn bilan yozing.",
+        "🎙 Не удалось разобрать голосовое. Напишите тему текстом.",
+        "🎙 Дауыстық хабарды түсіне алмадым. Тақырыпты мәтінмен жазыңыз.",
+        "🎙 I couldn't make out the voice message. Please type the topic.",
+    ),
+    "scr.voice_long": (
+        "🎙 Ovozli xabar {max} soniyagacha bo'lsin. Mavzuni qisqaroq ayting yoki yozing.",
+        "🎙 Голосовое должно быть до {max} секунд. Скажите тему короче или напишите.",
+        "🎙 Дауыстық хабар {max} секундқа дейін болсын. Тақырыпты қысқаша айтыңыз не жазыңыз.",
+        "🎙 Keep the voice message under {max} seconds, or type the topic.",
+    ),
+    "scr.busy": (
+        "⏳ Oldingi ssenariy hali yozilyapti, biroz kuting.",
+        "⏳ Предыдущий сценарий ещё пишется, подождите немного.",
+        "⏳ Алдыңғы сценарий әлі жазылып жатыр, сәл күтіңіз.",
+        "⏳ Still writing the previous script, one moment.",
+    ),
+    "scr.expired": (
+        "Bu tugma eskirgan. /script ni bosib, mavzuni qayta yuboring.",
+        "Эта кнопка устарела. Нажмите /script и отправьте тему ещё раз.",
+        "Бұл батырма ескірген. /script басып, тақырыпты қайта жіберіңіз.",
+        "This button has expired. Tap /script and send the topic again.",
+    ),
 }
 
 for _key, _font in FONT_CHOICES.items():

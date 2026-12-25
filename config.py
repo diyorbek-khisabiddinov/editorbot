@@ -17,6 +17,7 @@ from subscription import SubscriptionSettings, normalize_channel
 from downloader import LinkSettings, parse_link_settings  # noqa: I001  (kept apart for merges)
 from payments import PaymentSettings, parse_payment_settings
 from retention import RetentionSettings, parse_retention_settings
+from script_bot import ScriptSettings, parse_script_settings
 
 try:
     from dotenv import load_dotenv
@@ -169,6 +170,8 @@ class Settings:
     retention: RetentionSettings = field(default_factory=RetentionSettings)
     # Video packs paid with Telegram Stars (payments.py): PAYMENTS, STARS_PACKS, PAY_SUPPORT.
     payments: PaymentSettings = field(default_factory=PaymentSettings)
+    # /script: Reels script + 3 hooks from a topic, free (SCRIPTS_PER_DAY, see script_bot.py).
+    scripts: ScriptSettings = field(default_factory=ScriptSettings)
 
     def is_unlimited(self, user_id: int, username: str | None) -> bool:
         """True for users exempt from link download limits (matched by username or numeric ID)."""
@@ -247,7 +250,7 @@ def parse_ai_settings(env: Mapping[str, str], sources: Mapping[str, str] | None 
 
     * `<PROVIDER>_API_KEYS` (or `_API_KEY`), comma-separated, for groq, gemini, mistral,
       openrouter, openai, or any provider declared with `AI_PROVIDER_<NAME>_URL`.
-    * `AI_TRANSCRIBE`, `AI_EDIT`, `AI_LIGHT`: `provider:model` chains, tried in order.
+    * `AI_TRANSCRIBE`, `AI_EDIT`, `AI_LIGHT`, `AI_SCRIPT`: `provider:model` chains, tried in order.
     * Legacy single-provider settings (`API_KEYS`, `LLM_API_BASE_URL`, `LLM_MODEL`,
       `API_TRANSCRIBE_MODEL`) still work: they are mapped onto the matching provider.
     """
@@ -452,6 +455,7 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         payments=parse_payment_settings(os.environ),
         user_daily_limit=_free_videos_per_day(os.getenv("FREE_VIDEOS_PER_DAY")),
         free_day_utc_offset=_utc_offset(os.getenv("FREE_DAY_UTC_OFFSET"), 5.0),
+        scripts=parse_script_settings(os.environ, _utc_offset(os.getenv("FREE_DAY_UTC_OFFSET"), 5.0)),
     )
 
 

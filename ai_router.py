@@ -140,6 +140,7 @@ def normalize_lang(code: Any) -> str | None:
 #                Russian/Uzbek/Kazakh speech), cuts and hook. Timing still comes from STT.
 #   edit       - the same job from the transcript text only (when no audio model is set)
 #   light      - small jobs that need no strong model (hook alone)
+#   script     - /script: a Reels script and 3 hooks written from a topic (text only, ~1k tokens)
 # Cheapest capable model first. Entries whose provider has no keys are skipped, and the
 # startup check removes models a provider no longer serves.
 DEFAULT_CHAINS: dict[str, str] = {
@@ -162,6 +163,12 @@ DEFAULT_CHAINS: dict[str, str] = {
     "light": (
         "gemini:gemini-3.5-flash-lite,groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b,"
         "mistral:mistral-small-latest,openrouter:openai/gpt-oss-20b"
+    ),
+    # /script: people read and say these words on camera, so Uzbek/Kazakh must be natural.
+    # Full Flash writes them best; Flash-Lite and GPT-OSS when it is busy. All free tiers.
+    "script": (
+        "gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite,groq:openai/gpt-oss-120b,"
+        "mistral:mistral-medium-latest,openrouter:openai/gpt-oss-120b"
     ),
 }
 JOBS = tuple(DEFAULT_CHAINS)

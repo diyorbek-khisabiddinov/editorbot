@@ -227,6 +227,7 @@ editorbot/
 ├── styles.py         # Cut profiles, caption styles, formats, EditOptions and presets
 ├── db.py             # Async SQLite queue, rate-limiting, usage events, crash recovery
 ├── retention.py      # reminders, /invite, /notify, /broadcast
+├── script_bot.py     # /script: Reels script + 3 hooks from a topic (text or voice)
 ├── stats.py          # /stats, /fails, /users and /invites text for admins
 ├── admins.py         # ADMIN_IDS + ADMIN_USERNAMES (pinned to the first account)
 ├── menu.py           # "/" command menu in each user's /language choice; admin commands for admins
@@ -398,6 +399,24 @@ uchun faqat Stars'ga ruxsat beradi, shuning uchun BotFather'da hech narsa sozlas
   (Stars'ni qaytaradi va ishlatilmagan videolarni olib qo'yadi).
 - `PAYMENTS=0` sotishni o'chiradi; sotib olingan videolar baribir ishlaydi.
 - Pulni chiqarish: Stars to'lovdan 21 kun o'tgach Fragment orqali chiqariladi.
+
+## Ssenariy va hook yozish (/script)
+
+`/script` mavzudan 30-60 soniyalik ssenariy yozadi. Mavzuni buyruq bilan birga (`/script kafe ochish`)
+yoki keyingi xabarda matn yoki ovozli xabar qilib yuborsa bo'ladi.
+
+- Javob mavzu yozilgan tilda (mavzu juda qisqa bo'lsa, bot tilida): birinchi 3 soniya uchun 3 xil hook,
+  hookdan keyin aytiladigan matn (nusxalash tugmasi bilan), post matni va heshteglar, qanday suratga olish.
+- Matn botning montajiga moslab yoziladi: bir kishi telefonga bir dublda gapiradi, bot pauza va
+  takrorlarni kesadi, har so'zni subtitr qiladi, hookni sarlavha qiladi. Oxirida videoni botga yuborish taklifi.
+- «🔄 Boshqa variant» boshqa yondashuv va yangi hooklar bilan yozadi, «✍️ Yangi mavzu» yangisini so'raydi.
+- Bepul, video krediti sarflanmaydi: kuniga `SCRIPTS_PER_DAY` ta (standart 3, har variant hisoblanadi,
+  xato bo'lgan urinish hisoblanmaydi), kun `FREE_DAY_UTC_OFFSET` bo'yicha 00:00 da yangilanadi.
+  `SCRIPTS_PER_DAY=0` buyruqni o'chiradi. Adminlar va `UNLIMITED_USERS` uchun limit yo'q.
+- `REQUIRED_CHANNEL` yoqilgan bo'lsa, faqat kanal obunachilariga (har safar qayta tekshiriladi).
+- Model: `AI_SCRIPT` zanjiri (standart Gemini Flash, keyin Flash-Lite, GPT-OSS 120B...). Bitta ssenariy
+  taxminan 1 500 token. Model yaroqsiz javob bersa, bir marta qayta so'raladi.
+- `/stats`: ssenariylar soni, necha kishi, boshqa variant, xatolar, limitga yetganlar, obunasiz so'raganlar.
 
 ## Required channel subscription
 

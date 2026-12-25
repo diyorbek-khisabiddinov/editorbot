@@ -24,7 +24,7 @@ from i18n import norm_lang, t
 
 logger = logging.getLogger(__name__)
 
-USER_COMMANDS: tuple[str, ...] = ("start", "settings", "buy", "invite", "language", "cancel")
+USER_COMMANDS: tuple[str, ...] = ("start", "script", "settings", "buy", "invite", "language", "cancel")
 ADMIN_COMMANDS: tuple[str, ...] = (
     "stats", "users", "invites", "fails", "payments", "broadcast", "ai", "ytdlp", "cookies", "version", "update", "restart", "setkey",
 )
