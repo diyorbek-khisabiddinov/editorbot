@@ -210,6 +210,8 @@ class JobDatabase:
             ("reminded_at", "REAL"),
             ("reminder_count", "INTEGER NOT NULL DEFAULT 0"),
             ("referred_by", "INTEGER"),
+            # When the friend's invite link was accepted (may be long after their first /start).
+            ("referred_at", "REAL"),
             ("referral_rewarded", "INTEGER NOT NULL DEFAULT 0"),
             ("bonus_videos", "INTEGER NOT NULL DEFAULT 0"),
             # Videos bought with Telegram Stars (payments.py), used once the free limit is reached.
@@ -899,21 +901,26 @@ class JobDatabase:
         await conn.execute("UPDATE users SET bonus_videos = bonus_videos + 1 WHERE user_id = ?;", (user_id,))
         await conn.commit()
 
-    async def set_referrer(self, user_id: int, referrer_id: int, *, now: float | None = None,
-                           new_within_sec: float = 3600.0) -> bool:
-        """Remember who invited a new user. Only for someone who just arrived and has no videos."""
+    async def set_referrer(self, user_id: int, referrer_id: int, *, now: float | None = None) -> bool:
+        """Remember who invited a user who has never sent a video.
+
+        Someone who pressed /start long ago but never edited a video counts too: for the bot
+        they are still new. Once per person, never yourself, the inviter must have used the
+        bot, and two people cannot invite each other.
+        """
         if user_id == referrer_id:
             return False
         conn = self._require_conn()
         ts = time.time() if now is None else now
         cur = await conn.execute(
             """
-            UPDATE users SET referred_by = ?
-            WHERE user_id = ? AND referred_by IS NULL AND first_seen >= ?
+            UPDATE users SET referred_by = ?, referred_at = ?
+            WHERE user_id = ? AND referred_by IS NULL
               AND EXISTS (SELECT 1 FROM users r WHERE r.user_id = ?)
+              AND NOT EXISTS (SELECT 1 FROM users r WHERE r.user_id = ? AND r.referred_by = users.user_id)
               AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = users.user_id);
             """,
-            (referrer_id, user_id, ts - new_within_sec, referrer_id),
+            (referrer_id, ts, user_id, referrer_id, referrer_id),
         )
         await conn.commit()
         return bool(cur.rowcount)

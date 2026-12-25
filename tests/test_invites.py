@@ -177,7 +177,7 @@ class LeaderboardTests(InvitesTestCase):
             await self.finish_first_video(db, bot, rs, 4)
             conn = db._require_conn()
             old = now - 40 * DAY
-            await conn.execute("UPDATE users SET first_seen = ? WHERE user_id = 4;", (old,))
+            await conn.execute("UPDATE users SET first_seen = ?, referred_at = ? WHERE user_id = 4;", (old, old))
             await conn.execute("UPDATE jobs SET created_at = ? WHERE user_id = 4;", (old,))
             await conn.execute("UPDATE referral_bonuses SET ts = ? WHERE user_id = 300 OR user_id = 4;", (old,))
             await conn.commit()
@@ -194,6 +194,22 @@ class LeaderboardTests(InvitesTestCase):
             top1 = await collect_invites(db, parse_invites_args("top 1"))
             self.assertEqual([row.user_id for row in top1.rows], [100])
             self.assertEqual(top1.joined, 4)  # totals still count everyone
+            await db.close()
+
+        run(go())
+
+    def test_old_starter_counts_when_the_invite_was_accepted(self) -> None:
+        async def go() -> None:
+            db = await self.open()
+            rs = RetentionSettings()
+            now = time.time()
+            await db.touch_user(100, now - 90 * DAY)
+            await db.touch_user(5, now - 60 * DAY)  # pressed /start 60 days ago, never sent a video
+            self.assertTrue(await db.set_referrer(5, 100))
+            await retention.welcome_invited(db, rs, 5)
+            month = await collect_invites(db, parse_invites_args("30"))
+            self.assertEqual((month.joined, month.bonus_to_friends), (1, 3))
+            self.assertEqual([row.user_id for row in month.rows], [100])
             await db.close()
 
         run(go())
