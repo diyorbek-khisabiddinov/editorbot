@@ -389,6 +389,11 @@ const D = readState();
 const st = D || { l: (navigator.language || "uz").slice(0, 2), o: null, ai: 1, rb: 0 };
 const DEFAULTS = { ...S.presets.auto, aspect: "9:16", language: "auto", audio_mode: "natural", srt: false, hook: true, auto_style: true };
 const base = { ...DEFAULTS, ...(st.o || {}) };
+// A choice this copy of the page doesn't know (a newer bot, a damaged address): show the default.
+for (const f of Object.keys(DEFAULTS)) {
+  const known = f === "captions" ? S.looks : N[f];
+  if (known ? !Object.prototype.hasOwnProperty.call(known, base[f]) : typeof base[f] !== "boolean") base[f] = DEFAULTS[f];
+}
 const baseUi = LANGS.includes(st.l) ? st.l : "uz";
 
 let ui = baseUi, li = LANGS.indexOf(ui), T = L[ui];

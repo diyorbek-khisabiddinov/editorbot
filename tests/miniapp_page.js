@@ -30,4 +30,5 @@ for (const [k, v] of Object.entries(TOGGLE)) if (v.length !== 4) problems.push(`
 for (const k of [...S.pro, ...S.classic]) if (!P[k] || P[k].length !== 5) problems.push(`style.${k}`);
 for (const [f, o] of [["highlight", S.colors], ["font", S.fonts], ["size", S.sizes], ["cut", S.cuts]])
   for (const k of Object.keys(o)) if (!N[f][k]) problems.push(`${f}.${k}`);
-process.stdout.write(JSON.stringify({ results, problems }));
+process.stdout.write(JSON.stringify({ results, problems,
+  choices: Object.fromEntries([...Object.entries(N), ["captions", S.looks]].map(([k, v]) => [k, Object.keys(v)])) }));

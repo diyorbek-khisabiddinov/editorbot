@@ -187,7 +187,11 @@ def parse_app_data(raw: str | None) -> AppRequest | None:
         if not isinstance(topic, str) or not topic.strip():
             return None
         lang = data.get("l")
-        return AppRequest("script", topic=" ".join(topic.split())[:MAX_TOPIC],
+        # Half of an emoji ("\ud83d" alone) can't be sent to Telegram or saved.
+        topic = " ".join(topic.encode("utf-8", "ignore").decode("utf-8").split())[:MAX_TOPIC]
+        if not topic:
+            return None
+        return AppRequest("script", topic=topic,
                           script_lang=lang if lang in (*LANGS, AUTO) else None)
     if action == "set":
         preset, ui, raw_fields = data.get("p"), data.get("ui"), data.get("f")

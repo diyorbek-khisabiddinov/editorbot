@@ -167,6 +167,9 @@ class ParseTests(unittest.TestCase):
         self.assertIsNone(self.parse(a="script", t="a" * 9, l="xx").script_lang)
         self.assertIsNone(self.parse(a="script", t="  "))
         self.assertIsNone(self.parse(a="script", t=5))
+        half = chr(0xD83D)  # half an emoji: Telegram and SQLite refuse it
+        self.assertEqual(self.parse(a="script", t=f"kafe {half}ochish").topic, "kafe ochish")
+        self.assertIsNone(self.parse(a="script", t=half))
         self.assertEqual(self.parse(a="buy", n=12).videos, 12)
         for bad in (True, "12", -4, 0, 1.5, 10**9, None):
             self.assertIsNone(self.parse(a="buy", n=bad), bad)
@@ -485,6 +488,8 @@ class PageTests(unittest.TestCase):
         out = json.loads(done.stdout)
         self.assertEqual(out["results"], expected)
         self.assertEqual(out["problems"], [])
+        for field, values in FIELDS.items():  # the page swaps a choice it doesn't know for the default
+            self.assertEqual(sorted(out["choices"][field]), sorted(values), field)
 
 
 if __name__ == "__main__":
