@@ -26,13 +26,12 @@ const window = { innerWidth: 390, addEventListener() {} };
 const ctx = { window, document, location: { hash: hash || "", search: "", origin: "https://x.example", pathname: "/tp/" },
   navigator: { language: "en-US" }, localStorage: { getItem() { return null; }, setItem() {} },
   getComputedStyle: () => ({ paddingTop: "100", paddingBottom: "200" }), requestAnimationFrame() {}, cancelAnimationFrame() {},
-  setTimeout, clearTimeout, setInterval, clearInterval, atob, btoa, TextDecoder, TextEncoder, Blob, Response,
-  DecompressionStream, Uint8Array, JSON, Promise, Math, String, Array, Error, console, decodeURIComponent };
+  setTimeout, clearTimeout, setInterval, clearInterval, atob, btoa, TextDecoder, TextEncoder, Uint8Array, escape, JSON, Promise, Math, String, Array, Error, console, decodeURIComponent };
 vm.createContext(ctx);
 vm.runInContext(code, ctx);
 setTimeout(() => {
   const text = els["text"];
-  const out = { paras: text.children.map(c => [c.className, c.textContent]), lang: document.documentElement.lang,
+  const out = { speed: (els["speedVal"] || El())._text, toast: (els["toast"] || El())._text, paras: text.children.map(c => [c.className, c.textContent]), lang: document.documentElement.lang,
     top: (els["top"] || El()).children.map(c => c.textContent), msg: (els["msgText"] || El())._text,
     editOpen: (els["editPanel"] || El()).classList.contains("show") };
   console.log(JSON.stringify(out));

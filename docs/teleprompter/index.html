@@ -12,7 +12,10 @@
      Telegram Mini App and in any browser. -->
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-  :root { --size: 34px; --line: 24vh; --accent: #ffd84d; }
+  :root { --size: 34px; --accent: #ffd84d;
+    --safe-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
+    --safe-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
+    --line: calc(var(--safe-top) + 20vh); }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
@@ -37,8 +40,8 @@
   body.cam .fadeTop, body.cam .fadeBottom { opacity: .45; }
   .bar { position: fixed; left: 0; right: 0; display: flex; gap: 8px; padding: 10px 12px; align-items: center;
     justify-content: center; flex-wrap: wrap; transition: opacity .25s; z-index: 5; }
-  #top { top: 0; padding-top: max(10px, env(safe-area-inset-top)); }
-  #bottom { bottom: 0; padding-bottom: max(12px, env(safe-area-inset-bottom)); background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.85) 40%); }
+  #top { top: 0; padding-top: calc(var(--safe-top) + 8px); }
+  #bottom { bottom: 0; padding-bottom: calc(var(--safe-bottom) + 12px); background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.85) 40%); }
   body.playing .bar { opacity: 0; pointer-events: none; }
   .btn { background: rgba(255,255,255,.14); border-radius: 14px; padding: 10px 13px; min-width: 46px; font-size: 17px; line-height: 1;
     backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
@@ -54,14 +57,14 @@
   #info { font-size: 13px; opacity: .75; width: 100%; text-align: center; }
   #count { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; font-size: 34vmin;
     font-weight: 800; color: var(--accent); text-shadow: 0 4px 20px rgba(0,0,0,.7); z-index: 9; pointer-events: none; }
-  #recdot { position: fixed; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 8;
+  #recdot { position: fixed; top: calc(var(--safe-top) + 12px); left: 50%; transform: translateX(-50%); z-index: 8;
     display: none; background: rgba(0,0,0,.55); border-radius: 999px; padding: 6px 12px; font-size: 15px; font-weight: 700; }
   #recdot::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #ff3b30;
     margin-right: 7px; vertical-align: 0; animation: blink 1s infinite; }
   @keyframes blink { 50% { opacity: .2; } }
   body.recording #recdot { display: block; }
   .panel { position: fixed; inset: 0; background: rgba(0,0,0,.92); z-index: 10; display: none; flex-direction: column;
-    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); gap: 12px; overflow-y: auto; }
+    padding: calc(var(--safe-top) + 16px) 16px calc(var(--safe-bottom) + 16px); gap: 12px; overflow-y: auto; }
   .panel.show { display: flex; }
   .panel h2 { margin: 0; font-size: 20px; }
   .panel p { margin: 0; font-size: 16px; line-height: 1.45; opacity: .9; }
@@ -122,7 +125,7 @@
       openBrowser: "Brauzerda ochish", recNo: "Bu brauzer video yoza olmaydi. Chrome yoki Safari'da oching.",
       recDone: "Video tayyor", recDoneText: "Videoni saqlang yoki ulashing, keyin botga yuboring: pauza va takrorlarni kesib, subtitr qo'yadi.",
       save: "Saqlash / ulashish", again: "Qayta yozish", close: "Yopish", saved: "Saqlandi",
-      oldPhone: "Matnni ochib bo'lmadi: telefon yoki Telegram eski. Ularni yangilang yoki /teleprompter buyrug'ida matnni qayta yuboring.",
+      camTg: "Kamera", camTgText: "Telegram bu telefonda kamerani bermadi. Matn kamerasiz ham ishlaydi. Kamera ko'rinib, video yozilishi uchun teleprompterni brauzerda oching (Telegram'ning kameraga ruxsati yoqilganini ham tekshiring).",
       bad: "Havola buzilgan. Botdan teleprompterni qayta oching.", end: "Tugadi", tapPause: "Pauza uchun ekranga bosing" },
     ru: { play: "Старт", paused: "Пауза", wpm: "сл/мин", left: "осталось", edit: "Изменить текст", ok: "Готово",
       cancel: "Отмена", empty: "Телесуфлёр", emptyText: "Напишите или вставьте сюда текст, который будете говорить.",
@@ -131,7 +134,7 @@
       openBrowser: "Открыть в браузере", recNo: "Этот браузер не умеет записывать видео. Откройте в Chrome или Safari.",
       recDone: "Видео готово", recDoneText: "Сохраните или отправьте видео, потом пришлите его боту: он вырежет паузы и повторы и добавит субтитры.",
       save: "Сохранить / поделиться", again: "Записать заново", close: "Закрыть", saved: "Сохранено",
-      oldPhone: "Не удалось открыть текст: устарел телефон или Telegram. Обновите их или пришлите текст командой /teleprompter.",
+      camTg: "Камера", camTgText: "Telegram на этом телефоне не дал доступ к камере. Текст работает и без камеры. Чтобы видеть камеру и записывать видео, откройте суфлёр в браузере (и проверьте, что у Telegram есть доступ к камере).",
       bad: "Ссылка повреждена. Откройте суфлёр из бота ещё раз.", end: "Конец", tapPause: "Нажмите на экран для паузы" },
     kk: { play: "Бастау", paused: "Үзіліс", wpm: "сөз/мин", left: "қалды", edit: "Мәтінді өзгерту", ok: "Дайын",
       cancel: "Бас тарту", empty: "Телесуфлёр", emptyText: "Айтатын мәтініңізді осында жазыңыз немесе қойыңыз.",
@@ -140,7 +143,7 @@
       openBrowser: "Браузерде ашу", recNo: "Бұл браузер бейне жаза алмайды. Chrome не Safari-де ашыңыз.",
       recDone: "Бейне дайын", recDoneText: "Бейнені сақтаңыз не бөлісіңіз, сосын ботқа жіберіңіз: үзіліс пен қайталауды кесіп, субтитр қояды.",
       save: "Сақтау / бөлісу", again: "Қайта жазу", close: "Жабу", saved: "Сақталды",
-      oldPhone: "Мәтінді ашу мүмкін болмады: телефон не Telegram ескі. Жаңартыңыз немесе мәтінді /teleprompter командасымен қайта жіберіңіз.",
+      camTg: "Камера", camTgText: "Бұл телефонда Telegram камераны бермеді. Мәтін камерасыз да жұмыс істейді. Камера көрініп, бейне жазылуы үшін суфлёрді браузерде ашыңыз (Telegram-ның камераға рұқсатын да тексеріңіз).",
       bad: "Сілтеме бұзылған. Суфлёрді боттан қайта ашыңыз.", end: "Бітті", tapPause: "Үзіліс үшін экранды басыңыз" },
     en: { play: "Start", paused: "Paused", wpm: "wpm", left: "left", edit: "Edit text", ok: "Done",
       cancel: "Cancel", empty: "Teleprompter", emptyText: "Type or paste the words you are going to say.",
@@ -149,7 +152,7 @@
       openBrowser: "Open in browser", recNo: "This browser can't record video. Open it in Chrome or Safari.",
       recDone: "Video ready", recDoneText: "Save or share the video, then send it to the bot: it cuts the pauses and repeats and adds subtitles.",
       save: "Save / share", again: "Record again", close: "Close", saved: "Saved",
-      oldPhone: "Couldn't open the text: your phone or Telegram is too old. Update them, or send the text with /teleprompter.",
+      camTg: "Camera", camTgText: "Telegram didn't give the camera on this phone. The text works without it. To see the camera and record, open the teleprompter in your browser (and check that Telegram may use the camera).",
       bad: "This link is broken. Open the teleprompter from the bot again.", end: "The end", tapPause: "Tap the screen to pause" }
   };
 
@@ -187,33 +190,123 @@
     for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
   }
-  function inflateRaw(bytes) {
-    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-    return new Response(stream).arrayBuffer().then(function (b) { return new Uint8Array(b); });
-  }
-  // "p" + base64url(JSON) or "z" + base64url(raw deflate of JSON). Returns a Promise of the object.
-  function decodePayload(raw) {
-    return Promise.resolve().then(function () {
-      raw = decodeURIComponent(raw || "");
-      var kind = raw.charAt(0), bytes = b64uToBytes(raw.slice(1));
-      if (kind === "z") {
-        if (typeof DecompressionStream === "undefined") { var e = new Error("old"); e.old = true; throw e; }
-        return inflateRaw(bytes);
+  // Raw DEFLATE (RFC 1951) decoder in plain JavaScript, so the text opens on every phone:
+  // no DecompressionStream, no Promise that a WebView can leave hanging.
+  var LBASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+  var LEXT = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+  var DBASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073,
+    4097, 6145, 8193, 12289, 16385, 24577];
+  var DEXT = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+  var CLORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+  function inflateRaw(src) {
+    var out = [], pos = 0, buf = 0, have = 0;
+    function bits(n) {
+      while (have < n) {
+        if (pos >= src.length) throw new Error("deflate: data ends early");
+        buf |= src[pos++] << have; have += 8;
       }
-      if (kind !== "p") throw new Error("kind");
-      return bytes;
-    }).then(function (bytes) { return JSON.parse(new TextDecoder().decode(bytes)); });
+      var v = buf & ((1 << n) - 1);
+      buf >>>= n; have -= n;
+      return v;
+    }
+    function table(lengths) {
+      var counts = [], offs = [0], syms = [], i;
+      for (i = 0; i < 16; i++) counts[i] = 0;
+      for (i = 0; i < lengths.length; i++) counts[lengths[i]]++;
+      counts[0] = 0;
+      for (i = 1; i < 16; i++) offs[i] = offs[i - 1] + counts[i - 1];
+      for (i = 0; i < lengths.length; i++) if (lengths[i]) syms[offs[lengths[i]]++] = i;
+      return { counts: counts, syms: syms };
+    }
+    function sym(h) {
+      var code = 0, first = 0, index = 0;
+      for (var len = 1; len < 16; len++) {
+        code |= bits(1);
+        var count = h.counts[len];
+        if (code - count < first) return h.syms[index + (code - first)];
+        index += count; first += count; first <<= 1; code <<= 1;
+      }
+      throw new Error("deflate: bad code");
+    }
+    var fixedLit = null, fixedDist = null, last, type, i;
+    do {
+      last = bits(1); type = bits(2);
+      if (type === 0) {
+        buf = 0; have = 0;
+        if (pos + 4 > src.length) throw new Error("deflate: data ends early");
+        var n = src[pos] | (src[pos + 1] << 8);
+        pos += 4;
+        if (pos + n > src.length) throw new Error("deflate: data ends early");
+        for (i = 0; i < n; i++) out.push(src[pos++]);
+        continue;
+      }
+      var lit, dist;
+      if (type === 1) {
+        if (!fixedLit) {
+          var l = [];
+          for (i = 0; i < 288; i++) l[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+          fixedLit = table(l);
+          var d = [];
+          for (i = 0; i < 30; i++) d[i] = 5;
+          fixedDist = table(d);
+        }
+        lit = fixedLit; dist = fixedDist;
+      } else if (type === 2) {
+        var nlen = bits(5) + 257, ndist = bits(5) + 1, ncode = bits(4) + 4, cl = [], lens = [];
+        for (i = 0; i < 19; i++) cl[i] = 0;
+        for (i = 0; i < ncode; i++) cl[CLORDER[i]] = bits(3);
+        var clt = table(cl);
+        while (lens.length < nlen + ndist) {
+          var c = sym(clt);
+          if (c < 16) lens.push(c);
+          else {
+            var rep = 0, val = 0;
+            if (c === 16) {
+              if (!lens.length) throw new Error("deflate: bad lengths");
+              val = lens[lens.length - 1]; rep = 3 + bits(2);
+            } else if (c === 17) rep = 3 + bits(3);
+            else rep = 11 + bits(7);
+            while (rep--) lens.push(val);
+          }
+        }
+        lit = table(lens.slice(0, nlen)); dist = table(lens.slice(nlen, nlen + ndist));
+      } else throw new Error("deflate: bad block");
+      for (;;) {
+        var s = sym(lit);
+        if (s < 256) { out.push(s); continue; }
+        if (s === 256) break;
+        s -= 257;
+        if (s >= 29) throw new Error("deflate: bad length");
+        var len = LBASE[s] + bits(LEXT[s]), ds = sym(dist);
+        if (ds >= 30) throw new Error("deflate: bad distance");
+        var back = DBASE[ds] + bits(DEXT[ds]);
+        if (back > out.length) throw new Error("deflate: bad distance");
+        for (i = 0; i < len; i++) out.push(out[out.length - back]);
+      }
+    } while (!last);
+    return new Uint8Array(out);
+  }
+  function utf8(bytes) {
+    if (typeof TextDecoder !== "undefined") return new TextDecoder().decode(bytes);
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return decodeURIComponent(escape(bin));
+  }
+  // "p" + base64url(JSON) or "z" + base64url(raw deflate of JSON). Synchronous: throws on bad data.
+  function decodePayload(raw) {
+    raw = decodeURIComponent(raw || "");
+    var kind = raw.charAt(0), bytes = b64uToBytes(raw.slice(1));
+    if (kind === "z") bytes = inflateRaw(bytes);
+    else if (kind !== "p") throw new Error("unknown payload");
+    return JSON.parse(utf8(bytes));
   }
   window.tpDecode = decodePayload;  // for tests
 
   function load() {
     var el = $("tp-data"), embedded = el && el.textContent.trim();
-    if (embedded) {
-      try { return Promise.resolve(JSON.parse(embedded)); } catch (e) { return Promise.reject(new Error("bad")); }
-    }
+    if (embedded) return JSON.parse(embedded);
     var raw = rawParam();
-    if (!raw) return Promise.resolve(null);
-    return decodePayload(raw);
+    return raw ? decodePayload(raw) : null;
   }
 
   // ---- Drawing ------------------------------------------------------------------------------
@@ -349,6 +442,16 @@
       return s;
     });
   }
+  // No camera: the text goes on working. Inside Telegram (Android often refuses the camera to
+  // Mini Apps) offer the same page in the browser, where camera and recording work.
+  function cameraFailed(e) {
+    var why = e && (e.name || e.message) ? " (" + (e.name || e.message) + ")" : "";
+    if (inTelegram && tg.openLink) {
+      msg(T.camTg, T.camTgText + why, [[T.openBrowser, function () { closeMsg(); tg.openLink(browserUrl()); }, true], [T.close, closeMsg]]);
+      return;
+    }
+    toast(T.camErr + why, 4000);
+  }
   function stopCamera() {
     if (stream) stream.getTracks().forEach(function (tr) { tr.stop(); });
     stream = null; $("cam").srcObject = null;
@@ -376,7 +479,7 @@
         keepAwake(true);
         play();
       });
-    }, function () { document.body.classList.remove("playing"); toast(T.camErr, 3500); });
+    }, function (e) { document.body.classList.remove("playing"); cameraFailed(e); });
   }
   function stopRecording() { if (recorder && recorder.state !== "inactive") recorder.stop(); pause(); }
   function finished() {
@@ -451,7 +554,7 @@
     $("mirror").onclick = function () { state.mirror = !state.mirror; save(); info(); };
     $("camBtn").onclick = function () {
       if (stream && !recorder) { stopCamera(); return; }
-      camera(false).catch(function () { toast(T.camErr, 3500); });
+      camera(false).catch(cameraFailed);
     };
     $("recBtn").onclick = function () {
       if (recorder) { stopRecording(); return; }
@@ -487,28 +590,36 @@
     } catch (e) {}
   }
 
-  function start(data, err) {
+  function start() {
     var user = inTelegram && tg.initDataUnsafe && tg.initDataUnsafe.user;
+    var data = null, err = null;
+    try { data = load(); } catch (e) { err = e; }
     state.lang = pickLang(data && data.l) || pickLang(user && user.language_code) || pickLang(navigator.language) || "uz";
     applyLang();
     if (data) {
       state.body = String(data.b || "").trim();
       state.hooks = (Array.isArray(data.h) ? data.h : []).map(String).filter(function (h) { return h.trim(); }).slice(0, 5);
     }
-    setSize(); render(); bind();
-    if (err) { msg(T.empty, err.old ? T.oldPhone : T.bad, [[T.ok, function () { closeMsg(); openEdit(); }, true]]); }
+    setSize(); render();
+    if (err) msg(T.empty, T.bad + " (" + (err && err.message || err) + ")", [[T.ok, function () { closeMsg(); openEdit(); }, true]]);
     else if (!state.body) openEdit();
   }
 
+  // Any script error shows on the screen, so a screenshot says what went wrong.
+  window.addEventListener("error", function (e) {
+    try { toast("⚠️ " + (e.message || "error") + (e.lineno ? " (" + e.lineno + ")" : ""), 8000); } catch (x) {}
+  });
   if (tg) {
     try {
       tg.ready(); tg.expand();
       if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
       if (tg.setHeaderColor) tg.setHeaderColor("#000000");
       if (tg.setBackgroundColor) tg.setBackgroundColor("#000000");
+      if (tg.setBottomBarColor) tg.setBottomBarColor("#000000");
     } catch (e) {}
   }
-  load().then(function (d) { start(d, null); }, function (e) { start(null, e); });
+  try { applyLang(); setSize(); bind(); } catch (e) { toast("⚠️ " + e.message, 8000); }
+  try { start(); } catch (e) { toast("⚠️ " + e.message, 8000); }
 })();
 </script>
 </body>

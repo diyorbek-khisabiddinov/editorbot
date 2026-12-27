@@ -4,6 +4,7 @@ buttons under /script plus /teleprompter (teleprompter.py, script_bot.py, docs/t
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 import shutil
@@ -11,6 +12,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -161,8 +163,10 @@ class PageFileTests(unittest.TestCase):
         page = PAGE_FILE.read_text(encoding="utf-8")
         self.assertIn(MARKER, page)
         self.assertIn(DATA_SLOT, page)
-        self.assertIn("DecompressionStream", page)
-        self.assertIn('"deflate-raw"', page)
+        # Its own inflate: DecompressionStream left the text unread in Telegram on iPhone.
+        self.assertIn("function inflateRaw", page)
+        self.assertNotIn("new DecompressionStream", page)
+        self.assertIn("--tg-content-safe-area-inset-top", page)  # below Telegram's own buttons
         self.assertTrue((PAGE_FILE.parent.parent / ".nojekyll").exists())
         keys = {}
         for lang in LANGS:
@@ -458,18 +462,18 @@ if __name__ == "__main__":
 
 
 def _node_ok() -> bool:
-    """Node.js 18+ (it has DecompressionStream, Blob, Response like a browser)."""
+    """Node.js 16+ (TextDecoder, atob and btoa like a browser)."""
     node = shutil.which("node")
     if not node:
         return False
     try:
-        probe = "process.exit(typeof DecompressionStream === 'function' && typeof Response === 'function' ? 0 : 3)"
+        probe = "process.exit(typeof atob === 'function' && typeof TextDecoder === 'function' ? 0 : 3)"
         return subprocess.run([node, "-e", probe], capture_output=True, timeout=30).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
 
-@unittest.skipUnless(_node_ok(), "Node.js 18+ is not installed (the page's script is checked in CI)")
+@unittest.skipUnless(_node_ok(), "Node.js 16+ is not installed (the page's script is checked in CI)")
 class PageScriptTests(unittest.TestCase):
     """The page's own JavaScript reads what the bot writes (runs only where Node.js is installed)."""
 
@@ -494,6 +498,8 @@ class PageScriptTests(unittest.TestCase):
                 self.assertEqual(got["paras"][0], ["hook", data["h"][0]])
                 self.assertEqual("\n".join(p[1] for p in got["paras"][1:]), data["b"])
                 self.assertEqual(got["msg"], "")
+                self.assertEqual(got["toast"], "")  # no script error
+                self.assertTrue(got["speed"])  # the controls came to life (the iPhone screen showed none)
 
     def test_file_with_embedded_text(self) -> None:
         data = make_payload('Fayl </script> & "x"', "kk", ["h1"])
@@ -506,4 +512,21 @@ class PageScriptTests(unittest.TestCase):
 
     def test_no_text_and_broken_link(self) -> None:
         self.assertTrue(self._run(PAGE_FILE)["editOpen"])
-        self.assertTrue(self._run(PAGE_FILE, "#tp=zAAAA")["msg"])
+        broken = self._run(PAGE_FILE, "#tp=zAAAA")
+        self.assertTrue(broken["msg"])
+        self.assertEqual(broken["toast"], "")
+
+    def test_every_kind_of_deflate_block(self) -> None:
+        """Stored, fixed and dynamic Huffman blocks, as zlib makes them at different settings."""
+        texts = ["", "a", "Salom! " * 3, "Сегодня я расскажу, почему кафе закрываются. " * 40,
+                 "".join(chr(0x400 + (i * 37) % 200) for i in range(3000))]
+        for level, strategy in ((0, zlib.Z_DEFAULT_STRATEGY), (1, zlib.Z_FIXED), (9, zlib.Z_DEFAULT_STRATEGY),
+                                (6, zlib.Z_HUFFMAN_ONLY), (6, zlib.Z_RLE)):
+            for text in texts:
+                data = {"v": 1, "l": "ru", "b": text or "x", "h": ["h"]}
+                raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+                packer = zlib.compressobj(level, zlib.DEFLATED, -15, 9, strategy)
+                token = "z" + base64.urlsafe_b64encode(packer.compress(raw) + packer.flush()).decode().rstrip("=")
+                got = self._run(PAGE_FILE, f"#tp={token}")
+                self.assertEqual(got["toast"], "", (level, strategy))
+                self.assertEqual("\n".join(p[1] for p in got["paras"][1:]), data["b"].strip(), (level, strategy))
