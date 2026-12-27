@@ -237,6 +237,13 @@ class MiniApp:
         # bot.py: a video filmed in the app is here -> queue it. camera_bot.py: where the page sends it.
         self.receive_video: Callable[[Any, int, Path, float], Awaitable[dict]] | None = None
         self.upload_for: Callable[[int], dict | None] | None = None
+        # The live side of the app (app_api.py): scripts and edits without leaving it.
+        self.script_in_app: Callable[..., Awaitable[dict]] | None = None  # script_bot.py
+        self.edit_again: Callable[[Any, User, int], Awaitable[bool]] | None = None  # bot.py
+        self.start_waiting: Callable[[Any, User, str], Awaitable[bool]] | None = None
+        self.cancel_queued: Callable[[Any, User], Awaitable[int]] | None = None
+        # Videos from the app that wait for a credit: token -> (user id, seconds, when).
+        self.waiting: dict[str, tuple[int, float, float]] = {}
         self._invoices: dict[tuple[str, int, int], str] = {}
         self._invoice_retry_at = 0.0
         get = fetch or _http_get
@@ -322,6 +329,11 @@ class MiniApp:
                 break
         return url
 
+    def live_url(self, address: str) -> str:
+        """The page for Telegram's menu button: the same for everyone, so it carries only the bot's
+        address. Who opened it, Telegram signs itself (initData); the rest the page asks for."""
+        return f"{self.base}#up={_b64u(json.dumps({'u': address}).encode())}"
+
     async def keyboard(self, bot: Any, user: Any, lang: str) -> ReplyKeyboardMarkup | None:
         """The button under the text field, or None when the page can't be opened now."""
         try:
@@ -365,6 +377,21 @@ async def introduce_app(app: MiniApp | None, message: Any, user: Any, lang: str)
         logger.debug("Could not introduce the Mini App.", exc_info=True)
 
 
+async def save_changes(db: JobDatabase, menu: Any, user_id: int, req: AppRequest, lang: str) -> tuple[EditOptions, str]:
+    """Saves what was changed on the page. Returns the settings and the bot language now."""
+    if req.ui_lang and req.ui_lang != lang:
+        lang = req.ui_lang
+        await db.set_ui_lang(user_id, lang)
+        if menu is not None:
+            await menu.ensure(user_id, user_id, "private", lang=lang)
+    raw = await db.get_user_prefs(user_id)
+    current = EditOptions.from_json(raw) if raw else get_preset("auto").options
+    options = apply_changes(current, req.preset, dict(req.fields))
+    if options != current or not raw:
+        await db.save_user_prefs(user_id, options.to_json())
+    return options, lang
+
+
 # --- Router ---------------------------------------------------------------------------------
 
 def create_miniapp_router(*, app: MiniApp, menu: Any = None) -> Router:
@@ -399,16 +426,7 @@ def create_miniapp_router(*, app: MiniApp, menu: Any = None) -> Router:
         await answer_with_app(app, message, user, lang, t(lang, "app.open"))
 
     async def _save(message: Message, user: User, req: AppRequest, lang: str) -> None:
-        if req.ui_lang and req.ui_lang != lang:
-            lang = req.ui_lang
-            await db.set_ui_lang(user.id, lang)
-            if menu is not None:
-                await menu.ensure(user.id, message.chat.id, "private", lang=lang)
-        raw = await db.get_user_prefs(user.id)
-        current = EditOptions.from_json(raw) if raw else get_preset("auto").options
-        options = apply_changes(current, req.preset, dict(req.fields))
-        if options != current or not raw:
-            await db.save_user_prefs(user.id, options.to_json())
+        options, lang = await save_changes(db, menu, user.id, req, lang)
         text = f"{t(lang, 'saved')}\n\n{settings_block(options, lang, has_ai=app.has_ai)}\n\n{t(lang, 'app.next')}"
         await answer_with_app(app, message, user, lang, text)
 

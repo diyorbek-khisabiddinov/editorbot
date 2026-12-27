@@ -8,6 +8,7 @@ import html
 import logging
 import shutil
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from aiogram import Bot
@@ -17,7 +18,7 @@ from aiogram.types import FSInputFile
 from config import LOCAL_API_WORKDIR, Settings
 from db import Job, JobDatabase
 from app_upload import APP_VIDEO
-from downloader import find_kept
+from downloader import find_kept, keep_for_a_day
 from editor import CaptionPlan, VideoEditor
 from i18n import fmt_dur, has, norm_lang, summary, t
 from retention import after_video_keyboard, reward_inviter
@@ -26,8 +27,10 @@ from styles import EditOptions, get_preset
 
 logger = logging.getLogger(__name__)
 
+KEEP_FREE_DISK = 5 * 1024**3  # finished videos stay for the Mini App only while the disk has this much left
+
 # (i18n key, start %, end %) for each pipeline stage, used to draw one smooth progress bar.
-_STAGES: dict[str, tuple[str, float, float]] = {
+STAGES: dict[str, tuple[str, float, float]] = {
     "download": ("st.download", 0, 5),
     "audio": ("st.audio", 5, 8),
     "transcribe": ("st.transcribe", 8, 45),
@@ -115,6 +118,13 @@ class JobWorker:
         self._idle = asyncio.Event()  # set while no job is being claimed or edited
         self._idle.set()
         self.current_job_id: int | None = None
+        self.keep_output: Callable[[], bool] = lambda: False  # bot.py: can the Mini App show videos now?
+        self.progress: dict[int, tuple[str, float]] = {}  # running job -> (step, percent), for the Mini App
+
+    def _keep_for_app(self, job_id: int, path: Path) -> None:
+        with contextlib.suppress(OSError):
+            if shutil.disk_usage(self.settings.tmp_dir).free > KEEP_FREE_DISK:
+                keep_for_a_day(self.settings.tmp_dir, f"out:{job_id}", path)
 
     def stop(self) -> None:
         """Signal the worker loop to stop after the current poll/job."""
@@ -267,9 +277,10 @@ class JobWorker:
 
         async def progress(stage: str, frac: float) -> None:
             current_stage[0] = stage
-            key, lo, hi = _STAGES.get(stage, ("st.other", 0, 100))
+            key, lo, hi = STAGES.get(stage, ("st.other", 0, 100))
             label = t(lang, key)
             pct = lo + (hi - lo) * max(0.0, min(1.0, frac))
+            self.progress[job.id] = (stage, pct)
             text = f"{summary}\n\n{label}…\n{_bar(pct)} {pct:.0f}%"
             now = time.monotonic()
             # Telegram allows ~1 edit/sec per chat; stay well below.
@@ -357,6 +368,9 @@ class JobWorker:
                 logger.warning("job_id=%d could not send an attachment.", job.id, exc_info=True)
 
             await self._safe_edit_status(job, done_status(lang, done_no, summary))
+            if self.keep_output():
+                # Watched and saved in the Mini App for a day; Telegram has it in the chat for good.
+                await asyncio.to_thread(self._keep_for_app, job.id, result.output_path)
             try:
                 # A friend invited this user: their first finished video earns the friend a bonus.
                 await reward_inviter(self.db, self.bot, self.settings.retention, job.user_id)
@@ -398,5 +412,6 @@ class JobWorker:
             await self._safe_edit_status(job, text)
             await self._notify_admins(job, detail, current_stage[0])
         finally:
+            self.progress.pop(job.id, None)
             shutil.rmtree(job_dir, ignore_errors=True)
             logger.debug("Cleaned up temp directory %s", job_dir)

@@ -13,7 +13,7 @@ const document = { getElementById: i => els[i] || (els[i] = el(i)), querySelecto
   body: el("body"), documentElement: el("html"), hidden: false, activeElement: null };
 const window = { addEventListener() {} };
 vm.runInNewContext(script, { window, document, location: { hash: "" }, navigator: { language: "uz" }, localStorage: {},
-  matchMedia: () => ({ matches: true }), scrollTo() {}, setTimeout() {}, clearTimeout() {}, setInterval() {}, console,
+  matchMedia: () => ({ matches: true }), scrollTo() {}, setTimeout() {}, clearTimeout() {}, setInterval() {}, console, AbortController, fetch: () => Promise.reject(new Error("offline")),
   TextDecoder, atob, btoa, Uint8Array });
 const app = window.EditorApp;
 const results = JSON.parse(fs.readFileSync(0, "utf8")).map(([o, p, f]) => {

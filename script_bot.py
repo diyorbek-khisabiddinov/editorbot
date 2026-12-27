@@ -351,6 +351,28 @@ def create_script_router(
             return text, None
         return None
 
+    async def _compose(user: User, token: str, job: ScriptJob, *, fresh: bool) -> tuple[Script | None, int | None]:
+        """The next version of a script and how many are left today (None = no limit), counted."""
+        started = time.monotonic()
+        try:
+            script = await write_script(ai, job.topic, lang=job.lang, target=job.target,
+                                        avoid=None if fresh else job.hooks, variant=job.versions)
+        except Exception:  # noqa: BLE001 - a broken answer must not kill the handler
+            logger.warning("Script writing failed.", exc_info=True)
+            script = None
+        if script is None:
+            await _log(user.id, "script_fail", "ai")
+            return None, None
+        await _log(user.id, "script", f"{'again' if job.versions else 'new'}:{script.lang}")
+        logger.info("Script %s for user %s written in %.1fs.", token, user.id, time.monotonic() - started)
+        job.versions += 1
+        job.hooks += script.hooks
+        job.scripts.append(script)
+        if _unlimited(user):
+            return script, None
+        used = await db.count_events(user.id, "script", local_day_start(clock(), ss.utc_offset))
+        return script, max(0, ss.per_day - used)
+
     async def _write(bot: Any, user: User, token: str, *, edit: Message | None = None, note: str = "",
                      fresh: bool = False) -> None:
         """Write the next version. `fresh` = another language: same angle, no "avoid these hooks"."""
@@ -382,26 +404,10 @@ def create_script_router(
                     placeholder = await bot.send_message(job.chat_id, waiting, parse_mode="HTML")
             with contextlib.suppress(Exception):
                 await bot.send_chat_action(job.chat_id, "typing")
-            started = time.monotonic()
-            try:
-                script = await write_script(ai, job.topic, lang=job.lang, target=job.target,
-                                            avoid=None if fresh else job.hooks, variant=job.versions)
-            except Exception:  # noqa: BLE001 - a broken answer must not kill the handler
-                logger.warning("Script writing failed.", exc_info=True)
-                script = None
+            script, left = await _compose(user, token, job, fresh=fresh)
             if script is None:
-                await _log(user.id, "script_fail", "ai")
                 await _send(bot, job.chat_id, t(lang, "scr.fail"), edit=placeholder, markup=retry_keyboard(token, lang))
                 return
-            await _log(user.id, "script", f"{'again' if job.versions else 'new'}:{script.lang}")
-            logger.info("Script %s for user %s written in %.1fs.", token, user.id, time.monotonic() - started)
-            job.versions += 1
-            job.hooks += script.hooks
-            job.scripts.append(script)
-            left = None
-            if not _unlimited(user):
-                used = await db.count_events(user.id, "script", local_day_start(clock(), ss.utc_offset))
-                left = max(0, ss.per_day - used)
             shown, file_btn = await _prompter_buttons(job, token, len(job.scripts) - 1, lang)
             text = render_script(script, lang, left=left, teleprompter=shown is not None, heard=job.heard)
             await _send(bot, job.chat_id, text, edit=placeholder, markup=result_keyboard(token, lang, shown, script.lang),
@@ -442,8 +448,50 @@ def create_script_router(
             return
         await _start(message, topic)
 
+    async def script_in_app(user: User, *, topic: str = "", token: str = "", target: str | None = None) -> dict:
+        """A script shown inside the Mini App (app_api.py): the same limits, nothing in the chat.
+        `token` = another version of that script, `target` = in this language.
+        {"ok": 1, ...} or {"e": why, "text": the same words as in the chat}."""
+        lang = await _lang(user)
+
+        def no(why: str, text: str) -> dict:
+            return {"e": why, "text": html.unescape(re.sub(r"<[^>]+>", "", text))}
+
+        if not ss.enabled or not ai.enabled("script"):
+            return no("off", t(lang, "scr.off" if not ss.enabled else "scr.no_ai"))
+        _prune()
+        job = jobs.get(token)
+        if job is not None and job.user_id != user.id:
+            job = None
+        if job is None:
+            asked, topic = split_language_request(topic)
+            if len(topic) < MIN_TOPIC_CHARS:
+                return no("short", t(lang, "scr.short"))
+            want = target or asked or await db.get_script_lang(user.id)
+            token = secrets.token_urlsafe(6)
+            job = ScriptJob(user_id=user.id, chat_id=user.id, topic=topic, lang=lang, target=want if want in LANGS else None)
+        elif target in LANGS:
+            job.target = target
+        if user.id in busy:
+            return no("busy", t(lang, "scr.busy"))
+        busy.add(user.id)
+        try:
+            blocked = await _gate(user, lang, token)
+            if blocked is not None:
+                return no("sub" if blocked[1] is not None else "limit", blocked[0])
+            jobs[token] = job
+            script, left = await _compose(user, token, job, fresh=target in LANGS)
+        finally:
+            busy.discard(user.id)
+        if script is None:
+            return no("fail", t(lang, "scr.fail"))
+        return {"ok": 1, "id": token, "topic": job.topic, "hooks": script.hooks, "body": script.body, "sec": script.seconds,
+                "post": "\n\n".join(x for x in (script.caption, " ".join(script.hashtags or [])) if x),
+                "lang": script.lang, "left": left}
+
     if app is not None:
         app.start_script = start_topic
+        app.script_in_app = script_in_app
 
     @router.message(Command("script", "ssenariy", "scenario", "hook", "hooks"))
     async def cmd_script(message: Message, command: CommandObject) -> None:

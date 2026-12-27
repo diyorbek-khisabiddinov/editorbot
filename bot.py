@@ -27,8 +27,11 @@ from aiogram.types import (
     FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    MenuButtonCommands,
+    MenuButtonWebApp,
     Message,
     User,
+    WebAppInfo,
 )
 
 from config import Settings, load_settings, setup_logging
@@ -48,9 +51,10 @@ from i18n import (
     t,
 )
 from admins import AdminRegistry, has_unlimited_edits
-from menu import ADMIN_COMMANDS, CommandMenu, menu_commands
+from menu import ADMIN_COMMANDS, APP_COMMANDS, USER_COMMANDS, CommandMenu, menu_commands
 from miniapp import MiniApp, answer_with_app, create_miniapp_router, introduce_app
 from app_upload import APP_KEEP_HOURS, APP_VIDEO, app_video_id
+from app_api import LiveApi
 from camera_bot import AppCamera, create_camera_router
 from ai_router import AiRouter
 from net_tls import setup_tls
@@ -88,7 +92,7 @@ from styles import (
     get_preset,
 )
 from worker import JobWorker
-from downloader import KEEP_HOURS, LinkDownloader, cleanup_stale_link_dirs, find_kept, find_link, keep_for_edit
+from downloader import LinkDownloader, cleanup_stale_link_dirs, find_kept, find_link, keep_for_a_day
 from subtitle_edit import MAX_CHARS, MAX_WORDS, SubtitleDraft
 from link_bot import EDIT_CALLBACK, create_link_router, link_report, ytdlp_maintenance
 from update_bot import create_update_router, report_last_run
@@ -147,6 +151,12 @@ class PendingSelection:
     lang: str = "uz"
     screen: str = "main"  # main | classic | more | text | extras | uilang | pick:<field>
     media_kind: str | None = None  # video | video_note | document
+
+
+def media_of(job: Row) -> SimpleNamespace:
+    """The upload behind a finished job, as Telegram described it."""
+    return SimpleNamespace(file_id=str(job["file_id"]), file_unique_id=job["file_unique_id"],
+                           file_size=int(job["file_size_bytes"] or 0), duration=float(job["duration_sec"] or 0))
 
 
 def matching_preset(opts: EditOptions) -> str | None:
@@ -807,17 +817,21 @@ def create_router(
         lang = await _lang(message.from_user)
         _prune_pending()
         draft = drafts.pop((message.chat.id, message.from_user.id), None)
-        rows = await db.cancel_pending_jobs(message.from_user.id)
-        if not rows:
+        n = await cancel_queued(message.bot, message.from_user)
+        if not n:
             await message.answer(t(lang, "cancelled" if draft is not None else "cancel.none"))
             return
+        await message.answer(t(lang, "cancel.done", n=n))
+
+    async def cancel_queued(bot, user: User) -> int:  # type: ignore[no-untyped-def]
+        """Takes the user's videos that haven't started out of the queue. Returns how many."""
+        lang = await _lang(user)
+        rows = await db.cancel_pending_jobs(user.id)
         for job_id, chat_id, status_id in rows:
             if status_id:
                 with contextlib.suppress(Exception):
-                    await message.bot.edit_message_text(  # type: ignore[union-attr]
-                        chat_id=chat_id, message_id=status_id, text=t(lang, "cancel.job", job_id=job_id)
-                    )
-        await message.answer(t(lang, "cancel.done", n=len(rows)))
+                    await bot.edit_message_text(chat_id=chat_id, message_id=status_id, text=t(lang, "cancel.job", job_id=job_id))
+        return len(rows)
 
     async def _admin_only(message: Message) -> bool:
         return is_admin_message(message, settings.admin_ids)
@@ -1014,22 +1028,58 @@ def create_router(
         user = User(id=user_id, is_bot=False, first_name=(rows[0]["first_name"] if rows else None) or "?",
                     username=rows[0]["username"] if rows else None)
         token = secrets.token_hex(8)
-        kept = keep_for_edit(settings.tmp_dir, app_video_id(user_id, token), path)
+        kept = keep_for_a_day(settings.tmp_dir, app_video_id(user_id, token), path, APP_KEEP_HOURS)
         if kept is None:
             raise OSError("the video could not be kept")
-        # Kept 24 hours, not the usual 6: there is no copy in Telegram to download again.
-        until = time.time() + (APP_KEEP_HOURS - KEEP_HOURS) * 3600
-        os.utime(kept, (until, until))
         if await _edit_app_video(user, token, kept, seconds, partial(bot.send_message, user_id)):
             return {"ok": 1}
+        assert app is not None
+        for old in [k for k, (_u, _s, at) in app.waiting.items() if at < time.time() - APP_KEEP_HOURS * 3600]:
+            app.waiting.pop(old, None)
+        app.waiting[token] = (user_id, seconds, time.time())
         lang = await _lang(user)
         await bot.send_message(user_id, t(lang, "app.cam_wait"), reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=t(lang, "app.cam_go"), callback_data=f"{APP_VIDEO_CALLBACK}{token}:{seconds:.1f}")]]))
         return {"ok": 1, "wait": 1}
 
-    if app is not None:
-        app.receive_video = receive_app_video
     app_video_busy: set[str] = set()  # a double tap must not queue (and count) the video twice
+
+    async def _start_app_video(user: User, token: str, seconds: float, reply) -> bool:  # type: ignore[no-untyped-def]
+        """A waiting video, from its button in the chat or in the app. False: refused or already started."""
+        kept = find_kept(settings.tmp_dir, app_video_id(user.id, token))
+        if kept is None or token in app_video_busy:
+            return False
+        app_video_busy.add(token)
+        queued = False
+        try:
+            queued = await _edit_app_video(user, token, kept, seconds, reply)
+            return queued
+        finally:
+            if queued:
+                if app is not None:
+                    app.waiting.pop(token, None)
+            else:  # refused by a limit: the button may be pressed again
+                app_video_busy.discard(token)
+
+    async def start_waiting(bot: Bot, user: User, token: str) -> bool:
+        found = app.waiting.get(token) if app is not None else None
+        if found is None or found[0] != user.id:
+            return False
+        return await _start_app_video(user, token, found[1], partial(bot.send_message, user.id))
+
+    async def edit_again(bot: Bot, user: User, job_id: int) -> bool:
+        """The app's "edit again": the same upload in the style that is saved now."""
+        job = await db.get_job_for_user(job_id, user.id)
+        if job is None:
+            return False
+        await _log(user.id, "reedit")
+        await _log(user.id, "video_in", "reedit")
+        return await _offer_edit(user=user, chat_id=user.id, media=media_of(job), media_kind=job["media_kind"] or "video",
+                                 caption=None, reply=partial(bot.send_message, user.id), direct=True)
+
+    if app is not None:
+        app.receive_video, app.start_waiting = receive_app_video, start_waiting
+        app.edit_again, app.cancel_queued = edit_again, cancel_queued
 
     @router.callback_query(F.data.startswith(APP_VIDEO_CALLBACK))
     async def handle_app_video(callback: CallbackQuery) -> None:
@@ -1040,18 +1090,9 @@ def create_router(
             await callback.answer(t(await _lang(user), "app.cam_gone"), show_alert=True)
             return
         await callback.answer()
-        if token in app_video_busy:
-            return
-        app_video_busy.add(token)
-        queued = False
-        try:
-            queued = await _edit_app_video(user, token, kept, float(seconds), msg.answer)  # type: ignore[union-attr]
-            if queued:
-                with contextlib.suppress(Exception):
-                    await msg.edit_reply_markup(reply_markup=None)  # type: ignore[union-attr]
-        finally:
-            if not queued:  # refused by a limit: the button may be pressed again
-                app_video_busy.discard(token)
+        if await _start_app_video(user, token, float(seconds), msg.answer):  # type: ignore[union-attr]
+            with contextlib.suppress(Exception):
+                await msg.edit_reply_markup(reply_markup=None)  # type: ignore[union-attr]
 
     @router.callback_query(F.data.startswith(EDIT_CALLBACK))
     async def handle_link_edit(callback: CallbackQuery) -> None:
@@ -1089,14 +1130,8 @@ def create_router(
         await callback.answer()
         await _log(user.id, "reedit")
         await _log(user.id, "video_in", "reedit")
-        media = SimpleNamespace(
-            file_id=str(job["file_id"]),
-            file_unique_id=job["file_unique_id"],
-            file_size=int(job["file_size_bytes"] or 0),
-            duration=float(job["duration_sec"] or 0),
-        )
         await _offer_edit(
-            user=user, chat_id=msg.chat.id, media=media, media_kind=job["media_kind"] or "video",
+            user=user, chat_id=msg.chat.id, media=media_of(job), media_kind=job["media_kind"] or "video",
             caption=None, reply=msg.reply,
         )
 
@@ -1399,13 +1434,13 @@ def create_router(
     return router
 
 
-async def set_bot_commands(bot: Bot) -> None:
+async def set_bot_commands(bot: Bot, user_commands: tuple[str, ...] = USER_COMMANDS) -> None:
     """Global menus by Telegram app language (Uzbek is the fallback).
 
     Users who picked a language with /language get their own chat menu (menu.py) instead.
     """
     for code in LANGS:
-        commands = menu_commands(code)
+        commands = menu_commands(code, user_commands=user_commands)
         with contextlib.suppress(Exception):
             await bot.set_my_commands(commands, language_code=code)
             if code == "uz":
@@ -1709,6 +1744,17 @@ async def _run(early_logs: list[str]) -> int:
         return await app.receive_video(bot, user_id, path, seconds)
 
     camera = AppCamera(settings, data_dir=settings.db_path.parent, on_video=app_video)
+    camera.live(LiveApi(app=app, bot=bot, secret=settings.bot_token, menu=menu, progress=lambda: worker.progress))
+
+    async def menu_button(address: str) -> None:
+        """The button left of the text field opens the app, always with the address of this moment.
+        One call for everybody; people without the live side keep Telegram's list of commands."""
+        button = (MenuButtonWebApp(text="Editor", web_app=WebAppInfo(url=app.live_url(address)))
+                  if address and await app.available() else MenuButtonCommands())
+        await bot.set_chat_menu_button(menu_button=button)
+
+    camera.on_address = menu_button
+    worker.keep_output = lambda: bool(camera.address)
     dp.include_router(create_camera_router(camera=camera, admin_ids=settings.admin_ids))
     app.upload_for = camera.info_for
 
@@ -1749,7 +1795,9 @@ async def _run(early_logs: list[str]) -> int:
         # After the main router: commands and videos go there first; a link is never an edit job.
         dp.include_router(create_link_router(db=db, settings=settings, downloader=links))
 
-    await set_bot_commands(bot)
+    if await app.available():  # everything is inside the app: people's menu holds only the way in
+        menu.user_commands = APP_COMMANDS
+    await set_bot_commands(bot, menu.user_commands)
     if app.settings.enabled:
         await camera.start()
         if note := camera.hint():

@@ -129,6 +129,7 @@ class Tunnel:
         self.url = ""
         self.error = ""
         self.state = "off"  # off | loading | starting | on | failed
+        self.on_url: Callable[[str], None] | None = None  # told every new address, "" when switched off
         self.changed = asyncio.Event()  # set at every new state (camera_bot.py waits for it)
         self._proc: asyncio.subprocess.Process | None = None
         self._task: asyncio.Task | None = None
@@ -159,6 +160,8 @@ class Tunnel:
     async def turn_off(self, user_id: int) -> None:
         self._decide(False, user_id)
         await self.stop()
+        if self.on_url is not None:
+            self.on_url("")
 
     def start(self) -> None:
         if self.accepted and (self._task is None or self._task.done()):
@@ -254,6 +257,8 @@ class Tunnel:
             await self._first_look(url)
             self.url = url
             self._set("on")
+            if self.on_url is not None:
+                self.on_url(url)
             logger.info("App videos can come in through the tunnel.")
             closed = 0
             while not reader.done():

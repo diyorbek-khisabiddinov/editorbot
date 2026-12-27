@@ -32,7 +32,8 @@ START_WAIT = 150.0  # the first start downloads the program (about 60 MB)
 OFFER = (
     "📹 <b>Ilovadan videoni montajga qabul qilish</b>\n\n"
     "Odamlar ilovada suflyor bilan video olib, «Montajga yuborish»ni bosadi. Video internet orqali "
-    "to'g'ri shu kompyuterga keladi, boshqa joyda saqlanmaydi.\n\n"
+    "to'g'ri shu kompyuterga keladi, boshqa joyda saqlanmaydi. Ssenariy, sozlama va montaj holati ham "
+    "shu ulanish bilan ilovaning o'zida ishlaydi.\n\n"
     "Buning uchun kompyuterga Cloudflare'ning bepul <b>cloudflared</b> dasturi yuklanadi (60 MB atrofida) "
     "va shu botga olib keladigan vaqtinchalik https manzil ochadi. Hisob, karta va domen kerak emas. "
     "Cloudflare bu xizmatni sinov uchun deb aytadi va uzluksiz ishlashiga kafolat bermaydi.\n\n"
@@ -79,8 +80,21 @@ class AppCamera:
         self.uploads = AppUploads(secret=cfg.bot_token, tmp_dir=cfg.tmp_dir, max_mb=self.settings.max_mb,
                                   on_video=on_video, clean=clean, origins=pages)
         self.tunnel: Tunnel | None = None
+        self.on_address: Callable[[str], Awaitable[None]] | None = None  # bot.py: the menu button
+        self._told: asyncio.Task | None = None
         self._runner: Any = None
         self.error = ""
+
+    def live(self, api: Any) -> None:
+        """app_api.LiveApi answers /app/... from now on."""
+        self.uploads.api, self.uploads.video = api.handle, api.video
+
+    def _tell(self, address: str) -> None:
+        if self.on_address is None:
+            return
+        self._told = asyncio.ensure_future(self.on_address(address))
+        self._told.add_done_callback(lambda task: task.cancelled() or (
+            task.exception() and logger.warning("The menu button was not updated: %s", task.exception())))
 
     async def start(self) -> None:
         """Opens the receiver, and the tunnel when the owner has switched it on. Never raises."""
@@ -95,7 +109,12 @@ class AppCamera:
             return
         if not self.settings.url:
             self.tunnel = self._make_tunnel(self._folder, port=port, instance=self.uploads.instance)
+            self.tunnel.on_url = self._tell
+            if not self.tunnel.accepted:
+                self._tell("")  # a button from before it was switched off would lead nowhere
             self.tunnel.start()
+        else:
+            self._tell(self.settings.url)
 
     async def stop(self) -> None:
         with contextlib.suppress(Exception):

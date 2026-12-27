@@ -156,6 +156,22 @@ textarea:focus{outline:2px solid var(--lime)}
 .hint{display:flex;gap:8px;overflow-x:auto;margin:12px -16px 0;padding:0 16px;scrollbar-width:none}
 .hint button{flex:none;min-height:44px;padding:0 15px;border-radius:14px;border:1px solid var(--line);font-size:15px;color:var(--mute)}
 
+.hk{display:flex;gap:12px;align-items:flex-start;width:100%;background:var(--s1);border-radius:18px;padding:15px 16px;margin-top:8px;font-weight:600;line-height:1.35}
+.hk::before{content:"";flex:none;width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--mute);margin-top:1px}
+.hk.on::before{box-shadow:inset 0 0 0 6px var(--lime)}
+.txt{white-space:pre-line;overflow-wrap:anywhere;font-size:17px;line-height:1.5}
+.cp{min-height:44px;margin:-10px -4px -10px 0;padding:0 4px;color:var(--lime);font-weight:600;font-size:15px}
+.job{display:block;width:100%;background:var(--s1);border-radius:var(--r);padding:15px 16px;margin-top:10px}
+.job .l{display:flex;align-items:center;gap:12px}.job .l .g{flex:1}.job b{display:block;font-weight:650;font-size:17px}.job small{color:var(--mute);display:block}
+.more{display:block;width:100%;min-height:48px;text-align:center;color:var(--mute);font-weight:600;font-size:15px}
+.head+#vids{margin-bottom:14px}.head+#vids .sec{margin-top:4px}#vids+.tiles{margin-top:22px}#vids[hidden]+.tiles{margin-top:12px}#off{margin:0 0 16px}
+.job.done b{color:var(--lime)}
+.bar2{height:8px;border-radius:99px;background:var(--s2);overflow:hidden;margin-top:12px}.bar2 i{display:block;height:100%;background:var(--lime);border-radius:99px;transition:width .6s}
+.wr{display:flex;flex-direction:column;align-items:center;gap:22px;padding:14vh 0;text-align:center;color:var(--mute);font-size:18px}
+.wr div{display:flex;gap:7px;height:40px;align-items:center}.wr i{width:9px;border-radius:5px;background:var(--lime);height:14px;animation:wv 1s infinite ease-in-out}
+.wr i:nth-child(2){animation-delay:.15s}.wr i:nth-child(3){animation-delay:.3s}.wr i:nth-child(4){animation-delay:.45s}
+@keyframes wv{50%{height:38px}}
+
 /* balance */
 .big{border-radius:28px;background:var(--lime);color:var(--on);padding:20px}
 .big .n{font-size:104px;line-height:.86;font-weight:800;letter-spacing:-.06em;margin:12px 0 10px}
@@ -203,6 +219,7 @@ body.typing nav,body.typing #save{display:none}
 </head>
 <body>
 <main id="app">
+  <div class="box" id="off" hidden><p id="offT"></p><button class="cta ghost gapv" id="retry"></button></div>
   <section class="view" id="v-home">
     <div class="head"><div class="logo"><b><i></i><i></i><i></i></b>Editor</div><button class="pill" data-go="bal" id="pill"></button></div>
     <div class="mon"><div class="top"><span class="tag" id="hName"></span><button class="chipb" data-go="style" data-s="change"></button></div>
@@ -210,6 +227,7 @@ body.typing nav,body.typing #save{display:none}
       <div class="tl"><div class="track" id="hTl"></div><div class="tlt" id="hTt"></div></div></div>
     <button class="cta gapv" id="send"></button>
     <button class="row gapv" id="tSaved" hidden></button>
+    <div id="vids" hidden><h2 class="sec" data-s="myVideos"></h2><div id="jobs"></div><button class="more" id="more"></button></div>
     <div class="tiles" id="tiles"><button class="tile" data-go="script" id="tScr"></button><button class="tile vio" id="tTp"></button></div>
     <button class="row gapv" id="tInv"></button>
   </section>
@@ -229,13 +247,15 @@ body.typing nav,body.typing #save{display:none}
   </section>
 
   <section class="view" id="v-script">
-    <h1 data-s="script"></h1><p class="mute" data-s="scriptSub"></p>
+    <h1 data-s="script"></h1>
+    <div id="result" hidden></div>
+    <div id="ask"><p class="mute" style="margin-bottom:18px" data-s="scriptSub"></p>
     <textarea id="topic" maxlength="600"></textarea>
     <div class="hint" id="hints"></div>
     <div class="box"><h3 data-s="scriptLang"></h3><div class="chips" id="sl"></div></div>
     <button class="cta gapv" id="write" data-s="write" disabled></button>
     <small class="mute why" id="scLimit"></small>
-    <button class="row gapv" id="ownTp"></button>
+    <button class="row gapv" id="ownTp"></button></div>
   </section>
 
   <section class="view" id="v-bal">
@@ -269,6 +289,9 @@ const FRESH = 600; // seconds: numbers older than this are shown as old
 
 const L = {
 uz: {
+  saved2: "Saqlandi", offline: "Bot bilan aloqa yo'q. Bot ishlayotgan kompyuter o'chiq bo'lishi mumkin.", retry: "Qayta ulanish", myVideos: "Videolarim", allV: "Hammasi: {n} ta", jWait: "Navbatda, o'rni: {n}", jDone: "Tayyor", jFail: "Montaj bo'lmadi, sababi chatda", jNeed: "Boshlash uchun video krediti kerak", videoOf: "{n} soniyalik video",
+  saveV: "Telefonga saqlash", againV: "Hozirgi uslubda qayta montaj", againOk: "Navbatga qo'yildi", cancelQ: "Navbatdan olish", startV: "Montajni boshlash", toPacks: "Paketlarni ko'rish", stillNo: "Hozircha boshlab bo'lmadi. Sababi chatda yozilgan.", gone: "Bu video ilovada 24 soat turadi, keyin faqat chatda qoladi.",
+  writing: "Ssenariy yozilyapti…", hooksT: "Boshlanishi, birini tanlang", bodyT: "Matn, {n} soniya", postT: "Post matni", copy: "Nusxa olish", copied: "Nusxa olindi", filmIt: "Suflyor bilan olish", another: "Boshqa variant", newTopic: "Yangi mavzu", inLang: "Boshqa tilda", leftN: "Bugun yana {n} ta ssenariy", join: "Kanalga o'tish", subT: "Ssenariy yozish {ch} kanaliga obuna bo'lganlarga bepul. Obuna bo'lib, shu yerga qayting.", failT: "Hozir ssenariy yozib bo'lmadi, AI xizmatlari band. Bir daqiqadan keyin qayta urinib ko'ring, bu limitdan ketmadi.",
   home: "Bosh", style: "Uslub", script: "Ssenariy", set: "Sozlama", bal: "Balans", change: "Almashtirish",
   send: "Video yuborish", videos: "{n} ta video", endless: "Cheksiz", scTile: "Ssenariy yozdirish", scTileSub: "3 ta hook va matn",
   tpTile: "Suflyor va kamera", tpTileSub: "o'qib video oling", savedV: "Yuborilmagan video: {n}", savedSub: "Ko'rish va montajga yuborish", invTile: "Do'st chaqiring, {n} ta video oling", invPlain: "Do'st chaqirish",
@@ -286,6 +309,9 @@ uz: {
   onlyTg: "Bu sahifa Telegram'da, botdagi tugma orqali ochiladi.", tgSoon: "Telegram ulanmoqda, yana bir soniya.", tgLost: "Internet sust, Telegram ulanmadi. Ilovani yopib, qayta oching.", noSample: "Namuna yuklanmadi. Internetni tekshiring.", sendBad: "Botga yuborib bo'lmadi. Ilovani botdagi tugmadan qayta oching."
 },
 ru: {
+  saved2: "Сохранено", offline: "Нет связи с ботом. Возможно, компьютер с ботом выключен.", retry: "Подключиться снова", myVideos: "Мои видео", allV: "Все: {n}", jWait: "В очереди, место: {n}", jDone: "Готово", jFail: "Монтаж не удался, причина в чате", jNeed: "Чтобы начать, нужен кредит на видео", videoOf: "Видео на {n} сек",
+  saveV: "Сохранить в телефон", againV: "Смонтировать снова в этом стиле", againOk: "В очереди на монтаж", cancelQ: "Убрать из очереди", startV: "Начать монтаж", toPacks: "Посмотреть пакеты", stillNo: "Пока начать не удалось. Причина в чате.", gone: "Видео хранится в приложении 24 часа, потом остаётся только в чате.",
+  writing: "Пишу сценарий…", hooksT: "Начало, выберите одно", bodyT: "Текст, {n} сек", postT: "Текст поста", copy: "Скопировать", copied: "Скопировано", filmIt: "Снять с суфлёром", another: "Другой вариант", newTopic: "Новая тема", inLang: "На другом языке", leftN: "Сегодня осталось сценариев: {n}", join: "Открыть канал", subT: "Сценарии бесплатны для подписчиков {ch}. Подпишитесь и вернитесь сюда.", failT: "Сейчас не получилось написать сценарий, AI-сервисы заняты. Попробуйте через минуту, лимит не потрачен.",
   home: "Главная", style: "Стиль", script: "Сценарий", set: "Настройки", bal: "Баланс", change: "Сменить",
   send: "Отправить видео", videos: "{n} видео", endless: "Без лимита", scTile: "Написать сценарий", scTileSub: "3 хука и текст",
   tpTile: "Суфлёр и камера", tpTileSub: "читайте и снимайте", savedV: "Не отправлено видео: {n}", savedSub: "Посмотреть и отправить на монтаж", invTile: "Позовите друга, получите {n} видео", invPlain: "Позвать друга",
@@ -303,6 +329,9 @@ ru: {
   onlyTg: "Эта страница открывается в Telegram кнопкой в боте.", tgSoon: "Подключаюсь к Telegram, ещё секунду.", tgLost: "Слабый интернет, Telegram не подключился. Закройте приложение и откройте снова.", noSample: "Пример не загрузился. Проверьте интернет.", sendBad: "Не удалось отправить боту. Откройте приложение снова кнопкой в боте."
 },
 kk: {
+  saved2: "Сақталды", offline: "Ботпен байланыс жоқ. Бот істеп тұрған компьютер өшірулі болуы мүмкін.", retry: "Қайта қосылу", myVideos: "Бейнелерім", allV: "Барлығы: {n}", jWait: "Кезекте, орны: {n}", jDone: "Дайын", jFail: "Монтаж болмады, себебі чатта", jNeed: "Бастау үшін бейне кредиті керек", videoOf: "{n} секундтық бейне",
+  saveV: "Телефонға сақтау", againV: "Қазіргі стильде қайта монтаж", againOk: "Кезекке қойылды", cancelQ: "Кезектен алу", startV: "Монтажды бастау", toPacks: "Пакеттерді көру", stillNo: "Әзірге бастау мүмкін болмады. Себебі чатта.", gone: "Бейне қосымшада 24 сағат тұрады, сосын тек чатта қалады.",
+  writing: "Сценарий жазылып жатыр…", hooksT: "Басталуы, біреуін таңдаңыз", bodyT: "Мәтін, {n} секунд", postT: "Пост мәтіні", copy: "Көшіру", copied: "Көшірілді", filmIt: "Суфлёрмен түсіру", another: "Басқа нұсқа", newTopic: "Жаңа тақырып", inLang: "Басқа тілде", leftN: "Бүгін тағы {n} сценарий", join: "Арнаға өту", subT: "Сценарий {ch} арнасына жазылғандарға тегін. Жазылып, осында оралыңыз.", failT: "Қазір сценарий жазу мүмкін болмады, AI қызметтері бос емес. Бір минуттан кейін қайталап көріңіз, лимит жұмсалған жоқ.",
   home: "Басты", style: "Стиль", script: "Сценарий", set: "Баптау", bal: "Баланс", change: "Ауыстыру",
   send: "Бейне жіберу", videos: "{n} бейне", endless: "Шексіз", scTile: "Сценарий жаздыру", scTileSub: "3 хук және мәтін",
   tpTile: "Суфлёр мен камера", tpTileSub: "оқып түсіріңіз", savedV: "Жіберілмеген бейне: {n}", savedSub: "Көру және монтажға жіберу", invTile: "Дос шақырыңыз, {n} бейне алыңыз", invPlain: "Дос шақыру",
@@ -320,6 +349,9 @@ kk: {
   onlyTg: "Бұл бет Telegram-да боттағы батырмамен ашылады.", tgSoon: "Telegram қосылып жатыр, тағы бір секунд.", tgLost: "Интернет нашар, Telegram қосылмады. Қосымшаны жауып, қайта ашыңыз.", noSample: "Үлгі жүктелмеді. Интернетті тексеріңіз.", sendBad: "Ботқа жіберілмеді. Қосымшаны боттағы батырмадан қайта ашыңыз."
 },
 en: {
+  saved2: "Saved", offline: "No connection to the bot. The computer it runs on may be off.", retry: "Connect again", myVideos: "My videos", allV: "All {n}", jWait: "In line, place {n}", jDone: "Ready", jFail: "Editing failed, the reason is in the chat", jNeed: "A video credit is needed to start", videoOf: "{n} second video",
+  saveV: "Save to phone", againV: "Edit again in the current style", againOk: "In line for editing", cancelQ: "Take out of the line", startV: "Start editing", toPacks: "See the packs", stillNo: "It couldn't start yet. The reason is in the chat.", gone: "A video stays in the app for 24 hours, then only in the chat.",
+  writing: "Writing the script…", hooksT: "The opening, pick one", bodyT: "Text, {n} seconds", postT: "Post text", copy: "Copy", copied: "Copied", filmIt: "Film with the teleprompter", another: "Another version", newTopic: "New topic", inLang: "In another language", leftN: "Scripts left today: {n}", join: "Open the channel", subT: "Scripts are free for subscribers of {ch}. Subscribe and come back here.", failT: "The script could not be written now, the AI services are busy. Try again in a minute, it did not use your limit.",
   home: "Home", style: "Style", script: "Script", set: "Settings", bal: "Balance", change: "Change",
   send: "Send a video", videos: "{n} videos", endless: "Unlimited", scTile: "Write a script", scTileSub: "3 hooks and the text",
   tpTile: "Teleprompter and camera", tpTileSub: "read the text and film", savedV: "Videos not sent yet: {n}", savedSub: "Look and send to editing", invTile: "Invite a friend, get {n} videos", invPlain: "Invite a friend",
@@ -402,21 +434,27 @@ function readState() {
   } catch (e) { /* a broken address: the page works without the numbers */ }
   return null;
 }
-const D = readState();
-const st = D || { l: (navigator.language || "uz").slice(0, 2), o: null, ai: 1, rb: 0 };
+let D = readState();
+const viaMenu = !D; // no state in the address: what was here last time shows until the bot answers
+if (viaMenu) try { D = JSON.parse(localStorage.getItem("app.state")); if (!D || D.v !== 1) D = null; } catch (e) { D = null; }
+let st = D || { l: (navigator.language || "uz").slice(0, 2), o: null, ai: 1, rb: 0 };
 const DEFAULTS = { ...S.presets.auto, aspect: "9:16", language: "auto", audio_mode: "natural", srt: false, hook: true, auto_style: true };
-const base = { ...DEFAULTS, ...(st.o || {}) };
+let base = { ...DEFAULTS, ...(st.o || {}) };
 // A choice this copy of the page doesn't know (a newer bot, a damaged address): show the default.
-for (const f of Object.keys(DEFAULTS)) {
-  const known = f === "captions" ? S.looks : N[f];
-  if (known ? !Object.prototype.hasOwnProperty.call(known, base[f]) : typeof base[f] !== "boolean") base[f] = DEFAULTS[f];
+function clean(o) {
+  for (const f of Object.keys(DEFAULTS)) {
+    const known = f === "captions" ? S.looks : N[f];
+    if (known ? !Object.prototype.hasOwnProperty.call(known, o[f]) : typeof o[f] !== "boolean") o[f] = DEFAULTS[f];
+  }
+  return o;
 }
-const baseUi = LANGS.includes(st.l) ? st.l : "uz";
+clean(base);
+let baseUi = LANGS.includes(st.l) ? st.l : "uz";
 
 let ui = baseUi, li = LANGS.indexOf(ui), T = L[ui];
 let preset = null, fields = {}, tab = "home", tick = 0, topic = "", busy = false;
 let scriptLang = st.sl || "auto", pack = 0, bought = 0;
-const packs = Array.isArray(st.pk) ? st.pk : [];
+let packs = Array.isArray(st.pk) ? st.pk : [];
 if (packs.length) pack = packs[Math.min(1, packs.length - 1)][0];
 
 const say = (key, v) => T[key].replace(/\{(\w+)\}/g, (_, k) => v[k]).replace(/^1 videos$/, "1 video");
@@ -469,6 +507,173 @@ function pick(k) {
 }
 
 // --- Talking to the bot -------------------------------------------------------------------
+// The live side (app_api.py): the bot answers here, inside the page. "link" is where: written by
+// the bot beside the state, or after "up=" when Telegram's menu button opened the page. While it
+// is silent, the page works the old way: sendData through the chat (only from the keyboard button).
+const hashJson = name => {
+  const part = location.hash.slice(1).split("&").find(x => x.indexOf(name + "=") === 0);
+  try { return part ? JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(part.slice(name.length + 1).replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)))) : null; } catch (e) { return null; }
+};
+const okLink = l => l && typeof l === "object" && /^(https:\/\/[\w.-]+|http:\/\/(localhost|127\.0\.0\.1))(:\d+)?(\/[\w\/-]*)?$/.test(l.u || "") ? l : null;
+let link = okLink(st.up) || okLink(hashJson("up")), live = false, down = false, syncing = null, jobs = [], result = null, poll = 0;
+async function api(method, path, body, wait = 15000) {
+  const pass = link && (link.k || (inTelegram && tg.initData ? "tma " + tg.initData : ""));
+  if (!pass) throw new Error("no link");
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), wait);
+  try {
+    const r = await fetch(link.u + path, { method, headers: { "X-App-Pass": pass }, body: body ? JSON.stringify(body) : undefined, signal: stop.signal, cache: "no-store" });
+    const d = await r.json();
+    if (!r.ok) throw Object.assign(new Error(d.e || r.status), { status: r.status });
+    return d;
+  } finally { clearTimeout(timer); }
+}
+function adopt(d) {
+  if (!d || d.v !== 1) return;
+  const wasUi = ui !== baseUi;
+  D = st = d; base = clean({ ...DEFAULTS, ...(d.o || {}) }); bought = 0;
+  baseUi = LANGS.includes(d.l) ? d.l : "uz"; if (!wasUi) ui = baseUi;
+  packs = Array.isArray(d.pk) ? d.pk : []; if (!packs.some(p => p[0] === pack)) pack = packs.length ? packs[Math.min(1, packs.length - 1)][0] : 0;
+  scriptLang = d.sl || scriptLang;
+  if (okLink(d.up)) link = d.up;
+  jobs = Array.isArray(d.jobs) ? d.jobs : jobs;
+  try { localStorage.setItem("app.state", JSON.stringify({ ...d, up: undefined, jobs: undefined })); } catch (e) { /* private mode */ }
+}
+function sync() {
+  if (!link || (!link.k && !inTelegram)) return Promise.resolve();
+  if (!syncing) syncing = (async () => {
+    try { adopt(await api("GET", "/app/state", null, 10000)); live = true; } catch (e) { live = false; }
+    down = !live; syncing = null;
+    draw(); again();
+    if (live && !busy && writing()) recover();
+  })();
+  return syncing;
+}
+// Something was pressed while the page was still finding the bot: give that a moment first.
+const ready = () => live || !syncing ? live : Promise.race([syncing, new Promise(done => setTimeout(done, 4000))]).then(() => live);
+// Only the menu button's page has nothing without the bot; the other one goes on by itself.
+function offline() {
+  $("off").hidden = !(viaMenu && opened && (down || (lost && !live))); $("offT").textContent = T.offline; $("retry").textContent = T.retry;
+}
+let missed = 0;
+function again() {
+  clearTimeout(poll);
+  if (!live || document.hidden || !jobs.some(j => j.st === "wait" || j.st === "run")) return;
+  poll = setTimeout(async () => {
+    const done = () => jobs.filter(j => j.st === "done").length, before = done();
+    try { jobs = (await api("GET", "/app/jobs")).jobs || []; missed = 0; } catch (e) { missed++; }
+    if (done() > before) { haptic("success"); sync(); }
+    drawJobs(); again();
+  }, missed ? 10000 : 3000);
+}
+let allJobs = false;
+const jobTitle = j => ({ wait: say("jWait", { n: j.n }), run: `${String(j.w || "").replace(/^[^\p{L}]+/u, "")} ${Number(j.p) || 0}%`, done: T.jDone, fail: T.jFail, need: T.jNeed })[j.st] || "";
+function drawJobs() {
+  $("vids").hidden = !jobs.length;
+  // Something is going on or waits for a tap: it comes first, and stays there while the page is open.
+  if (jobs.some(j => j.st !== "done" && j.st !== "fail")) $("v-home").querySelector(".mon").before($("vids"));
+  // Only a percent moved: the row stays, so its bar glides and a finger on it isn't lost.
+  // The newest two are enough beside the other tiles; the button opens the rest.
+  const list = allJobs ? jobs : jobs.slice(0, 2);
+  $("more").hidden = jobs.length <= list.length; $("more").textContent = say("allV", { n: jobs.length });
+  const shape = ui + list.map(j => [j.id, j.st, j.v]).join();
+  if (shape === drawJobs.shape) return list.forEach((j, i) => {
+    const row = $("jobs").children[i], bar = row.querySelector("i");
+    row.querySelector("b").textContent = jobTitle(j);
+    if (bar) bar.style.width = (Number(j.p) || 0) + "%";
+  });
+  drawJobs.shape = shape;
+  $("jobs").innerHTML = list.map((j, i) => {
+    const d = new Date(j.t * 1000), two = x => String(x).padStart(2, "0"), at = two(d.getHours()) + ":" + two(d.getMinutes());
+    return `<button class="job ${j.st === "done" ? "done" : ""}" data-j="${i}"><span class="l"><span class="g"><b>${esc(jobTitle(j))}</b><small>${esc(at + " · " + say("videoOf", { n: j.d }) + (j.s ? " · " + j.s : ""))}</small></span>${j.st === "done" || j.st === "need" || j.st === "wait" ? ic("go") : ""}</span>${j.st === "run" ? `<span class="bar2" style="display:block"><i style="width:${Number(j.p) || 0}%"></i></span>` : ""}</button>`;
+  }).join("");
+}
+function openJob(i) {
+  const j = jobs[i];
+  if (!j || j.st === "run" || j.st === "fail") return;
+  const b = balance(), empty = b.known && !b.unlimited && b.free + b.bonus + b.paid <= 0;
+  const url = j.v && j.st === "done" ? link.u + "/app/video/" + j.v : "";
+  const head = t => `<div class="sh"><h2>${esc(t)}</h2><button class="x" data-x aria-label="${esc(T.close)}">${ic("x")}</button></div>`;
+  if (j.st === "wait") return sheet(head(say("jWait", { n: j.n })) + `<button class="cta ghost" style="margin-top:16px" data-do="cancel">${esc(T.cancelQ)}</button>`);
+  if (j.st === "need") return sheet(head(T.jNeed) + (st.ch && !(D.p > 0) ? `<p class="mute" style="margin:10px 0 0">${esc(say("needSub", { ch: st.ch }))}</p>` : "") + (empty ? `<button class="cta" style="margin-top:16px" data-do="packs">${esc(T.toPacks)}</button>` : "") + `<button class="cta${empty ? " ghost gapv" : ""}" style="${empty ? "" : "margin-top:16px"}" data-do="start" data-v="${esc(j.v)}">${esc(T.startV)}</button>`);
+  sheet(head(T.jDone) + (url ? `<video src="${esc(url)}" controls playsinline preload="metadata"></video><button class="cta" data-do="save" data-u="${esc(url)}" data-n="video-${Number(j.id)}.mp4">${esc(T.saveV)}</button>` : `<p class="mute" style="margin:14px 0">${esc(T.gone)}</p>`) +
+    `<button class="cta ghost gapv" data-do="again" data-id="${Number(j.id)}">${esc(T.againV)}</button>`);
+}
+async function act(d) {
+  if (d.do === "packs") { shut(); return go("bal"); }
+  if (d.do === "save") {
+    try { if (tg.isVersionAtLeast("8.0")) return tg.downloadFile({ url: d.u + "?save", file_name: d.n }); } catch (e) { /* older Telegram: its browser saves */ }
+    try { return tg.openLink(d.u + "?save"); } catch (e) { return void (location.href = d.u + "?save"); }
+  }
+  if (busy) return;
+  busy = true;
+  try {
+    const r = d.do === "cancel" ? await api("POST", "/app/cancel", {}) : d.do === "start" ? await api("POST", "/app/start", { v: d.v }, 30000) : await api("POST", "/app/again", { job: Number(d.id) }, 30000);
+    jobs = r.jobs || jobs; shut(); drawJobs();
+    if (d.do !== "cancel") toast(r.ok ? T.againOk : T.stillNo);
+    haptic(r.ok ? "success" : "error"); busy = false; await sync();
+  } catch (e) { toast(T.offline); } finally { busy = false; }
+}
+// Saved here when the bot answers, through the chat when it doesn't.
+async function saveAll() {
+  if (busy) return;
+  if (!live && !(await ready())) return send(changes());
+  if (busy || !dirty()) return;
+  busy = true;
+  try {
+    const d = await api("POST", "/app/set", changes());
+    preset = null; fields = {}; ui = LANGS.includes(d.l) ? d.l : ui; baseUi = ui; adopt(d); draw(); haptic("success"); toast(T.saved2);
+  } catch (e) { live = false; busy = false; send(changes()); } finally { if (live) busy = false; }
+}
+// The bot writes on while the phone sleeps or Telegram is closed: "app.writing" remembers to ask.
+const mark = v => { try { v ? localStorage.setItem("app.writing", v) : localStorage.removeItem("app.writing"); } catch (e) { /* private mode */ } };
+const writing = () => { try { return Date.now() - Number(localStorage.getItem("app.writing")) < 180000; } catch (e) { return false; } };
+async function write(more) {
+  if (busy) return;
+  if (!live && !(await ready())) { if (more) toast(T.offline); else if (send({ a: "script", t: topic.trim(), l: scriptLang })) draft(""); return; }
+  const r = Math.random().toString(36).slice(2, 14);
+  if (!busy) await waitScript(more ? result : null, () => api("POST", "/app/script", { r, ...(more || { t: topic.trim(), l: scriptLang }) }, 95000));
+}
+const recover = () => waitScript(result, null);
+async function waitScript(old, ask) {
+  busy = true; result = { wait: 1 }; drawResult(); if (ask) { mark(Date.now()); scrollTo(0, 0); }
+  let d = null;
+  try { if (ask) d = await ask(); } catch (e) { /* cut off: the answer is asked for below */ }
+  if (d && d.e === "busy") d = null;
+  for (let i = 0; !d && i < 40 && writing(); i++) {
+    try { const x = await api("GET", "/app/script"); if (!x.busy) d = x; } catch (e) { /* once more */ }
+    if (!d) await new Promise(done => setTimeout(done, 2500));
+  }
+  mark(""); busy = false; result = old;
+  if (d && d.ok) { result = { ...d, h: 0 }; draft(""); $("topic").value = topic = ""; haptic("success"); }
+  else if (d && d.text) sheet(`<p class="bub">${esc(d.e === "fail" ? T.failT : d.e === "sub" && st.ch ? say("subT", { ch: st.ch }) : d.text)}</p>` + (d.e === "sub" && st.ch ? `<button class="cta" data-do="join">${esc(T.join)}</button>` : "") + `<button class="cta ghost gapv" data-x>${esc(T.close)}</button>`);
+  else if (ask) toast(T.offline);
+  keepResult(); draw();
+}
+const keepResult = () => { try { result ? localStorage.setItem("app.script", JSON.stringify(result)) : localStorage.removeItem("app.script"); } catch (e) { /* private mode */ } };
+function drawResult() {
+  const r = result;
+  $("ask").hidden = !!r; $("result").hidden = !r;
+  if (!r) return;
+  if (r.wait) { $("result").innerHTML = `<div class="wr"><div><i></i><i></i><i></i><i></i></div>${esc(T.writing)}</div>`; return; }
+  const copy = k => `<button class="cp" data-copy="${k}">${esc(T.copy)}</button>`;
+  $("result").innerHTML = `<p class="mute" style="margin-bottom:14px">${esc(r.topic)}</p><h2 class="sec" style="margin-top:0">${esc(T.hooksT)}</h2>` +
+    r.hooks.map((h, i) => `<button class="hk${i === r.h ? " on" : ""}" aria-pressed="${i === r.h}" data-hk="${i}">${esc(h)}</button>`).join("") +
+    `<div class="box"><h3>${esc(say("bodyT", { n: r.sec }))}${copy("body")}</h3><p class="txt">${esc(r.body)}</p></div><button class="cta gapv" id="film">${ic("tp")}${esc(T.filmIt)}</button>` +
+    (r.post ? `<div class="box"><h3>${esc(T.postT)}${copy("post")}</h3><p class="txt">${esc(r.post)}</p></div>` : "") +
+    `<div class="box"><h3>${esc(T.inLang)}</h3><div class="chips">${LANGS.filter(l => l !== r.lang).map(l => `<button data-again="${l}">${esc(label("language", l))}</button>`).join("")}</div></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px" class="gapv"><button class="cta ghost" data-again="">${esc(T.another)}</button><button class="cta ghost" id="newT">${esc(T.newTopic)}</button></div>` +
+    (r.left === null || r.left === undefined ? "" : `<small class="mute why">${esc(say("leftN", { n: r.left }))}</small>`);
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {
+    const a = document.createElement("textarea");
+    a.value = text; a.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(a); a.select();
+    try { document.execCommand("copy"); } catch (x) { /* nothing more to try */ }
+    a.remove();
+  }
+  toast(T.copied);
+}
 let toastTimer;
 function toast(text) {
   $("toast").textContent = text;
@@ -479,6 +684,7 @@ function toast(text) {
 function send(data) {
   if (!inTelegram) { toast(noTg()); return false; }
   if (busy) return false;
+  if (viaMenu) { toast(T.offline); return false; } // sendData works only from the keyboard button
   try {
     tg.disableClosingConfirmation && tg.disableClosingConfirmation();
     tg.sendData(JSON.stringify(data)); // Telegram closes the page now
@@ -589,14 +795,14 @@ function draw() {
   $("topic").placeholder = T.topicPh; $("topic").setAttribute("aria-label", T.script);
   $("hints").innerHTML = TOPICS[li].map(x => `<button data-h="${esc(x)}">${esc(x)}</button>`).join("");
   $("sl").innerHTML = Object.keys(N.language).map(v => `<button data-sl="${v}" aria-pressed="${scriptLang === v}" class="${scriptLang === v ? "on" : ""}">${esc(label("language", v))}</button>`).join("");
-  $("write").disabled = topic.trim().length < 4;
+  drawWrite(); drawResult(); drawJobs(); offline();
   $("scLimit").textContent = b.unlimited ? "" : say("scLimit", { n: st.sc || 0 });
   $("ownTp").innerHTML = ic("tp") + `<span class="g"><strong>${esc(T.ownTp)}</strong><br><small class="mute">${esc(T.ownTpSub)}</small></span>` + ic("go");
 
   $("free").textContent = b.unlimited ? "∞" : show(b.free);
   $("bonus").textContent = show(b.bonus); $("paid").textContent = show(b.paid);
   for (const i of ["free", "bonus", "paid"]) $(i).classList.toggle("old", !b.fresh);
-  $("fresh").textContent = !b.known ? T.noState : b.fresh ? T.freshNow : say("freshOld", { t: b.when });
+  $("fresh").textContent = !b.known ? (link ? "" : T.noState) : b.fresh ? T.freshNow : say("freshOld", { t: b.when });
   $("ref").innerHTML = ic("re"); $("ref").setAttribute("aria-label", T.refresh);
   $("sub").textContent = st.ch ? say("needSub", { ch: st.ch }) : "";
   $("sub").hidden = !st.ch;
@@ -609,6 +815,7 @@ function draw() {
   captions();
   chrome();
 }
+function drawWrite() { $("write").disabled = topic.trim().length < 4; }
 function chrome() {
   if (!inTelegram) return;
   try {
@@ -621,7 +828,7 @@ function go(t) { tab = t; draw(); scrollTo(0, 0); }
 // A script error shows on the screen, so a screenshot says what went wrong.
 window.addEventListener("error", e => { if (e.message) toast("⚠️ " + e.message + (e.lineno ? " (" + e.lineno + ")" : "")); });
 let last;
-function sheet(html) { last = document.activeElement; $("sin").innerHTML = html; $("sheet").classList.add("on"); $("sin").focus({ preventScroll: true }); chrome(); }
+function sheet(html) { $("toast").classList.remove("on"); last = document.activeElement; $("sin").innerHTML = html; $("sheet").classList.add("on"); $("sin").focus({ preventScroll: true }); chrome(); }
 function shut() { $("sheet").classList.remove("on"); $("sin").innerHTML = ""; if (last && last.focus) last.focus({ preventScroll: true }); chrome(); }
 function demo(k) {
   sheet(`<div class="sh"><div><h2>${esc(name(k))}</h2><small class="mute">${esc(about(k))}</small></div><button class="x" data-x aria-label="${esc(T.close)}">${ic("x")}</button></div><video src="previews/${k}.mp4" autoplay muted loop playsinline></video><p class="mute" hidden>${esc(T.noSample)}</p><button class="cta" data-take="${k}">${esc(T.take)}</button>`);
@@ -635,11 +842,12 @@ function buy() {
   if (!inTelegram || !/^https:\/\/t\.me\//.test(chosen[2] || "") || !tg.openInvoice) return inChat();
   try {
     tg.openInvoice(chosen[2], status => {
-      if (status === "paid") { bought += chosen[0]; haptic("success"); draw(); toast(T.payOk); }
+      if (status === "paid") { if (live) setTimeout(sync, 1500); bought += chosen[0]; haptic("success"); draw(); toast(T.payOk); }
       else if (status === "failed") { haptic("error"); toast(T.payBad); }
     });
   } catch (e) { inChat(); }
 }
+function openChannel() { try { tg.openTelegramLink("https://t.me/" + String(st.ch).replace(/^@/, "")); } catch (e) { /* the name is on the screen */ } }
 function invite() {
   if (inTelegram && /^https:\/\/t\.me\/share\//.test(st.iv || "")) {
     try { return tg.openTelegramLink(st.iv); } catch (e) { /* the bot sends the link instead */ }
@@ -648,12 +856,14 @@ function invite() {
 }
 // The teleprompter page keeps videos that weren't sent yet and counts them here.
 const kept = () => { try { return Math.max(0, parseInt(localStorage.getItem("tp.saved"), 10) || 0); } catch (e) { return 0; } };
-function prompter(extra) {
+const b64 = x => { let bin = ""; new TextEncoder().encode(JSON.stringify(x)).forEach(c => { bin += String.fromCharCode(c); }); return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+function prompter(extra, script) {
   if (!inTelegram && !opened) return toast(T.onlyTg);
-  const b64 = x => btoa(JSON.stringify(x)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const raw = b64({ v: 1, l: ui, b: "" });
-  // "up": where a filmed video goes for editing (camera_bot.py), passed on as the bot wrote it.
-  const up = st.up && typeof st.up === "object" ? "&up=" + b64(st.up) : "";
+  const hooks = script ? { h: [script.hooks[script.h], ...script.hooks.filter((_, i) => i !== script.h)] } : {};
+  const raw = b64({ v: 1, l: ui, b: script ? script.body : "", ...hooks });
+  // "up": where a filmed video goes for editing (camera_bot.py), passed on with the pass.
+  const pass = link && (link.k || (inTelegram && tg.initData ? "tma " + tg.initData : ""));
+  const up = pass ? "&up=" + b64({ s: 120, m: 400, ...link, k: pass }) : "";
   location.href = "../teleprompter/#tp=p" + raw + up + "&back=1" + (extra ? "&" + extra + "=1" : "");
 }
 const draft = v => { try { v === undefined ? topic = localStorage.getItem("app.topic") || "" : v ? localStorage.setItem("app.topic", v) : localStorage.removeItem("app.topic"); } catch (e) { /* private mode */ } };
@@ -663,6 +873,11 @@ document.addEventListener("click", e => {
   if (!b) { if (e.target === $("sheet")) shut(); return; }
   const d = b.dataset, keepFocus = q => { const x = $("set").querySelector(q); if (x) x.focus({ preventScroll: true }); };
   if ("x" in d) return shut();
+  if ("do" in d) return d.do === "join" ? (shut(), openChannel()) : void act(d);
+  if (d.j) return openJob(Number(d.j));
+  if (d.hk) { haptic("pick"); result.h = Number(d.hk); keepResult(); return drawResult(); }
+  if (d.copy) return void copyText(result[d.copy]);
+  if ("again" in d) return void write({ id: result.id, t: result.topic, ...(d.again ? { l: d.again } : {}) });
   if (d.go) return go(d.go);
   if (d.demo) return demo(d.demo);
   if (d.take) { haptic("pick"); shut(); return pick(d.take); }
@@ -675,22 +890,27 @@ document.addEventListener("click", e => {
   if (d.h) { $("topic").value = topic = d.h; draft(topic); return draw(); }
   switch (b.id) {
     case "undo": preset = null; fields = {}; ui = baseUi; return draw();
-    case "saveB": return send(changes());
+    case "saveB": return void saveAll();
+    case "more": allJobs = true; return drawJobs();
+    case "retry": return void sync();
+    case "film": return prompter("", result);
+    case "newT": result = null; keepResult(); draw(); return scrollTo(0, 0);
     // Unsaved changes go to the bot first, so the video gets them. Then the gallery, or the chat.
-    case "send": return dirty() ? send(changes()) : st.up ? prompter("pick") : inTelegram ? tg.close() : toast(noTg());
-    case "write": if (send({ a: "script", t: topic.trim(), l: scriptLang })) draft(""); return;
-    case "ref": return send({ a: "state" });
+    case "send": if (dirty()) return void saveAll().then(() => { if (live && !dirty()) prompter("pick"); }); return link && !down ? prompter("pick") : inTelegram ? tg.close() : toast(noTg());
+    case "write": return void write();
+    case "ref": return link ? void sync().then(() => { if (live) toast(T.freshNow); else send({ a: "state" }); }) : send({ a: "state" });
     case "buy": return buy();
     case "tInv": case "share": return invite();
     case "tTp": case "ownTp": return prompter();
     case "tSaved": return prompter("saved");
   }
 });
-$("topic").addEventListener("input", e => { topic = e.target.value; draft(topic); $("write").disabled = topic.trim().length < 4; });
+$("topic").addEventListener("input", e => { topic = e.target.value; draft(topic); drawWrite(); });
 $("topic").addEventListener("focus", () => document.body.classList.add("typing"));
 $("topic").addEventListener("blur", () => document.body.classList.remove("typing"));
 document.addEventListener("keydown", e => { if (e.key === "Escape") shut(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) draw(); }); // numbers may be old by now
+document.addEventListener("visibilitychange", () => { if (document.hidden) return; draw(); if (link) sync(); }); // numbers may be old by now
+window.addEventListener("pageshow", e => { if (e.persisted) { draw(); if (link) sync(); } }); // back from the teleprompter
 
 draft();
 $("topic").value = topic;
@@ -706,6 +926,7 @@ function connect() {
     tg.BackButton.onClick(() => { if ($("sheet").classList.contains("on")) shut(); else go("home"); });
   } catch (e) { /* an older Telegram without some of these */ }
   chrome();
+  sync();
 }
 // The script may be here already, still loading, or lost on a bad connection (then twice more).
 function fetchTg(left) {
@@ -716,8 +937,10 @@ function fetchTg(left) {
   document.head.appendChild(js);
 }
 window.addEventListener("load", () => { connect(); if (!window.Telegram && opened) fetchTg(1); });
+try { result = JSON.parse(localStorage.getItem("app.script")) || null; if (result && (!result.ok || !Array.isArray(result.hooks))) result = null; } catch (e) { result = null; }
 draw();
 connect();
+if (link && link.k && !inTelegram) sync(); // our own pass needs nothing from Telegram's script
 $("tgjs").addEventListener("load", connect);
 try { if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent("web_app_ready", '""'); } catch (e) { /* tg.ready() says it later */ }
 if (!opened) setTimeout(() => { if (!inTelegram) toast(T.onlyTg); }, 1200);

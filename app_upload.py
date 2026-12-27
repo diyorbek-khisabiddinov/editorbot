@@ -14,6 +14,10 @@ reaches it through a tunnel (tunnel.py) or the owner's own address (APP_UPLOAD_U
   copied into a clean container (no re-encoding) before the editor sees it. Free videos, the
   channel, bonuses and bought videos are counted by the bot like for any other video.
 
+The rest of the Mini App talks to the bot through the same address and pass: /app/... goes to
+app_api.py. Opened from Telegram's menu button, the page has no pass of ours; Telegram's own signed
+initData counts then (core.telegram.org/bots/webapps, "Validating data").
+
 Nothing here logs the pass or the address.
 """
 
@@ -33,6 +37,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +51,8 @@ MAX_OPEN_PER_USER = 3
 MAX_NEW_PER_DAY = 30
 FREE_DISK = 2 * 1024**3
 FOLDER = "app_uploads"
+TELEGRAM = "tma "  # before Telegram's initData in the pass header
+CALLS_PER_MINUTE = 90  # /app/... for one user; the page asks every 3 seconds at most
 APP_VIDEO = "app:"  # starts the file id of a video that only this PC has (Telegram has no copy)
 APP_KEEP_HOURS = 24.0
 _ID = re.compile(r"[a-z0-9]{8,40}")
@@ -123,6 +130,12 @@ class AppUploads:
         self._new: dict[int, list[float]] = {}
         self._pieces = asyncio.Semaphore(8)  # at most 8 pieces in memory at once
         self._ends = asyncio.Semaphore(1)
+        self._telegram_key = hmac.new(b"WebAppData", secret.encode(), hashlib.sha256).digest()
+        self._calls: dict[int, list[float]] = {}
+        # app_api.LiveApi: (user id, method, path, body) -> answer; the signed end of a video's
+        # address -> (file, its name).
+        self.api: Callable[[int, str, str, bytes], Awaitable[dict]] | None = None
+        self.video: Callable[[str], tuple[Path, str] | None] = lambda signed: None
         self.instance = secrets.token_hex(8)  # /up/ping answers it: is this address really ours?
 
     # --- The pass -------------------------------------------------------------------------
@@ -133,7 +146,23 @@ class AppUploads:
         text = f"{user_id}.{int(self._clock()) + PASS_SECONDS}"
         return f"{text}.{self._sign(text)}"
 
+    def _telegram_user(self, init_data: str) -> int:
+        fields = dict(parse_qsl(init_data[:8000], keep_blank_values=True))
+        sign = fields.pop("hash", "")
+        text = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+        want = hmac.new(self._telegram_key, text.encode(), hashlib.sha256).hexdigest()
+        if not sign.isascii() or not hmac.compare_digest(want, sign):
+            raise Refused(401, "pass")
+        if int(fields.get("auth_date") or 0) < self._clock() - PASS_SECONDS:
+            raise Refused(401, "pass")
+        try:
+            return int(json.loads(fields["user"])["id"])
+        except (KeyError, ValueError, TypeError):
+            raise Refused(401, "pass") from None
+
     def read_pass(self, value: str | None) -> int:
+        if value and value.startswith(TELEGRAM):
+            return self._telegram_user(value[len(TELEGRAM):])
         text, _, sign = (value or "").rpartition(".")
         if not text or not sign.isascii() or not hmac.compare_digest(self._sign(text), sign):
             raise Refused(401, "pass")
@@ -163,6 +192,9 @@ class AppUploads:
             if method == "GET" and path == "/up/ping":
                 return 200, {"id": self.instance}
             user_id = self.read_pass(upload_pass)
+            if path.startswith("/app/") and self.api is not None:
+                self._count(user_id)
+                return 200, await self.api(user_id, method, path, await read(8000))
             if method == "POST" and path == "/up/new":
                 return 200, await self._start(user_id, await read(2000))
             m = re.fullmatch(r"/up/([a-z0-9]{8,40})(/end)?", path)
@@ -182,6 +214,15 @@ class AppUploads:
         except Exception:
             logger.exception("App upload failed (%s).", method)
             return 500, {"e": "error"}
+
+    def _count(self, user_id: int) -> None:
+        now = self._clock()
+        calls = [at for at in self._calls.get(user_id, []) if at > now - 60]
+        if len(calls) >= CALLS_PER_MINUTE:
+            raise Refused(429, "busy")
+        if len(self._calls) > 5000:
+            self._calls.clear()
+        self._calls[user_id] = [*calls, now]
 
     def _drop(self, key: tuple[int, str]) -> None:
         up = self.uploads.pop(key, None)
@@ -335,7 +376,18 @@ async def serve(uploads: AppUploads, port: int = 0) -> tuple[Any, int]:
     `await runner.cleanup()` stops it."""
     from aiohttp import web
 
-    async def answer(request: web.Request) -> web.Response:
+    async def answer(request: web.Request) -> web.StreamResponse:
+        if request.method == "GET" and request.path.startswith("/app/video/"):
+            found = uploads.video(request.path.removeprefix("/app/video/"))
+            if found is None:
+                return web.json_response({"e": "gone"}, status=404)
+            # FileResponse answers byte ranges, which iPhone's player needs. The last header is for
+            # Telegram's own "download" window (WebApp.downloadFile) on the web.
+            return web.FileResponse(found[0], headers={
+                "Content-Type": "video/mp4", "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
+                "Content-Disposition": f'{"attachment" if "save" in request.query else "inline"}; filename="{found[1]}"',
+                "Access-Control-Allow-Origin": "https://web.telegram.org"})
+
         async def read(limit: int) -> bytes:
             data = bytearray()
             async for chunk in request.content.iter_chunked(65536):
