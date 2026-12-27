@@ -14,6 +14,7 @@ import secrets
 import subprocess
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from sqlite3 import Row
 from types import SimpleNamespace
@@ -48,7 +49,9 @@ from i18n import (
 )
 from admins import AdminRegistry, has_unlimited_edits
 from menu import ADMIN_COMMANDS, CommandMenu, menu_commands
-from miniapp import MiniApp, answer_with_app, create_miniapp_router
+from miniapp import MiniApp, answer_with_app, create_miniapp_router, introduce_app
+from app_upload import APP_KEEP_HOURS, APP_VIDEO, app_video_id
+from camera_bot import AppCamera, create_camera_router
 from ai_router import AiRouter
 from net_tls import setup_tls
 import bot_api_server
@@ -85,7 +88,7 @@ from styles import (
     get_preset,
 )
 from worker import JobWorker
-from downloader import LinkDownloader, cleanup_stale_link_dirs, find_kept, find_link
+from downloader import KEEP_HOURS, LinkDownloader, cleanup_stale_link_dirs, find_kept, find_link, keep_for_edit
 from subtitle_edit import MAX_CHARS, MAX_WORDS, SubtitleDraft
 from link_bot import EDIT_CALLBACK, create_link_router, link_report, ytdlp_maintenance
 from update_bot import create_update_router, report_last_run
@@ -124,6 +127,7 @@ PICK_FIELDS: dict[str, list[str]] = {
 # Fields whose values get a one-line explanation on their screen.
 TEXT_FIELDS = {"captions", "font", "size", "motion", "position", "highlight"}
 DESCRIBED_FIELDS = {"cut": "cutd", "audio_mode": "audiod"}
+APP_VIDEO_CALLBACK = "appv:"  # + token:seconds, under a video from the Mini App that waits
 # How many choice buttons per row on a pick screen.
 PICK_ROW_WIDTH = {"font": 2, "size": 3, "motion": 2, "highlight": 2, "position": 3, "captions": 2}
 
@@ -706,6 +710,8 @@ def create_router(
             max_dur=fmt_dur(settings.max_duration_sec),
             limits=limits,
         )
+        if app is not None and await app.available():
+            text += "\n\n" + t(lang, "app.start_note")
         if subscription is not None and subscription.enabled and not await _unlimited_edits(user):
             text += "\n\n" + t(lang, "sub.start_note", channel=html.escape(str(subscription.settings.channel)))
         bonus = await db.get_bonus_videos(user.id)
@@ -923,9 +929,12 @@ def create_router(
             caption=message.caption,
             reply=message.reply,
         )
+        await introduce_app(app, message, message.from_user, await _lang(message.from_user))
 
-    async def _offer_edit(*, user: User, chat_id: int, media, media_kind: str, caption: str | None, reply) -> None:  # type: ignore[no-untyped-def]
-        """Check limits, then show the settings panel (or queue at once for a preset caption)."""
+    async def _offer_edit(*, user: User, chat_id: int, media, media_kind: str, caption: str | None, reply,  # type: ignore[no-untyped-def]
+                          direct: bool = False) -> bool:
+        """Check limits, then show the settings panel. Queued at once, without the panel, for a
+        preset caption or `direct` (the saved settings). False when it was refused."""
         _prune_pending()
         user_id = user.id
         lang = await _lang(user)
@@ -934,19 +943,22 @@ def create_router(
 
         # A link video the bot downloaded itself is kept on disk, so Telegram's limit is no issue.
         kept = find_kept(settings.tmp_dir, getattr(media, "file_unique_id", None)) is not None
+        if not kept and str(media.file_id).startswith(APP_VIDEO):
+            await reply(t(lang, "app.cam_gone"))  # "another style" a day later: only this PC had it
+            return False
         if file_size > settings.max_file_bytes and not kept:
             await _log(user_id, "reject", "too_big")
             await reply(t(lang, "too_big", size=file_size / (1024 * 1024), max_mb=settings.max_file_mb))
-            return
+            return False
         if duration > settings.duration_limit_with_grace:
             await _log(user_id, "reject", "too_long")
             await reply(t(lang, "too_long", dur=fmt_dur(duration), max_dur=fmt_dur(settings.max_duration_sec)))
-            return
+            return False
 
         rejection, _credit = await _check_limits(user, lang)
         if rejection:
             await reply(rejection, reply_markup=reply_markup_of(rejection))
-            return
+            return False
 
         options = await _user_options(user_id)
         item = PendingSelection(
@@ -964,24 +976,82 @@ def create_router(
 
         # Shortcut: caption with a preset key (e.g. "reels_dynamic") starts immediately.
         caption_key = (caption or "").strip().lower()
-        if caption_key in PRESETS:
-            item.options = apply_preset(caption_key, options)
+        if direct or caption_key in PRESETS:
+            if caption_key in PRESETS:
+                item.options = apply_preset(caption_key, options)
             status = await reply(t(lang, "queuing"))
             result = await _enqueue(user, item, status.message_id)
             if isinstance(result, str):
                 await status.edit_text(result, reply_markup=reply_markup_of(result))
-                return
+                return False
             job_id, position, note = result
-            await status.edit_text(
-                t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)) + note,
-                parse_mode="HTML",
-            )
-            return
+            with contextlib.suppress(Exception):  # it is in the queue whatever this message says
+                await status.edit_text(
+                    t(lang, "queued", job_id=job_id, position=position, summary=summary(item.options, lang)) + note,
+                    parse_mode="HTML",
+                )
+            return True
 
         token = secrets.token_urlsafe(6)
         pending[token] = item
         text, markup = render_panel(token, item, has_ai=has_ai)
         await reply(text, parse_mode="HTML", reply_markup=markup)
+        return True
+
+    # --- Videos filmed in the Mini App (app_upload.py brings them here) ----------------------
+    async def _edit_app_video(user: User, token: str, path: Path, seconds: float, reply) -> bool:  # type: ignore[no-untyped-def]
+        media = SimpleNamespace(file_id=app_video_id(user.id, token), file_unique_id=app_video_id(user.id, token),
+                                file_size=path.stat().st_size, duration=seconds)
+        return await _offer_edit(user=user, chat_id=user.id, media=media, media_kind="video", caption=None,
+                                 reply=reply, direct=True)
+
+    async def receive_app_video(bot: Bot, user_id: int, path: Path, seconds: float) -> dict:
+        """"Send to editing" in the app: queued with the saved settings, by the usual limits. When a
+        limit or the channel stands in the way, the video waits here behind a button."""
+        await _log(user_id, "app", "video")
+        await _log(user_id, "video_in", "app")
+        rows = await db.fetch_all("SELECT username, first_name FROM users WHERE user_id = ?;", (user_id,))
+        user = User(id=user_id, is_bot=False, first_name=(rows[0]["first_name"] if rows else None) or "?",
+                    username=rows[0]["username"] if rows else None)
+        token = secrets.token_hex(8)
+        kept = keep_for_edit(settings.tmp_dir, app_video_id(user_id, token), path)
+        if kept is None:
+            raise OSError("the video could not be kept")
+        # Kept 24 hours, not the usual 6: there is no copy in Telegram to download again.
+        until = time.time() + (APP_KEEP_HOURS - KEEP_HOURS) * 3600
+        os.utime(kept, (until, until))
+        if await _edit_app_video(user, token, kept, seconds, partial(bot.send_message, user_id)):
+            return {"ok": 1}
+        lang = await _lang(user)
+        await bot.send_message(user_id, t(lang, "app.cam_wait"), reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=t(lang, "app.cam_go"), callback_data=f"{APP_VIDEO_CALLBACK}{token}:{seconds:.1f}")]]))
+        return {"ok": 1, "wait": 1}
+
+    if app is not None:
+        app.receive_video = receive_app_video
+    app_video_busy: set[str] = set()  # a double tap must not queue (and count) the video twice
+
+    @router.callback_query(F.data.startswith(APP_VIDEO_CALLBACK))
+    async def handle_app_video(callback: CallbackQuery) -> None:
+        user, msg = callback.from_user, callback.message
+        token, _, seconds = (callback.data or "")[len(APP_VIDEO_CALLBACK):].partition(":")
+        kept = find_kept(settings.tmp_dir, app_video_id(user.id, token))
+        if kept is None or not callable(getattr(msg, "answer", None)) or not seconds.replace(".", "", 1).isdecimal():
+            await callback.answer(t(await _lang(user), "app.cam_gone"), show_alert=True)
+            return
+        await callback.answer()
+        if token in app_video_busy:
+            return
+        app_video_busy.add(token)
+        queued = False
+        try:
+            queued = await _edit_app_video(user, token, kept, float(seconds), msg.answer)  # type: ignore[union-attr]
+            if queued:
+                with contextlib.suppress(Exception):
+                    await msg.edit_reply_markup(reply_markup=None)  # type: ignore[union-attr]
+        finally:
+            if not queued:  # refused by a limit: the button may be pressed again
+                app_video_busy.discard(token)
 
     @router.callback_query(F.data.startswith(EDIT_CALLBACK))
     async def handle_link_edit(callback: CallbackQuery) -> None:
@@ -1209,7 +1279,8 @@ def create_router(
             await callback.answer(t(lang, "err.not_yours"), show_alert=True)
             return None
         expired = (job["finished_at"] or 0) < time.time() - CAPTION_TTL_SEC
-        needs_local_file = job["file_size_bytes"] > settings.max_file_bytes
+        needs_local_file = (job["file_size_bytes"] > settings.max_file_bytes
+                            or str(job["file_id"]).startswith(APP_VIDEO))
         if not job["caption_plan"] or expired or (
             needs_local_file and not find_kept(settings.tmp_dir, job["file_unique_id"])
         ):
@@ -1633,6 +1704,14 @@ async def _run(early_logs: list[str]) -> int:
     # Before /script's router: the button's own text must not be taken for a topic.
     dp.include_router(create_miniapp_router(app=app, menu=menu))
 
+    async def app_video(user_id: int, path: Path, seconds: float) -> dict:
+        assert app.receive_video is not None
+        return await app.receive_video(bot, user_id, path, seconds)
+
+    camera = AppCamera(settings, data_dir=settings.db_path.parent, on_video=app_video)
+    dp.include_router(create_camera_router(camera=camera, admin_ids=settings.admin_ids))
+    app.upload_for = camera.info_for
+
     async def reply_with_app(message: Message, user: User, lang: str, text: str) -> None:
         await answer_with_app(app, message, user, lang, text)
 
@@ -1654,6 +1733,7 @@ async def _run(early_logs: list[str]) -> int:
         await notify_admins(page_alert(settings.teleprompter.url, live, error))
 
     prompter = Teleprompter(settings.teleprompter, on_change=prompter_alert)
+    prompter.upload_for = camera.info_for
     dp.include_router(
         create_script_router(
             db=db, ai=ai, ss=settings.scripts, admin_ids=settings.admin_ids, is_unlimited=settings.is_unlimited,
@@ -1670,10 +1750,25 @@ async def _run(early_logs: list[str]) -> int:
         dp.include_router(create_link_router(db=db, settings=settings, downloader=links))
 
     await set_bot_commands(bot)
+    if app.settings.enabled:
+        await camera.start()
+        if note := camera.hint():
+            await notify_admins(note)
 
     worker_task = asyncio.create_task(worker.run(), name="job-worker")
     sync_task = asyncio.create_task(sync.run(), name="dashboard-sync")
-    report_task = asyncio.create_task(report_last_run(notify_admins, updater), name="update-report")
+    async def notify_with_app(text: str, parse_mode: str | None = None) -> None:
+        """"Updated" comes with a fresh Mini App button: after a restart the old one is out of date."""
+        for admin_id in list(settings.admin_ids):
+            with contextlib.suppress(Exception):
+                lang = norm_lang(await db.get_ui_lang(admin_id))
+                markup = await app.keyboard(bot, SimpleNamespace(id=admin_id, username=None), lang)
+                try:
+                    await bot.send_message(admin_id, text[:4000], parse_mode=parse_mode, reply_markup=markup)
+                except TelegramBadRequest:
+                    await bot.send_message(admin_id, text[:4000], parse_mode=parse_mode)
+
+    report_task = asyncio.create_task(report_last_run(notify_with_app, updater), name="update-report")
     daily_task = (
         asyncio.create_task(daily_summary(db, notify_admins, settings.stats_daily_hour), name="daily-stats")
         if 0 <= settings.stats_daily_hour <= 23
@@ -1707,6 +1802,7 @@ async def _run(early_logs: list[str]) -> int:
         await dp.start_polling(bot)
     finally:
         logger.info("Shutting down bot and worker...")
+        await camera.stop()
         if daily_task is not None:
             daily_task.cancel()
         if links_task is not None:

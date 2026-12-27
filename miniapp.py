@@ -157,7 +157,7 @@ def page_with_data(page: str) -> str:
 
 @dataclass(frozen=True)
 class AppRequest:
-    action: str  # set | script | buy | invite | state
+    action: str  # set | script | buy | invite | state | camera
     preset: str | None = None
     fields: tuple[tuple[str, Any], ...] = ()
     ui_lang: str | None = None
@@ -177,7 +177,7 @@ def parse_app_data(raw: str | None) -> AppRequest | None:
     if not isinstance(data, dict):
         return None
     action = data.get("a")
-    if action in ("invite", "state"):
+    if action in ("invite", "state", "camera"):
         return AppRequest(action)
     if action == "buy":
         videos = data.get("n")
@@ -234,6 +234,9 @@ class MiniApp:
         # Set by the routers that own these: script_bot.py and retention.py.
         self.start_script: Callable[[Message, str], Awaitable[None]] | None = None
         self.send_invite: Callable[[Any, int, User], Awaitable[None]] | None = None
+        # bot.py: a video filmed in the app is here -> queue it. camera_bot.py: where the page sends it.
+        self.receive_video: Callable[[Any, int, Path, float], Awaitable[dict]] | None = None
+        self.upload_for: Callable[[int], dict | None] | None = None
         self._invoices: dict[tuple[str, int, int], str] = {}
         self._invoice_retry_at = 0.0
         get = fetch or _http_get
@@ -292,6 +295,9 @@ class MiniApp:
             data["sl"] = await db.get_script_lang(user.id) or AUTO
         if cfg.teleprompter.enabled and cfg.teleprompter.url:
             data["tp"] = 1
+            up = self.upload_for(user.id) if self.upload_for is not None else None
+            if up:
+                data["up"] = up
         if cfg.payments.enabled:
             links = await asyncio.gather(*(self._invoice_link(bot, p, lang) for p in cfg.payments.packs))
             data["pk"] = [[p.videos, p.stars, link] for p, link in zip(cfg.payments.packs, links)]
@@ -339,10 +345,24 @@ async def answer_with_app(app: MiniApp | None, message: Any, user: Any, lang: st
     if markup is not None:
         try:
             await message.answer(text, parse_mode="HTML", reply_markup=markup)
+            with contextlib.suppress(Exception):
+                await app.db.log_event(user.id, "app_btn")
             return
         except Exception:  # noqa: BLE001 - Telegram refused the button: the text goes without it
             logger.warning("Telegram refused the Mini App button; sending without it.", exc_info=True)
     await message.answer(text, parse_mode="HTML")
+
+
+async def introduce_app(app: MiniApp | None, message: Any, user: Any, lang: str) -> None:
+    """Once, for people who were here before the Mini App and never got its button: they come with
+    a video, not with /start. Never in the way of the video itself."""
+    if app is None or getattr(message.chat, "type", None) != "private":
+        return
+    try:
+        if await app.db.count_events(user.id, "app_btn", 0.0) == 0 and await app.available():
+            await answer_with_app(app, message, user, lang, t(lang, "app.intro"))
+    except Exception:  # noqa: BLE001
+        logger.debug("Could not introduce the Mini App.", exc_info=True)
 
 
 # --- Router ---------------------------------------------------------------------------------
@@ -420,6 +440,9 @@ def create_miniapp_router(*, app: MiniApp, menu: Any = None) -> Router:
                 await db.log_event(user.id, "pay_invoice", str(pack.videos))
         elif req.action == "invite" and app.send_invite is not None:
             await app.send_invite(message.bot, message.chat.id, user)
+        elif req.action == "camera":  # the page's address for videos was old
+            open_ = app.upload_for is not None and app.upload_for(user.id) is not None
+            await answer_with_app(app, message, user, lang, t(lang, "app.cam_fresh" if open_ else "app.cam_off"))
         else:  # "state": just a new button with today's numbers
             await answer_with_app(app, message, user, lang, t(
                 lang, "app.state", bonus=await db.get_bonus_videos(user.id), paid=await db.get_paid_videos(user.id)))

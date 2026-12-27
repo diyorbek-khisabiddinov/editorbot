@@ -12,7 +12,7 @@ function El(tag) {
       toggle(c, on) { on ? this._s.add(c) : this._s.delete(c); }, contains(c) { return this._s.has(c); } },
     appendChild(c) { this.children.push(c); return c; }, remove() {}, focus() {}, click() {},
     addEventListener(t, f) { this.listeners[t] = f; }, play() { return Promise.resolve(); }, pause() {},
-    removeAttribute() {}, scrollTop: 0, scrollHeight: 1000 };
+    removeAttribute() {}, setAttribute() {}, insertBefore() {}, blur() {}, scrollTop: 0, scrollHeight: 1000 };
   Object.defineProperty(e, "textContent", { get() { return this._text || this.children.map(c => c.textContent).join("\n"); },
     set(v) { this._text = String(v); this.children = []; } });
   return e;

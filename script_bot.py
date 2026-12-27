@@ -326,7 +326,7 @@ def create_script_router(
             return file_btn, None
         script = job.scripts[index]
         try:
-            url = await prompter.url_for(make_payload(script.body, lang, script.hooks))
+            url = await prompter.url_for(make_payload(script.body, lang, script.hooks), job.user_id)
         except Exception:  # noqa: BLE001 - the file always works
             logger.warning("Teleprompter address failed.", exc_info=True)
             url = None
@@ -664,7 +664,7 @@ def create_script_router(
         url = None
         if message.chat.type == "private":
             try:
-                url = await prompter.url_for(data)
+                url = await prompter.url_for(data, user.id)
             except Exception:  # noqa: BLE001 - the file always works
                 logger.warning("Teleprompter address failed.", exc_info=True)
         if url:

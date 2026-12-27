@@ -119,6 +119,11 @@ def webapp_url(base: str, data: Mapping, *, max_len: int = DEFAULT_MAX_URL) -> s
     return url if len(url) <= max_len else None
 
 
+def upload_part(info: Mapping) -> str:
+    """camera_bot.AppCamera.info_for() as the page reads it after "up="."""
+    return _b64u(json.dumps(info, separators=(",", ":")).encode("utf-8"))
+
+
 def standalone_html(data: Mapping, page_file: Path = PAGE_FILE, notice: str = "") -> bytes | None:
     """The page as one file with the text inside, for phones that can't open the Mini App.
 
@@ -217,18 +222,26 @@ class Teleprompter:
         self.page_file = page_file
         self.check = (PageCheck(settings.url, fetch, clock=clock, on_change=on_change)
                       if settings.url else None)
+        # camera_bot.AppCamera.info_for: where this user's filmed video can be sent for editing.
+        self.upload_for: Callable[[int], dict | None] | None = None
 
     @property
     def enabled(self) -> bool:
         return self.settings.enabled
 
-    async def url_for(self, data: Mapping) -> str | None:
+    async def url_for(self, data: Mapping, user_id: int | None = None) -> str | None:
         """The Mini App address, or None when the file should be used instead."""
         if not self.enabled or not self.settings.url:
             return None
         if self.settings.check and self.check is not None and not await self.check.live():
             return None
-        return webapp_url(self.settings.url, data, max_len=self.settings.max_url)
+        url = webapp_url(self.settings.url, data, max_len=self.settings.max_url)
+        info = self.upload_for(user_id) if url and user_id is not None and self.upload_for else None
+        if info:
+            both = f"{url}&up={upload_part(info)}"
+            if len(both) <= self.settings.max_url:
+                return both
+        return url
 
     def html(self, data: Mapping, notice: str = "") -> bytes | None:
         return standalone_html(data, self.page_file, notice)

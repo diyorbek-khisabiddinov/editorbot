@@ -16,6 +16,7 @@ from aiogram.types import FSInputFile
 
 from config import LOCAL_API_WORKDIR, Settings
 from db import Job, JobDatabase
+from app_upload import APP_VIDEO
 from downloader import find_kept
 from editor import CaptionPlan, VideoEditor
 from i18n import fmt_dur, has, norm_lang, summary, t
@@ -206,6 +207,8 @@ class JobWorker:
             # A video the bot downloaded from a link: already here, even over Telegram's 20 MB.
             await asyncio.to_thread(shutil.copyfile, kept, destination)
             return
+        if str(job.file_id).startswith(APP_VIDEO):
+            raise RuntimeError("this video from the Mini App was kept for 24 hours and is gone")
         # A local server downloads the whole file from Telegram before getFile answers, and a
         # big file on a slow network needs longer than the default 60 s for either step.
         wait = self.settings.transfer_timeout(job.file_size_bytes)

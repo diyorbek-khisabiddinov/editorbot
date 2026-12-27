@@ -455,7 +455,8 @@ def format_report(r: StatsReport, now: float | None = None) -> str:
                      f" · obunasiz so'radi {r.script_sub}")
     if r.app_uses:
         lines.append(f"• 📱 Mini App: sozlama {r.app_uses['set']} · ssenariy {r.app_uses['script']}"
-                     f" · paket {r.app_uses['buy']} · yangilash {r.app_uses['state']}")
+                     f" · paket {r.app_uses['buy']} · yangilash {r.app_uses['state']}"
+                     f" · ilovada olingan video {r.app_uses['video']}")
     if r.prompter_own or r.prompter_files:
         lines.append(f"• 📜 Teleprompter: o'z matni bilan {r.prompter_own} · fayl qilib {r.prompter_files}")
     lines.append(f"• Eslatmani o'chirgan: {r.notify_off} · botni bloklagan: {r.blocked}")

@@ -777,6 +777,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "cmd.version": ("Bot versiyasi", "Версия бота", "Бот нұсқасы", "Bot version"),
     "cmd.update": ("Botni yangilash", "Обновить бота", "Ботты жаңарту", "Update the bot"),
     "cmd.restart": ("Botni qayta ishga tushirish", "Перезапустить бота", "Ботты қайта іске қосу", "Restart the bot"),
+    "cmd.camera": ("Ilovadan video qabul qilish", "Приём видео из приложения", "Қосымшадан бейне қабылдау", "Videos from the app"),
     "cmd.setkey": ("Kalitlarni .env ga yozish", "Записать ключи в .env", "Кілттерді .env-ке жазу", "Set keys in .env"),
     # --- downloads from a link (downloader.py, link_bot.py) ---------------------
     "dl.working": (
@@ -1496,6 +1497,43 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Не удалось прочитать запрос из приложения. Откройте его снова и повторите.",
         "Қосымшадан келген сұрауды түсінбедім. Қосымшаны қайта ашып, тағы көріңіз.",
         "I couldn't read that request from the app. Open the app again and retry.",
+    ),
+    "app.intro": (
+        "📱 Endi ilova ham bor: uslub, sozlama, ssenariy va suflyorli kamera bitta joyda. Pastdagi «📱 Ilova» tugmasidan oching.",
+        "📱 Теперь есть приложение: стиль, настройки, сценарий и камера с суфлёром в одном месте. Откройте кнопкой «📱 Приложение» внизу.",
+        "📱 Енді қосымша да бар: стиль, баптау, сценарий және суфлёрлі камера бір жерде. Төмендегі «📱 Қосымша» батырмасымен ашыңыз.",
+        "📱 There is an app now: styles, settings, scripts and a camera with a teleprompter in one place. Open it with the “📱 App” button below.",
+    ),
+    "app.start_note": (
+        "📱 Hammasi ilovada ham bor: pastdagi «📱 Ilova» tugmasi",
+        "📱 Всё это есть и в приложении: кнопка «📱 Приложение» внизу",
+        "📱 Мұның бәрі қосымшада да бар: төмендегі «📱 Қосымша» батырмасы",
+        "📱 All of this is in the app too: the “📱 App” button below",
+    ),
+    "app.cam_fresh": (
+        "🔄 Tayyor. Ilovani pastdagi tugmadan oching, saqlangan video o'sha yerda, qayta yuboring.",
+        "🔄 Готово. Откройте приложение кнопкой внизу: сохранённое видео там, отправьте его снова.",
+        "🔄 Дайын. Қосымшаны төмендегі батырмадан ашыңыз: сақталған бейне сонда, қайта жіберіңіз.",
+        "🔄 Ready. Open the app with the button below: your saved video is there, send it again.",
+    ),
+    "app.cam_off": (
+        "Bot hozir ilovadan video qabul qila olmayapti. Video ilovada saqlangan, birozdan keyin qayta urinib ko'ring.",
+        "Бот сейчас не может принять видео из приложения. Оно сохранено там, попробуйте чуть позже.",
+        "Бот қазір қосымшадан бейне қабылдай алмай тұр. Ол сонда сақталған, сәл кейін қайта көріңіз.",
+        "The bot can't take videos from the app right now. Yours is saved there, try again a little later.",
+    ),
+    "app.cam_wait": (
+        "📹 Ilovada olgan videongiz shu yerda, 24 soat turadi. Tayyor bo'lsangiz, tugmani bosing.",
+        "📹 Видео из приложения у меня, храню его 24 часа. Когда будете готовы, нажмите кнопку.",
+        "📹 Қосымшада түсірген бейнеңіз менде, 24 сағат тұрады. Дайын болсаңыз, батырманы басыңыз.",
+        "📹 I have the video you filmed in the app and keep it for 24 hours. Press the button when you're ready.",
+    ),
+    "app.cam_go": ("▶️ Montajni boshlash", "▶️ Начать монтаж", "▶️ Монтажды бастау", "▶️ Start editing"),
+    "app.cam_gone": (
+        "Bu videoning saqlash muddati tugagan. Ilovada qayta oling yoki videoni chatga yuboring.",
+        "Срок хранения этого видео истёк. Снимите заново в приложении или пришлите видео в чат.",
+        "Бұл бейненің сақтау мерзімі бітті. Қосымшада қайта түсіріңіз немесе бейнені чатқа жіберіңіз.",
+        "This video was kept for 24 hours and is gone. Record again in the app or send the video to the chat.",
     ),
     "app.private": (
         "Ilova faqat bot bilan shaxsiy chatda ochiladi.",
