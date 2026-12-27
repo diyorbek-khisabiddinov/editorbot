@@ -1533,14 +1533,18 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "You set the speed and the text size.",
     ),
     "tp.file": (
-        "📜 Teleprompter. Faylni oching va brauzerni tanlang (Chrome yoki Safari): matn ekranda aylanib "
-        "turadi, kamerani yoqib video ham yozsa bo'ladi. Tayyor videoni menga yuboring.",
-        "📜 Суфлёр. Откройте файл в браузере (Chrome или Safari): текст прокручивается на экране, можно "
-        "включить камеру и записать видео. Готовое видео пришлите мне.",
-        "📜 Суфлёр. Файлды браузерде ашыңыз (Chrome не Safari): мәтін экранда жылжиды, камераны қосып "
-        "бейне де жазуға болады. Дайын бейнені маған жіберіңіз.",
-        "📜 Teleprompter. Open the file in a browser (Chrome or Safari): the words scroll on the screen, "
-        "and you can turn on the camera and record. Send me the finished video.",
+        "📜 Teleprompter fayli. Android'da faylni Chrome'da oching: matn aylanadi, kamerani yoqib video "
+        "ham yozsa bo'ladi. iPhone'da Telegram bu faylni faqat oddiy matn qilib ko'rsatadi, matn aylanmaydi. "
+        "Tayyor videoni menga yuboring.",
+        "📜 Файл суфлёра. На Android откройте его в Chrome: текст прокручивается, можно включить камеру и "
+        "записать видео. На iPhone Telegram показывает этот файл только как обычный текст, без прокрутки. "
+        "Готовое видео пришлите мне.",
+        "📜 Суфлёр файлы. Android-та файлды Chrome-да ашыңыз: мәтін жылжиды, камераны қосып бейне де жазуға "
+        "болады. iPhone-да Telegram бұл файлды тек қарапайым мәтін етіп көрсетеді, мәтін жылжымайды. "
+        "Дайын бейнені маған жіберіңіз.",
+        "📜 Teleprompter file. On Android, open it in Chrome: the text scrolls, and you can turn on the camera "
+        "and record. On iPhone, Telegram shows this file only as plain text, without scrolling. "
+        "Send me the finished video.",
     ),
     "tp.ask": (
         "📜 <b>Teleprompterda o'qiladigan matnni yuboring.</b>\n\n"
@@ -1566,6 +1570,12 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "📜 <b>Your teleprompter is ready.</b> Tap the button: the text scrolls, and you can change the "
         "speed and text size. Record the video and send it to me: I'll cut pauses and repeats and add "
         "subtitles.",
+    ),
+    "tp.file_nojs": (
+        "Bu oynada matn aylanmaydi. Android'da faylni Chrome'da oching. iPhone'da matnni shu yerdan o'qing.",
+        "В этом окне текст не прокручивается. На Android откройте файл в Chrome. На iPhone читайте текст здесь.",
+        "Бұл терезеде мәтін жылжымайды. Android-та файлды Chrome-да ашыңыз. iPhone-да мәтінді осы жерден оқыңыз.",
+        "The text doesn't scroll in this window. On Android, open the file in Chrome. On iPhone, read the text here.",
     ),
     "tp.off": (
         "Teleprompter hozircha o'chirilgan.",

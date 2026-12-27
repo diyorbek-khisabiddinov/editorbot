@@ -446,7 +446,7 @@ AI ishlatilmaydi, limit yo'q.
   Branch: `main`, papka `/docs` → Save. Sahifa `https://diyorbek-khisabiddinov.github.io/editorbot/teleprompter/`
   da ochiladi. BotFather'da hech narsa sozlash shart emas.
 - Bot sahifa ishlayotganini o'zi tekshiradi (30 daqiqada bir). Sahifa hali yo'q bo'lsa, guruhda yoki
-  matn juda uzun bo'lsa, tugma sahifani `.html` fayl qilib yuboradi (Chrome/Safari'da ochiladi).
+  matn juda uzun bo'lsa, tugma sahifani `.html` fayl qilib yuboradi: Android'da Chrome'da aylanadi, iPhone'da Telegram uni faqat oddiy matn qilib ko'rsatadi (aylanmaydi). iPhone uchun Pages yoqilgan bo'lishi kerak.
 - `.env`: `TELEPROMPTER=0` o'chiradi, `TELEPROMPTER_URL=https://...` boshqa manzildagi nusxani ishlatadi.
 - `/stats`: o'z matni bilan ochilgan va fayl qilib yuborilgan teleprompterlar soni.
 
