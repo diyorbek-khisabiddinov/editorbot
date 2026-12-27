@@ -215,6 +215,14 @@ class ReceiverTests(unittest.TestCase):
             up.prune()
             self.assertEqual(list(up.folder.iterdir()), [])
 
+            # Videos that are done do not stand in its way.
+            for i in range(MAX_OPEN_PER_USER):
+                await ask(up, "POST", "/up/new", start_body(1, f"done{i:05}"), who=who)
+                await ask(up, "PUT", f"/up/done{i:05}", b"x", who=who, at="0")
+                await ask(up, "POST", f"/up/done{i:05}/end", who=who)
+            self.assertEqual((await ask(up, "POST", "/up/new", start_body(0, "fourth01", ahead=True), who=who))[0], 200)
+            self.assertEqual((await ask(up, "POST", "/up/fourth01/off", who=who))[0], 200)
+
             # It never pushes out videos that wait to be sent on, and it is limited too.
             for i in range(MAX_OPEN_PER_USER):
                 await ask(up, "POST", "/up/new", start_body(10, f"video{i:04}"), who=who)

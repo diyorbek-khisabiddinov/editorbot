@@ -308,7 +308,8 @@ class AppUploads:
             if up.lock.locked():
                 raise Refused(429, "busy")
             self._drop(key)
-        mine = sorted((u.size > 0, u.at, k) for k, u in self.uploads.items() if k[0] == user_id and not u.lock.locked())
+        # Finished ones make room first, then those sent ahead, then what waits to be sent on.
+        mine = sorted((u.size > 0 and u.result is None, u.at, k) for k, u in self.uploads.items() if k[0] == user_id and not u.lock.locked())
         spare = mine[: max(0, len(mine) - MAX_OPEN_PER_USER + 1)]
         if ahead and any(waits for waits, _at, _key in spare):
             raise Refused(429, "busy")  # a video that waits to be sent on is worth more
