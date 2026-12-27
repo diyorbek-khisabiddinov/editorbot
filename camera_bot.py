@@ -92,6 +92,8 @@ class AppCamera:
     def _tell(self, address: str) -> None:
         if self.on_address is None:
             return
+        if self._told is not None:
+            self._told.cancel()  # only the newest address counts
         self._told = asyncio.ensure_future(self.on_address(address))
         self._told.add_done_callback(lambda task: task.cancelled() or (
             task.exception() and logger.warning("The menu button was not updated: %s", task.exception())))
@@ -117,6 +119,8 @@ class AppCamera:
             self._tell(self.settings.url)
 
     async def stop(self) -> None:
+        if self._told is not None:
+            self._told.cancel()
         with contextlib.suppress(Exception):
             if self.tunnel is not None:
                 await self.tunnel.stop()

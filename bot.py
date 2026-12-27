@@ -1749,9 +1749,17 @@ async def _run(early_logs: list[str]) -> int:
     async def menu_button(address: str) -> None:
         """The button left of the text field opens the app, always with the address of this moment.
         One call for everybody; people without the live side keep Telegram's list of commands."""
-        button = (MenuButtonWebApp(text="Editor", web_app=WebAppInfo(url=app.live_url(address)))
-                  if address and await app.available() else MenuButtonCommands())
-        await bot.set_chat_menu_button(menu_button=button)
+        if not address:
+            await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+            return
+        for _ in range(30):  # right after the PC starts the internet may not be there yet
+            if await app.available():
+                with contextlib.suppress(Exception):
+                    await bot.set_chat_menu_button(
+                        menu_button=MenuButtonWebApp(text="Editor", web_app=WebAppInfo(url=app.live_url(address))))
+                    return
+            await asyncio.sleep(60)
+        logger.warning("The menu button still opens the list of commands: the page or Telegram didn't answer.")
 
     camera.on_address = menu_button
     worker.keep_output = lambda: bool(camera.address)

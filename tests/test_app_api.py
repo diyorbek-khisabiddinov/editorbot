@@ -368,7 +368,8 @@ class AddressTests(unittest.TestCase):
             async def on_address(address: str) -> None:
                 told.append(address)
                 if address.endswith("bad"):
-                    raise RuntimeError("Telegram is down")  # must not reach the tunnel
+                    await asyncio.sleep(60)  # still trying when the next address comes: given up
+                    told.append("late")
 
             async def nothing(*a):  # type: ignore[no-untyped-def]
                 return {}
