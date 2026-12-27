@@ -33,6 +33,7 @@ from teleprompter import (
     decode_payload,
     encode_payload,
     make_payload,
+    page_alert,
     parse_teleprompter_settings,
     standalone_html,
     webapp_url,
@@ -154,6 +155,17 @@ class PayloadTests(unittest.TestCase):
         self.assertNotIn("<", block.group(1))
         self.assertEqual(json.loads(block.group(1)), data)
 
+    def test_html_file_reads_without_javascript(self) -> None:
+        """Telegram on iPhone previews an .html file without running scripts: the text must be in the page."""
+        data = make_payload("Birinchi qator <b>\nIkkinchi & oxirgi", "uz", ["Hook <1>", "Hook 2"])
+        html = (standalone_html(data, notice="Chrome'da oching") or b"").decode("utf-8")
+        self.assertIn('<html lang="uz" class="nojs">', html)
+        self.assertIn('document.documentElement.classList.remove("nojs")', html)
+        self.assertIn('<div id="text"><p class="hook">Hook &lt;1&gt;</p><p>Birinchi qator &lt;b&gt;</p>'
+                      '<p>Ikkinchi &amp; oxirgi</p></div>', html)
+        self.assertIn('<p id="nojs">Chrome\'da oching</p>', html)
+        self.assertIn("html.nojs #nojs { display: block; }", html)
+
     def test_missing_page(self) -> None:
         self.assertIsNone(standalone_html(make_payload("abc", "uz"), Path("/no/such/page.html")))
 
@@ -178,7 +190,7 @@ class PageFileTests(unittest.TestCase):
             self.assertEqual(keys[lang], keys["uz"], lang)
 
     def test_texts_in_all_languages(self) -> None:
-        for key in ("tp.btn", "tp.hint", "tp.file", "tp.ask", "tp.ready", "tp.off", "tp.no_page", "tp.start_note",
+        for key in ("tp.btn", "tp.hint", "tp.file", "tp.file_nojs", "tp.ask", "tp.ready", "tp.off", "tp.no_page", "tp.start_note",
                     "cmd.teleprompter"):
             self.assertEqual(len(_T[key]), len(LANGS), key)
             self.assertTrue(all(_T[key]), key)
@@ -215,6 +227,34 @@ class PageCheckTests(unittest.TestCase):
             self.assertTrue(await check.live())  # Pages switched on: the button comes back by itself
 
         run(go())
+
+    def test_admins_hear_when_the_page_goes_down_and_comes_back(self) -> None:
+        now = [0.0]
+        alerts: list[tuple[bool, str]] = []
+
+        async def on_change(live: bool, error: str) -> None:
+            alerts.append((live, error))
+
+        async def go() -> None:
+            down = PageCheck("https://tp.example/", fetcher([OSError("404"), OSError("404"), LIVE_PAGE]),
+                             clock=lambda: now[0], on_change=on_change)
+            self.assertFalse(await down.live())
+            now[0] += 301
+            self.assertFalse(await down.live())  # still down: no second alert
+            now[0] += 301
+            self.assertTrue(await down.live())
+            self.assertEqual([a[0] for a in alerts], [False, True])
+            self.assertIn("404", alerts[0][1])
+            alerts.clear()
+            up = PageCheck("https://tp.example/", fetcher([LIVE_PAGE]), on_change=on_change)
+            self.assertTrue(await up.live())
+            self.assertEqual(alerts, [])  # live from the start: nothing to say
+
+        run(go())
+
+    def test_alert_text_tells_how_to_switch_pages_on(self) -> None:
+        self.assertIn("Settings → Pages", page_alert(DEFAULT_URL, False, "ConnectError"))
+        self.assertIn(DEFAULT_URL, page_alert(DEFAULT_URL, True, ""))
 
     def test_slow_page_does_not_hold_the_user(self) -> None:
         async def slow(url: str) -> str:
@@ -298,6 +338,7 @@ class RouterTests(unittest.TestCase):
                 self.assertEqual(doc.filename, "teleprompter.html")
                 self.assertIn("Kafe ochishdan oldin buni bilasizmi?", doc.data.decode("utf-8"))
                 self.assertEqual(kw["caption"], t("uz", "tp.file"))
+                self.assertIn("Bu oynada matn aylanmaydi", doc.data.decode("utf-8"))  # readable without scripts
                 # Someone else's button sends nothing.
                 other = callback(bot, user(9), btn.callback_data, out)
                 await handler(router.callback_query, "on_button")(other)

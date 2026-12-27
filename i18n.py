@@ -1520,6 +1520,12 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "speed and text size. Record the video and send it to me: I'll cut pauses and repeats and add "
         "subtitles.",
     ),
+    "tp.file_nojs": (
+        "Bu oynada matn aylanmaydi. Teleprompter ishlashi uchun faylni Chrome yoki Safari'da oching.",
+        "В этом окне текст не прокручивается. Чтобы работал суфлёр, откройте файл в Chrome или Safari.",
+        "Бұл терезеде мәтін жылжымайды. Суфлёр жұмыс істеуі үшін файлды Chrome не Safari-де ашыңыз.",
+        "The text doesn't scroll in this window. Open the file in Chrome or Safari for the teleprompter.",
+    ),
     "tp.off": (
         "Teleprompter hozircha o'chirilgan.",
         "Суфлёр сейчас отключён.",

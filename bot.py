@@ -100,7 +100,7 @@ from retention import (
 from updater import EXIT_RESTART, Updater, is_supervised
 from setkey_bot import create_setkey_router
 from script_bot import create_script_router
-from teleprompter import Teleprompter
+from teleprompter import Teleprompter, page_alert
 from payments import BUY_PREFIX, PaymentSettings, create_payments_router, limit_hint, pack_button_text
 
 logger = logging.getLogger(__name__)
@@ -1633,7 +1633,10 @@ async def _run(early_logs: list[str]) -> int:
     )
     # After the main router (commands, videos, subtitle fixes), before links: right after /script
     # the next text or voice message is the topic.
-    prompter = Teleprompter(settings.teleprompter)
+    async def prompter_alert(live: bool, error: str) -> None:
+        await notify_admins(page_alert(settings.teleprompter.url, live, error))
+
+    prompter = Teleprompter(settings.teleprompter, on_change=prompter_alert)
     dp.include_router(
         create_script_router(
             db=db, ai=ai, ss=settings.scripts, admin_ids=settings.admin_ids, is_unlimited=settings.is_unlimited,
