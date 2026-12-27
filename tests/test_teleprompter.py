@@ -368,7 +368,9 @@ class RouterTests(unittest.TestCase):
                 msg = message(bot, user())
                 await handler(router.message, "cmd_script")(msg, CommandObject(command="script", args="kafe ochish"))
                 self.assertIsNone(tp_button(bot.sent[0]))
-                self.assertEqual(len(bot.sent[0].kw["reply_markup"].inline_keyboard), 1)
+                rows = bot.sent[0].kw["reply_markup"].inline_keyboard
+                self.assertEqual(len(rows), 2)  # versions + other languages, no teleprompter row
+                self.assertTrue(all(b.web_app is None for row in rows for b in row))
                 ask = message(bot, user())
                 await handler(router.message, "cmd_teleprompter")(ask, CommandObject(command="teleprompter"))
                 self.assertEqual(ask.replies[0][0], t("uz", "tp.off"))

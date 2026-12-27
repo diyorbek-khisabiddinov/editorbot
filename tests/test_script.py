@@ -51,17 +51,25 @@ def good_answer(**over):  # type: ignore[no-untyped-def]
 
 
 class FakeAI:
-    def __init__(self, answers: list | None = None, *, enabled: bool = True, transcript: str | None = None) -> None:
+    def __init__(self, answers: list | None = None, *, enabled: bool = True, transcript: str | None = None,
+                 listen: dict | None = None) -> None:
         self.answers = list(answers or [])
         self.calls: list[tuple[str, str, str]] = []
         self._enabled = enabled
         self.transcript = transcript
+        self.listen = listen  # the audio model's answer for a voice topic; None = no audio model
         self.heard: list[tuple[bytes, str]] = []
+        self.listened: list[tuple[bytes, str]] = []
 
     def enabled(self, job: str) -> bool:
+        if job == "listen":
+            return self._enabled and self.listen is not None
         return self._enabled and (job != "transcribe" or self.transcript is not None)
 
     async def chat_json(self, job, system, user, *, max_tokens=1024, task_name=None, audio=None):  # type: ignore[no-untyped-def]
+        if job == "listen":
+            self.listened.append(audio)
+            return self.listen
         self.calls.append((job, system, user))
         if not self.answers:
             return None
@@ -252,10 +260,14 @@ class RouterTests(unittest.TestCase):
         await db.connect()
         return db
 
-    def _router(self, db, ai, *, per_day=3, admins=None, unlimited=None, sub=None, clock=time.time):  # type: ignore[no-untyped-def]
+    def _router(self, db, ai, *, per_day=3, admins=None, unlimited=None, sub=None, clock=time.time,  # type: ignore[no-untyped-def]
+                convert=None):
+        async def fake_wav(data: bytes) -> bytes:
+            return b"RIFF-wav:" + data
+
         return create_script_router(
             db=db, ai=ai, ss=ScriptSettings(per_day=per_day), admin_ids=admins or set(),
-            is_unlimited=unlimited, subscription=sub, clock=clock,
+            is_unlimited=unlimited, subscription=sub, clock=clock, convert_audio=convert or fake_wav,
         )
 
     def test_topic_in_command_writes_a_script(self) -> None:
@@ -290,7 +302,10 @@ class RouterTests(unittest.TestCase):
                 router = self._router(db, ai)
                 ask = message(bot, user())
                 await handler(router.message, "cmd_script")(ask, CommandObject(command="script"))
-                self.assertIn("mavzusini", ask.replies[0][0])
+                question = bot.sent.pop(0)
+                self.assertIn("mavzusini", question.text)
+                self.assertIn("scr:s:auto", buttons(question))  # the script language can be picked here
+                self.assertEqual(len([b for b in buttons(question) if b.startswith("scr:s:")]), 5)
                 waiting = router.message.handlers[1].filters[0].callback
                 topic = message(bot, user(), text="Qishki kurtkalar do'konimda")
                 self.assertTrue(waiting(topic))
@@ -446,9 +461,10 @@ class RouterTests(unittest.TestCase):
                 await handler(router.message, "cmd_script")(message(bot, user()), CommandObject(command="script"))
                 voice = message(bot, user(), voice=SimpleNamespace(file_id="v1", duration=8))
                 await handler(router.message, "topic_voice")(voice)
-                self.assertEqual(ai.heard, [(b"OggS-fake", "voice.ogg")])
+                self.assertEqual(ai.heard, [(b"RIFF-wav:OggS-fake", "voice.wav")])  # WAV, not Opus-as-WAV
                 self.assertIn("Как выбрать первый автомобиль", ai.calls[0][2])
-                self.assertIn("🎙", bot.sent[0].first)
+                self.assertIn("🎙", bot.sent[1].first)
+                self.assertIn("Как выбрать первый автомобиль", bot.sent[1].text)  # still shown with the script
                 rows = await db.fetch_all("SELECT detail FROM events WHERE kind = 'script';")
                 self.assertEqual(rows[0]["detail"], "new:ru")
 
@@ -503,6 +519,7 @@ class RouterTests(unittest.TestCase):
                 new = callback(bot, user(), "scr:n")
                 await handler(router.callback_query, "on_button")(new)
                 self.assertIn("mavzusini", bot.sent[-1].text)
+                self.assertIn("scr:s:ru", buttons(bot.sent[-1]))
             finally:
                 await db.close()
 
@@ -537,6 +554,125 @@ class RouterTests(unittest.TestCase):
 
         run(go())
 
+    def test_voice_heard_by_audio_model_first(self) -> None:
+        async def go() -> None:
+            db = await self._db()
+            try:
+                ai = FakeAI([good_answer()], transcript="garbled whisper text",
+                            listen={"text": "  Kafe ochishda  joy tanlash ", "lang": "uz"})
+                bot = FakeBot()
+                router = self._router(db, ai)
+                await handler(router.message, "cmd_script")(message(bot, user(lang="ru")), CommandObject(command="script"))
+                await handler(router.message, "topic_voice")(message(bot, user(lang="ru"),
+                                                                     voice=SimpleNamespace(file_id="v1", duration=6)))
+                self.assertEqual(ai.listened, [(b"RIFF-wav:OggS-fake", "wav")])
+                self.assertEqual(ai.heard, [])  # speech-to-text was not needed
+                self.assertIn("TOPIC:\nKafe ochishda joy tanlash", ai.calls[0][2])
+                self.assertIn("Uzbek", ai.calls[0][1])  # too short to tell: the language it was said in
+                self.assertIn("Kafe ochishda joy tanlash", bot.sent[-1].text)
+                kinds = [r["detail"] for r in await db.fetch_all("SELECT detail FROM events WHERE kind = 'script_voice';")]
+                self.assertEqual(kinds, ["listen"])
+            finally:
+                await db.close()
+
+        run(go())
+
+    def test_voice_falls_back_to_speech_to_text(self) -> None:
+        async def go() -> None:
+            db = await self._db()
+            try:
+                ai = FakeAI([good_answer()], transcript="Ремонт квартиры", listen={"text": ""})
+                bot = FakeBot()
+
+                async def no_ffmpeg(data: bytes) -> None:
+                    return None
+
+                router = self._router(db, ai, convert=no_ffmpeg)
+                await handler(router.message, "cmd_script")(message(bot, user()), CommandObject(command="script"))
+                await handler(router.message, "topic_voice")(message(bot, user(), voice=SimpleNamespace(file_id="v1", duration=6)))
+                self.assertEqual(ai.listened, [])  # no WAV: the audio model is skipped
+                self.assertEqual(ai.heard, [(b"OggS-fake", "voice.ogg")])
+                self.assertIn("Ремонт квартиры", ai.calls[0][2])
+            finally:
+                await db.close()
+
+        run(go())
+
+    def test_language_asked_in_topic(self) -> None:
+        async def go() -> None:
+            db = await self._db()
+            try:
+                ai, bot = FakeAI([good_answer(lang="ru", hooks=["Хотите кафе?", "Кафе закрываются", "Ошибка"],
+                                              script="Многие выбирают место по цене аренды. " * 4)]), FakeBot()
+                router = self._router(db, ai)
+                await handler(router.message, "cmd_script")(
+                    message(bot, user()), CommandObject(command="script", args="Kafe ochish xatolari, ruscha yozing"))
+                job, system, user_text = ai.calls[0]
+                self.assertIn("write EVERYTHING", system)
+                self.assertIn("Russian", system)
+                self.assertEqual(user_text, "TOPIC:\nKafe ochish xatolari")  # the request is not part of the topic
+                self.assertIn("🇷🇺", bot.sent[-1].text)
+                self.assertEqual(await db.get_script_lang(5), None)  # one topic only: nothing saved
+                langs = [b for b in buttons(bot.sent[-1]) if b.startswith("scr:l:")]
+                self.assertEqual(sorted(b.rsplit(":", 1)[1] for b in langs), ["en", "kk", "uz"])
+            finally:
+                await db.close()
+
+        run(go())
+
+    def test_picked_language_is_kept_and_switch_button(self) -> None:
+        async def go() -> None:
+            db = await self._db()
+            try:
+                kk = good_answer(lang="kk", hooks=["Кафе ашқыңыз келе ме?", "Кафелер жабылады", "Қате"],
+                                 script="Көпшілік орынды жалға беру бағасына қарап таңдайды. " * 4)
+                ai, bot = FakeAI([kk, good_answer()]), FakeBot()
+                router = self._router(db, ai)
+                press = handler(router.callback_query, "on_button")
+                await handler(router.message, "cmd_script")(message(bot, user()), CommandObject(command="script"))
+                question = bot.sent[0]
+                pick = callback(bot, user(), "scr:s:kk", question)
+                await press(pick)
+                self.assertEqual(await db.get_script_lang(5), "kk")
+                self.assertIn("Qozoqcha", pick.alerts[0][0])
+                self.assertIn("✓ 🇰🇿 Qozoqcha", [b.text for row in question.kw["reply_markup"].inline_keyboard for b in row])
+                await handler(router.message, "topic_text")(message(bot, user(), text="Kafe ochishdagi xatolar"))
+                self.assertIn("Kazakh", ai.calls[0][1])
+                out = bot.sent[-1]
+                self.assertIn("🇰🇿", out.text)
+                to_uz = [b for b in buttons(out) if b.endswith(":uz") and b.startswith("scr:l:")][0]
+                await press(callback(bot, user(), to_uz, out))
+                self.assertIn("Uzbek", ai.calls[1][1])
+                self.assertNotIn("VARIANT", ai.calls[1][2])  # the same angle, another language
+                self.assertEqual(await db.get_script_lang(5), "uz")  # the newest pick is kept
+                self.assertIn("Kafe ochishdan", bot.sent[-1].text)
+                await press(callback(bot, user(), "scr:s:auto", question))
+                self.assertIsNone(await db.get_script_lang(5))
+                await press(callback(bot, user(), "scr:s:xx", question))  # not a language: ignored
+                self.assertIsNone(await db.get_script_lang(5))
+            finally:
+                await db.close()
+
+        run(go())
+
+    def test_wrong_language_is_asked_again(self) -> None:
+        async def go() -> None:
+            db = await self._db()
+            try:
+                ru = good_answer(lang="ru", hooks=["Хотите кафе?", "Кафе закрываются", "Ошибка"],
+                                 script="Многие выбирают место по цене аренды. " * 4)
+                ai = FakeAI([good_answer(), ru])  # asked for Russian, got Uzbek first
+                script = await write_script(ai, "kafe ochish", lang="uz", target="ru")  # type: ignore[arg-type]
+                self.assertIsNotNone(script)
+                self.assertIn("wrong language", ai.calls[1][2])
+                self.assertIn("Многие", script.body)  # type: ignore[union-attr]
+                ai = FakeAI([good_answer(), good_answer()])  # wrong twice: nothing shown
+                self.assertIsNone(await write_script(ai, "kafe ochish", lang="uz", target="ru"))  # type: ignore[arg-type]
+            finally:
+                await db.close()
+
+        run(go())
+
     def test_stats_show_scripts(self) -> None:
         async def go() -> None:
             db = await self._db()
@@ -556,3 +692,43 @@ class RouterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LanguageRequestTests(unittest.TestCase):
+    def test_requests_are_found_and_removed(self) -> None:
+        from script_bot import split_language_request as split
+        self.assertEqual(split("Kafe ochish haqida, ruscha yozing"), ("ru", "Kafe ochish haqida"))
+        self.assertEqual(split("Напиши на казахском про кофейню"), ("kk", "про кофейню"))
+        self.assertEqual(split("Coffee shop tips in English"), ("en", "Coffee shop tips"))
+        self.assertEqual(split("Ruscha: kafe ochish"), ("ru", "kafe ochish"))
+        self.assertEqual(split("Қазақша жаз: кофе дүкені"), ("kk", "кофе дүкені"))
+        self.assertEqual(split("Kafe ochish, inglizcha bo'lsin"), ("en", "Kafe ochish"))
+        self.assertEqual(split("Сделай по-русски про ремонт"), ("ru", "про ремонт"))
+        self.assertEqual(split("Do'konim haqida o'zbekcha yozib ber"), ("uz", "Do'konim haqida"))
+
+    def test_language_words_in_a_topic_stay(self) -> None:
+        from script_bot import split_language_request as split
+        for topic in ("ruscha so'zlarni o'rganish usullari", "Rus tilini qanday o'rganish",
+                      "How to learn English fast", "Как выучить английский", "Kafe ochish"):
+            self.assertEqual(split(topic), (None, topic))
+
+
+class WavTests(unittest.TestCase):
+    def test_ffmpeg_turns_opus_into_wav(self) -> None:
+        import shutil
+        import subprocess
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("no ffmpeg")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "v.ogg"
+            made = subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+                                   "-c:a", "libopus", str(src)], capture_output=True)
+            if made.returncode != 0:
+                self.skipTest("this FFmpeg has no Opus encoder")
+            data = src.read_bytes()
+        wav = run(script_bot.to_wav(data, ffmpeg))
+        assert wav is not None
+        self.assertEqual(wav[:4], b"RIFF")
+        self.assertIn(b"WAVE", wav[:16])
+        self.assertIsNone(run(script_bot.to_wav(b"not audio at all" * 100, ffmpeg)))

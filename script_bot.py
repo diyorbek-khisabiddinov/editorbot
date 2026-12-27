@@ -18,11 +18,13 @@ does the same for any text the user sends (free, no limit, no AI).
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import html
 import io
 import logging
 import math
+import re
 import secrets
 import time
 from collections.abc import Mapping
@@ -43,9 +45,9 @@ from aiogram.types import (
 )
 
 from ai_router import AiRouter
-from ai_tasks import Script, write_script
+from ai_tasks import Script, hear_topic, write_script
 from db import JobDatabase, local_day_start
-from i18n import guess_lang, norm_lang, t
+from i18n import LANGS, guess_lang, norm_lang, t
 from subscription import SubscriptionChecker
 from teleprompter import Teleprompter, make_payload
 
@@ -54,6 +56,10 @@ logger = logging.getLogger(__name__)
 PREFIX = "scr:"
 AGAIN, NEW, GO = "a", "n", "g"  # scr:a:<token> another version, scr:n new topic, scr:g:<token> after subscribing
 PROMPT = "p"  # scr:p:<token>:<version> the teleprompter as an .html file
+SET_LANG = "s"  # scr:s:<uz|ru|kk|en|auto> the script language picked under the /script question
+IN_LANG = "l"  # scr:l:<token>:<code> the same topic again in another language
+AUTO = "auto"
+FLAGS = {"uz": "🇺🇿", "ru": "🇷🇺", "kk": "🇰🇿", "en": "🇬🇧"}
 ASK_TTL_SEC = 15 * 60  # after /script, the next text or voice is the topic for this long
 TOPIC_TTL_SEC = 2 * 86400  # "Another version" works this long (and until a restart)
 MIN_TOPIC_CHARS = 4
@@ -86,11 +92,81 @@ class ScriptJob:
     user_id: int
     chat_id: int
     topic: str
-    lang: str
+    lang: str  # the bot language: labels, and the script language when the topic can't tell
+    target: str | None = None  # the language picked or asked for; None = the topic's own language
+    heard: str | None = None  # a voice topic as it was understood, shown so the user can correct it
     hooks: list[str] = field(default_factory=list)  # every hook shown so far, so a new version differs
     versions: int = 0
     scripts: list[Script] = field(default_factory=list)  # every version, for its teleprompter button
     created: float = field(default_factory=time.monotonic)
+
+
+# "Write it in Russian" inside a topic, in the four languages people write to the bot in.
+_LANG_WORDS: dict[str, tuple[str, ...]] = {
+    "uz": (r"o[ʻ'‘’`]?zbek(?:cha| tilida| tilda)", r"uzbek(?:cha| tilida)", r"на узбекском(?: языке)?",
+           r"по[- ]узбекски", r"өзбекше", r"өзбек тілінде", r"in uzbek"),
+    "ru": (r"ruscha", r"rus tilida", r"rus tilda", r"на русском(?: языке)?", r"по[- ]русски", r"орысша",
+           r"орыс тілінде", r"in russian"),
+    "kk": (r"qozoqcha", r"qozoq tilida", r"qazaqsha", r"kazakhcha", r"на казахском(?: языке)?", r"по[- ]казахски",
+           r"қазақша", r"қазақ тілінде", r"in kazakh"),
+    "en": (r"inglizcha", r"ingliz tilida", r"на английском(?: языке)?", r"по[- ]английски", r"ағылшынша",
+           r"ағылшын тілінде", r"in english"),
+}
+_ASK_VERBS = (r"(?:yoz\w*|qil\w*|bo['ʻ‘’`]?lsin|kerak|tayyorla\w*|напиши\w*|написать|сделай\w*|нужно|надо|"
+              r"жаз\w*|жаса\w*|керек|write|make|please)(?:\s+(?:ber\w*|беріңіз|бер|please))?")
+_EDGE = r"[\s,.;:!?()\-–—«»\"']*"
+
+
+def split_language_request(topic: str) -> tuple[str | None, str]:
+    """(language asked for, topic without that request). A language name counts only when it is
+    asked for ("ruscha yozing", "напиши на казахском"), opens the topic with a colon or dash
+    ("Ruscha: ...") or ends it ("..., in English"), so "ruscha so'zlarni o'rganish" stays a topic."""
+    text = " ".join(topic.split())
+    for code, words in _LANG_WORDS.items():
+        for word in words:
+            w = rf"(?<!\w){word}(?!\w)"
+            for pattern in (
+                rf"(?:{_ASK_VERBS})\s+{w}",  # напиши на русском, write in english
+                rf"{w}\s+(?:{_ASK_VERBS})(?!\w)",  # ruscha yozing, қазақша жаз
+                rf"^{_EDGE}{w}\s*[:,;\-–—]+\s*",  # Ruscha: ...  (not "Ruscha so'zlar...")
+                rf"{_EDGE}{w}{_EDGE}$",  # ..., in English
+            ):
+                m = re.search(pattern, text, flags=re.IGNORECASE)
+                if m:
+                    rest = (text[: m.start()] + " " + text[m.end():]).strip(" ,.;:-–—")
+                    return code, " ".join(rest.split())
+    return None, text
+
+
+def lang_label(code: str, ui: str) -> str:
+    return f"{FLAGS.get(code, '🌐')} {t(ui, f'scr.lang.{code}')}"
+
+
+def language_keyboard(current: str | None, ui: str) -> InlineKeyboardMarkup:
+    """Under the /script question: which language the next scripts are written in."""
+    def btn(code: str) -> InlineKeyboardButton:
+        mark = "✓ " if (current or AUTO) == code else ""
+        text = mark + (t(ui, "scr.lang.auto") if code == AUTO else lang_label(code, ui))
+        return InlineKeyboardButton(text=text, callback_data=f"{PREFIX}{SET_LANG}:{code}")
+    return InlineKeyboardMarkup(inline_keyboard=[[btn(AUTO)], [btn(c) for c in LANGS[:2]], [btn(c) for c in LANGS[2:]]])
+
+
+async def to_wav(data: bytes, ffmpeg_bin: str = "ffmpeg") -> bytes | None:
+    """Telegram voice (Opus/OGG) or audio as 16 kHz mono WAV; None if FFmpeg can't."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg_bin, "-hide_banner", "-v", "error", "-i", "pipe:0", "-vn", "-ac", "1", "-ar", "16000",
+            "-f", "wav", "pipe:1",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await asyncio.wait_for(proc.communicate(data), timeout=60)
+    except Exception:  # noqa: BLE001 - the original file goes to speech-to-text instead
+        logger.warning("FFmpeg could not convert a voice topic.", exc_info=True)
+        return None
+    if proc.returncode != 0 or len(out) < 1000:
+        logger.warning("FFmpeg could not convert a voice topic: %s", err.decode("utf-8", "replace")[:200])
+        return None
+    return out
 
 
 def utc_label(offset: float) -> str:
@@ -99,10 +175,14 @@ def utc_label(offset: float) -> str:
     return f"UTC{sign}{int(hours)}" + (f":{round(rest * 60):02d}" if rest else "")
 
 
-def render_script(script: Script, lang: str, *, left: int | None = None, teleprompter: bool = False) -> str:
+def render_script(script: Script, lang: str, *, left: int | None = None, teleprompter: bool = False,
+                  heard: str | None = None) -> str:
     """The answer as Telegram HTML. The script and the post text are <pre> blocks (a Copy button)."""
     esc = lambda s: html.escape(s, quote=False)  # noqa: E731
-    parts = [t(lang, "scr.title", sec=script.seconds)]
+    parts = [t(lang, "scr.title", sec=script.seconds, language=lang_label(script.lang, lang))]
+    if heard:
+        short = heard if len(heard) <= 300 else heard[:297] + "..."
+        parts.append(t(lang, "scr.heard_fix", topic=esc(short)))
     hooks = "\n".join(f"{i}. {esc(h)}" for i, h in enumerate(script.hooks, 1))
     parts.append(t(lang, "scr.hooks") + "\n" + hooks)
     parts.append(t(lang, "scr.body") + "\n<pre>" + esc(script.body) + "</pre>")
@@ -117,11 +197,18 @@ def render_script(script: Script, lang: str, *, left: int | None = None, telepro
     return "\n\n".join(parts)
 
 
-def result_keyboard(token: str, lang: str, prompter: InlineKeyboardButton | None = None) -> InlineKeyboardMarkup:
+def result_keyboard(token: str, lang: str, prompter: InlineKeyboardButton | None = None,
+                    written: str | None = None) -> InlineKeyboardMarkup:
     rows = [[
         InlineKeyboardButton(text=t(lang, "scr.btn_again"), callback_data=f"{PREFIX}{AGAIN}:{token}"),
         InlineKeyboardButton(text=t(lang, "scr.btn_new"), callback_data=f"{PREFIX}{NEW}"),
     ]]
+    if written:
+        # The same topic in another language, one tap (a new version: it counts like one).
+        rows.append([
+            InlineKeyboardButton(text=lang_label(code, lang), callback_data=f"{PREFIX}{IN_LANG}:{token}:{code}")
+            for code in LANGS if code != written
+        ])
     if prompter is not None:
         rows.append([prompter])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -165,6 +252,8 @@ def create_script_router(
     bot_api_files_dir: Path | None = None,
     clock: Any = time.time,
     prompter: Teleprompter | None = None,
+    ffmpeg_bin: str = "ffmpeg",
+    convert_audio: Any = None,  # async (bytes) -> bytes | None: tests replace the FFmpeg step
 ) -> Router:
     router = Router()
     asking: dict[int, float] = {}  # user id -> monotonic time /script asked for a topic
@@ -261,7 +350,9 @@ def create_script_router(
             return text, None
         return None
 
-    async def _write(bot: Any, user: User, token: str, *, edit: Message | None = None, note: str = "") -> None:
+    async def _write(bot: Any, user: User, token: str, *, edit: Message | None = None, note: str = "",
+                     fresh: bool = False) -> None:
+        """Write the next version. `fresh` = another language: same angle, no "avoid these hooks"."""
         job = jobs.get(token)
         lang = await _lang(user)
         if job is None or job.user_id != user.id:
@@ -292,7 +383,8 @@ def create_script_router(
                 await bot.send_chat_action(job.chat_id, "typing")
             started = time.monotonic()
             try:
-                script = await write_script(ai, job.topic, lang=job.lang, avoid=job.hooks, variant=job.versions)
+                script = await write_script(ai, job.topic, lang=job.lang, target=job.target,
+                                            avoid=None if fresh else job.hooks, variant=job.versions)
             except Exception:  # noqa: BLE001 - a broken answer must not kill the handler
                 logger.warning("Script writing failed.", exc_info=True)
                 script = None
@@ -310,27 +402,33 @@ def create_script_router(
                 used = await db.count_events(user.id, "script", local_day_start(clock(), ss.utc_offset))
                 left = max(0, ss.per_day - used)
             shown, file_btn = await _prompter_buttons(job, token, len(job.scripts) - 1, lang)
-            await _send(bot, job.chat_id, render_script(script, lang, left=left, teleprompter=shown is not None),
-                        edit=placeholder, markup=result_keyboard(token, lang, shown),
-                        fallback=result_keyboard(token, lang, file_btn) if file_btn is not None else None)
+            text = render_script(script, lang, left=left, teleprompter=shown is not None, heard=job.heard)
+            await _send(bot, job.chat_id, text, edit=placeholder, markup=result_keyboard(token, lang, shown, script.lang),
+                        fallback=result_keyboard(token, lang, file_btn, script.lang) if file_btn is not None else None)
         finally:
             busy.discard(user.id)
 
-    async def _start(message: Message, topic: str, *, note: str = "") -> None:
+    async def _start(message: Message, topic: str, *, note: str = "", heard: str | None = None,
+                     spoken: str | None = None) -> None:
+        """`heard` = a voice topic as understood; `spoken` = the language it was said in."""
         user = message.from_user
         assert user is not None
         lang = await _lang(user)
         asking.pop(user.id, None)
         prompting.pop(user.id, None)
-        topic = " ".join(topic.split())
+        # Which language: one asked for in the topic ("ruscha yozing"), else the one picked with
+        # the buttons, else the topic's own (the model sees it; a voice topic's spoken language
+        # or the bot language when the topic is too short to tell).
+        asked, topic = split_language_request(topic)
         if len(topic) < MIN_TOPIC_CHARS:
             asking[user.id] = time.monotonic()
             await message.answer(t(lang, "scr.short"))
             return
+        target = asked or await db.get_script_lang(user.id)
         _prune()
         token = secrets.token_urlsafe(6)
-        # The topic's own language wins (the model decides); the bot language when it can't tell.
-        jobs[token] = ScriptJob(user_id=user.id, chat_id=message.chat.id, topic=topic, lang=lang)
+        jobs[token] = ScriptJob(user_id=user.id, chat_id=message.chat.id, topic=topic, lang=spoken or lang,
+                                target=target if target in LANGS else None, heard=heard)
         await _write(message.bot, user, token, note=note)
 
     @router.message(Command("script", "ssenariy", "scenario", "hook", "hooks"))
@@ -349,7 +447,12 @@ def create_script_router(
         _prune()
         prompting.pop(user.id, None)
         asking[user.id] = time.monotonic()
-        await message.answer(t(lang, "scr.ask"), parse_mode="HTML")
+        await _ask(message.bot, message.chat.id, user.id, lang)
+
+    async def _ask(bot: Any, chat_id: int, user_id: int, lang: str) -> None:
+        current = await db.get_script_lang(user_id)
+        await bot.send_message(chat_id, t(lang, "scr.ask"), parse_mode="HTML",
+                               reply_markup=language_keyboard(current, lang))
 
     @router.message(_waiting, F.text, ~F.text.startswith("/"))
     async def topic_text(message: Message) -> None:
@@ -369,30 +472,58 @@ def create_script_router(
         if (getattr(media, "duration", 0) or 0) > MAX_VOICE_SEC:
             await message.answer(t(lang, "scr.voice_long", max=MAX_VOICE_SEC))
             return
-        text = await _transcribe(message, media, lang)
+        with contextlib.suppress(Exception):
+            await message.bot.send_chat_action(message.chat.id, "typing")  # type: ignore[union-attr]
+        text, spoken, how = await _understand(message, media)
         if not text:
             await _log(user.id, "script_fail", "voice")
             await message.answer(t(lang, "scr.voice_fail"))
             return
+        await _log(user.id, "script_voice", how)
         short = text if len(text) <= 300 else text[:297] + "..."
-        await _start(message, text, note=t(lang, "scr.heard", topic=html.escape(short, quote=False)))
+        await _start(message, text, note=t(lang, "scr.heard", topic=html.escape(short, quote=False)),
+                     heard=text, spoken=spoken)
 
-    async def _transcribe(message: Message, media: Any, lang: str) -> str:
-        if not ai.enabled("transcribe"):
-            return ""
+    async def _understand(message: Message, media: Any) -> tuple[str, str | None, str]:
+        """(what was said, spoken language, which service heard it) for a voice topic.
+
+        Telegram sends Opus in an .ogg file. It is turned into 16 kHz mono WAV first, the format
+        the speech services get from videos. An audio model (Gemini, "listen" chain) hears it
+        first: on a few seconds of Uzbek or Kazakh it is far better than speech-to-text, which
+        guesses the language from those seconds. Speech-to-text is the fallback.
+        """
         try:
-            data = await _download(message, media.file_id)
-            payload = await ai.transcribe(data, "voice.ogg" if message.voice else "audio.mp3",
-                                          language=None, prompt=None)
+            raw = await _download(message, media.file_id)
         except Exception:  # noqa: BLE001 - say we didn't understand; the user can type it
+            logger.warning("Could not download a voice topic.", exc_info=True)
+            return "", None, ""
+        wav = await (convert_audio or _to_wav)(raw)
+        if wav:
+            try:
+                heard = await hear_topic(ai, wav, "wav")
+            except Exception:  # noqa: BLE001 - speech-to-text is next
+                logger.warning("Audio model could not hear a voice topic.", exc_info=True)
+                heard = None
+            if heard and heard[0]:
+                return heard[0], heard[1], "listen"
+        if not ai.enabled("transcribe"):
+            return "", None, ""
+        audio, name = (wav, "voice.wav") if wav else (raw, "voice.ogg" if message.voice else "audio.mp3")
+        try:
+            payload = await ai.transcribe(audio, name, language=None, prompt=None)
+        except Exception:  # noqa: BLE001
             logger.warning("Could not transcribe a voice topic.", exc_info=True)
-            return ""
+            return "", None, ""
         if not payload:
-            return ""
+            return "", None, ""
         text = str(payload.get("text") or "").strip()
         if not text:
             text = " ".join(str(s.get("text") or "").strip() for s in payload.get("segments") or []).strip()
-        return " ".join(text.split())
+        spoken = payload.get("language")
+        return " ".join(text.split()), (spoken if spoken in LANGS else None), "stt"
+
+    async def _to_wav(data: bytes) -> bytes | None:
+        return await to_wav(data, ffmpeg_bin)
 
     async def _download(message: Message, file_id: str) -> bytes:
         bot = message.bot
@@ -420,7 +551,22 @@ def create_script_router(
             await callback.answer()
             _prune()
             asking[user.id] = time.monotonic()
-            await callback.bot.send_message(user.id, t(lang, "scr.ask"), parse_mode="HTML")  # type: ignore[union-attr]
+            await _ask(callback.bot, user.id, user.id, lang)
+            return
+        if action == SET_LANG:
+            code = parts[2] if len(parts) > 2 else ""
+            if code not in (*LANGS, AUTO):
+                await callback.answer()
+                return
+            await db.set_script_lang(user.id, None if code == AUTO else code)
+            await _log(user.id, "script_lang", code)
+            await callback.answer(t(lang, "scr.lang_set", language=t(lang, "scr.lang.auto") if code == AUTO
+                                    else lang_label(code, lang)))
+            _prune()
+            asking[user.id] = time.monotonic()  # the topic may come next
+            if message is not None:
+                with contextlib.suppress(Exception):
+                    await message.edit_reply_markup(reply_markup=language_keyboard(None if code == AUTO else code, lang))
             return
         token = parts[2] if len(parts) > 2 else ""
         job = jobs.get(token)
@@ -437,6 +583,21 @@ def create_script_router(
         await callback.answer()
         if action == PROMPT:
             await _send_file(callback.bot, job.chat_id, user.id, job, parts[3] if len(parts) > 3 else "", lang)
+            return
+        if action == IN_LANG:
+            code = parts[3] if len(parts) > 3 else ""
+            if code not in LANGS:
+                return
+            job.target = code
+            await db.set_script_lang(user.id, code)  # the next topics in this language too
+            if message is not None:
+                keep = None
+                if job.scripts:
+                    shown, _ = await _prompter_buttons(job, token, len(job.scripts) - 1, lang)
+                    keep = InlineKeyboardMarkup(inline_keyboard=[[shown]]) if shown is not None else None
+                with contextlib.suppress(Exception):
+                    await message.edit_reply_markup(reply_markup=keep)
+            await _write(callback.bot, user, token, fresh=True)
             return
         if action == AGAIN and message is not None and job.versions:
             # Keep the shown script (with its own teleprompter button); the new version comes under it.

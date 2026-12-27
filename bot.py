@@ -1638,7 +1638,7 @@ async def _run(early_logs: list[str]) -> int:
         create_script_router(
             db=db, ai=ai, ss=settings.scripts, admin_ids=settings.admin_ids, is_unlimited=settings.is_unlimited,
             subscription=checker, bot_api_url=settings.bot_api_url, bot_api_files_dir=settings.bot_api_files_dir,
-            prompter=prompter,
+            prompter=prompter, ffmpeg_bin=settings.ffmpeg_bin,
         )
     )
     if prompter.enabled and prompter.check is not None:
