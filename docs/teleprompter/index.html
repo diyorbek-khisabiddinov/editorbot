@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="editorbot-teleprompter" content="1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Teleprompter</title>
+<!-- Editor bot's teleprompter. The script comes in the address after "#tp=" (it never goes to a
+     server), or inside the tp-data block when the bot sends this page as a file. Works as a
+     Telegram Mini App and in any browser. -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root { --size: 34px; --line: 24vh; --accent: #ffd84d; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+  #cam { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); display: none; }
+  #shade { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: none; pointer-events: none; }
+  body.cam #cam, body.cam #shade { display: block; }
+  #scroller { position: fixed; inset: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+    scrollbar-width: none; }
+  #scroller::-webkit-scrollbar { display: none; }
+  #text { max-width: 860px; margin: 0 auto; padding: var(--line) 7vw 85vh; font-size: var(--size); line-height: 1.38;
+    font-weight: 600; text-shadow: 0 2px 6px rgba(0,0,0,.6); white-space: pre-wrap; word-wrap: break-word; }
+  #text p { margin: 0 0 .7em; }
+  #text p.hook { color: var(--accent); }
+  body.mirror #text { transform: scaleX(-1); }
+  #marker { position: fixed; left: 0; right: 0; top: calc(var(--line) + var(--size) * .69); height: 0; pointer-events: none; }
+  #marker::before { content: ""; position: absolute; left: 6px; top: -9px; border: 9px solid transparent; border-left: 13px solid var(--accent); }
+  #marker::after { content: ""; position: absolute; right: 6px; top: -9px; border: 9px solid transparent; border-right: 13px solid var(--accent); }
+  .fadeTop, .fadeBottom { position: fixed; left: 0; right: 0; pointer-events: none; }
+  .fadeTop { top: 0; height: calc(var(--line) - 2vh); background: linear-gradient(#000 20%, rgba(0,0,0,0)); opacity: .85; }
+  .fadeBottom { bottom: 0; height: 22vh; background: linear-gradient(rgba(0,0,0,0), #000 85%); opacity: .7; }
+  body.cam .fadeTop, body.cam .fadeBottom { opacity: .45; }
+  .bar { position: fixed; left: 0; right: 0; display: flex; gap: 8px; padding: 10px 12px; align-items: center;
+    justify-content: center; flex-wrap: wrap; transition: opacity .25s; z-index: 5; }
+  #top { top: 0; padding-top: max(10px, env(safe-area-inset-top)); }
+  #bottom { bottom: 0; padding-bottom: max(12px, env(safe-area-inset-bottom)); background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.85) 40%); }
+  body.playing .bar { opacity: 0; pointer-events: none; }
+  .btn { background: rgba(255,255,255,.14); border-radius: 14px; padding: 10px 13px; min-width: 46px; font-size: 17px; line-height: 1;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  .btn.on { background: var(--accent); color: #000; }
+  .btn.main { background: var(--accent); color: #000; font-weight: 700; padding: 12px 22px; font-size: 19px; }
+  .btn.rec { background: #ff3b30; color: #fff; font-weight: 700; }
+  .grp { display: flex; align-items: center; gap: 4px; background: rgba(255,255,255,.08); border-radius: 16px; padding: 3px; }
+  .grp .btn { background: transparent; padding: 9px 11px; }
+  .val { min-width: 54px; text-align: center; font-size: 14px; opacity: .9; }
+  .chip { background: rgba(255,255,255,.14); border-radius: 999px; padding: 7px 12px; font-size: 14px; max-width: 30vw;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip.on { background: var(--accent); color: #000; font-weight: 600; }
+  #info { font-size: 13px; opacity: .75; width: 100%; text-align: center; }
+  #count { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; font-size: 34vmin;
+    font-weight: 800; color: var(--accent); text-shadow: 0 4px 20px rgba(0,0,0,.7); z-index: 9; pointer-events: none; }
+  #recdot { position: fixed; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 8;
+    display: none; background: rgba(0,0,0,.55); border-radius: 999px; padding: 6px 12px; font-size: 15px; font-weight: 700; }
+  #recdot::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #ff3b30;
+    margin-right: 7px; vertical-align: 0; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  body.recording #recdot { display: block; }
+  .panel { position: fixed; inset: 0; background: rgba(0,0,0,.92); z-index: 10; display: none; flex-direction: column;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); gap: 12px; overflow-y: auto; }
+  .panel.show { display: flex; }
+  .panel h2 { margin: 0; font-size: 20px; }
+  .panel p { margin: 0; font-size: 16px; line-height: 1.45; opacity: .9; }
+  .panel textarea { flex: 1; min-height: 40vh; width: 100%; background: #111; color: #fff; border: 1px solid #333;
+    border-radius: 12px; padding: 12px; font: inherit; font-size: 17px; line-height: 1.45; resize: none; }
+  .panel .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .panel .row .btn { flex: 1; padding: 14px; font-size: 17px; text-align: center; }
+  .panel video { width: 100%; max-height: 50vh; border-radius: 12px; background: #111; }
+  #toast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: rgba(40,40,40,.95);
+    padding: 10px 16px; border-radius: 12px; font-size: 15px; z-index: 20; display: none; max-width: 90vw; text-align: center; }
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<div id="shade"></div>
+<div id="scroller"><div id="text"></div></div>
+<div class="fadeTop"></div><div class="fadeBottom"></div>
+<div id="marker"></div>
+<div id="recdot">00:00</div>
+<div id="count"></div>
+
+<div id="top" class="bar"></div>
+<div id="bottom" class="bar">
+  <div id="info"></div>
+  <button class="btn" id="restart" title="⏮">⏮</button>
+  <div class="grp"><button class="btn" id="slower">−</button><span class="val" id="speedVal"></span><button class="btn" id="faster">+</button></div>
+  <button class="btn main" id="play">▶</button>
+  <div class="grp"><button class="btn" id="smaller">A−</button><button class="btn" id="bigger">A+</button></div>
+  <button class="btn" id="mirror">⇋</button>
+  <button class="btn" id="camBtn">📷</button>
+  <button class="btn rec" id="recBtn">⏺</button>
+  <button class="btn" id="editBtn">✏️</button>
+  <button class="btn" id="fullBtn">⛶</button>
+</div>
+
+<div class="panel" id="editPanel">
+  <h2 id="editTitle"></h2>
+  <textarea id="editArea"></textarea>
+  <div class="row"><button class="btn" id="editCancel"></button><button class="btn main" id="editOk"></button></div>
+</div>
+<div class="panel" id="msgPanel">
+  <h2 id="msgTitle"></h2>
+  <p id="msgText"></p>
+  <video id="msgVideo" playsinline controls style="display:none"></video>
+  <div class="row" id="msgRow"></div>
+</div>
+<div id="toast"></div>
+
+<script id="tp-data" type="application/json"></script>
+<script>
+(function () {
+  "use strict";
+  var L = {
+    uz: { play: "Boshlash", paused: "Pauza", wpm: "so'z/daq", left: "qoldi", edit: "Matnni o'zgartirish", ok: "Tayyor",
+      cancel: "Bekor qilish", empty: "Teleprompter", emptyText: "Gapiradigan matningizni shu yerga yozing yoki qo'ying.",
+      hook: "Hook", noHook: "Hooksiz", camErr: "Kameraga ruxsat berilmadi yoki kamera topilmadi.",
+      recTg: "Video yozish", recTgText: "Telegram ichida yozilgan videoni telefonga saqlab bo'lmaydi. Teleprompter brauzerda ochiladi: o'sha yerda matnni o'qib turib video yozasiz, saqlaysiz, keyin videoni botga yuborasiz.",
+      openBrowser: "Brauzerda ochish", recNo: "Bu brauzer video yoza olmaydi. Chrome yoki Safari'da oching.",
+      recDone: "Video tayyor", recDoneText: "Videoni saqlang yoki ulashing, keyin botga yuboring: pauza va takrorlarni kesib, subtitr qo'yadi.",
+      save: "Saqlash / ulashish", again: "Qayta yozish", close: "Yopish", saved: "Saqlandi",
+      oldPhone: "Matnni ochib bo'lmadi: telefon yoki Telegram eski. Ularni yangilang yoki /teleprompter buyrug'ida matnni qayta yuboring.",
+      bad: "Havola buzilgan. Botdan teleprompterni qayta oching.", end: "Tugadi", tapPause: "Pauza uchun ekranga bosing" },
+    ru: { play: "Старт", paused: "Пауза", wpm: "сл/мин", left: "осталось", edit: "Изменить текст", ok: "Готово",
+      cancel: "Отмена", empty: "Телесуфлёр", emptyText: "Напишите или вставьте сюда текст, который будете говорить.",
+      hook: "Хук", noHook: "Без хука", camErr: "Нет доступа к камере или камера не найдена.",
+      recTg: "Запись видео", recTgText: "Видео, записанное внутри Telegram, нельзя сохранить в телефон. Суфлёр откроется в браузере: там записываете видео, читая текст, сохраняете и отправляете боту.",
+      openBrowser: "Открыть в браузере", recNo: "Этот браузер не умеет записывать видео. Откройте в Chrome или Safari.",
+      recDone: "Видео готово", recDoneText: "Сохраните или отправьте видео, потом пришлите его боту: он вырежет паузы и повторы и добавит субтитры.",
+      save: "Сохранить / поделиться", again: "Записать заново", close: "Закрыть", saved: "Сохранено",
+      oldPhone: "Не удалось открыть текст: устарел телефон или Telegram. Обновите их или пришлите текст командой /teleprompter.",
+      bad: "Ссылка повреждена. Откройте суфлёр из бота ещё раз.", end: "Конец", tapPause: "Нажмите на экран для паузы" },
+    kk: { play: "Бастау", paused: "Үзіліс", wpm: "сөз/мин", left: "қалды", edit: "Мәтінді өзгерту", ok: "Дайын",
+      cancel: "Бас тарту", empty: "Телесуфлёр", emptyText: "Айтатын мәтініңізді осында жазыңыз немесе қойыңыз.",
+      hook: "Хук", noHook: "Хуксыз", camErr: "Камераға рұқсат берілмеді немесе камера табылмады.",
+      recTg: "Бейне жазу", recTgText: "Telegram ішінде жазылған бейнені телефонға сақтау мүмкін емес. Суфлёр браузерде ашылады: сонда мәтінді оқып тұрып бейне жазасыз, сақтайсыз, сосын ботқа жібересіз.",
+      openBrowser: "Браузерде ашу", recNo: "Бұл браузер бейне жаза алмайды. Chrome не Safari-де ашыңыз.",
+      recDone: "Бейне дайын", recDoneText: "Бейнені сақтаңыз не бөлісіңіз, сосын ботқа жіберіңіз: үзіліс пен қайталауды кесіп, субтитр қояды.",
+      save: "Сақтау / бөлісу", again: "Қайта жазу", close: "Жабу", saved: "Сақталды",
+      oldPhone: "Мәтінді ашу мүмкін болмады: телефон не Telegram ескі. Жаңартыңыз немесе мәтінді /teleprompter командасымен қайта жіберіңіз.",
+      bad: "Сілтеме бұзылған. Суфлёрді боттан қайта ашыңыз.", end: "Бітті", tapPause: "Үзіліс үшін экранды басыңыз" },
+    en: { play: "Start", paused: "Paused", wpm: "wpm", left: "left", edit: "Edit text", ok: "Done",
+      cancel: "Cancel", empty: "Teleprompter", emptyText: "Type or paste the words you are going to say.",
+      hook: "Hook", noHook: "No hook", camErr: "No camera access, or no camera found.",
+      recTg: "Record video", recTgText: "A video recorded inside Telegram can't be saved to your phone. The teleprompter opens in your browser: record there while you read, save it, then send the video to the bot.",
+      openBrowser: "Open in browser", recNo: "This browser can't record video. Open it in Chrome or Safari.",
+      recDone: "Video ready", recDoneText: "Save or share the video, then send it to the bot: it cuts the pauses and repeats and adds subtitles.",
+      save: "Save / share", again: "Record again", close: "Close", saved: "Saved",
+      oldPhone: "Couldn't open the text: your phone or Telegram is too old. Update them, or send the text with /teleprompter.",
+      bad: "This link is broken. Open the teleprompter from the bot again.", end: "The end", tapPause: "Tap the screen to pause" }
+  };
+
+  var tg = (window.Telegram && window.Telegram.WebApp) || null;
+  var inTelegram = !!(tg && tg.initData);
+  var $ = function (id) { return document.getElementById(id); };
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem("tp.settings") || "{}") || {}; } catch (e) { store = {}; }
+  var state = { wpm: clamp(+store.wpm || 140, 60, 260), size: clamp(+store.size || defaultSize(), 18, 80),
+    mirror: !!store.mirror, hook: 0, hooks: [], body: "", lang: "uz", playing: false, pos: 0 };
+  var T = L.uz;
+
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function defaultSize() { return Math.round(clamp(Math.min(window.innerWidth, 900) / 11, 24, 48)); }
+  function save() {
+    try { localStorage.setItem("tp.settings", JSON.stringify({ wpm: state.wpm, size: state.size, mirror: state.mirror })); } catch (e) {}
+  }
+  function pickLang(l) {
+    l = String(l || "").toLowerCase().slice(0, 2);
+    if (l === "kz") l = "kk";
+    return L[l] ? l : "";
+  }
+
+  // ---- Reading the script -------------------------------------------------------------------
+  function rawParam() {
+    var all = (location.hash || "").replace(/^#/, "") + "&" + (location.search || "").replace(/^\?/, "");
+    var parts = all.split(/[?&#]/);
+    for (var i = 0; i < parts.length; i++) if (parts[i].indexOf("tp=") === 0) return parts[i].slice(3);
+    return null;
+  }
+  function b64uToBytes(s) {
+    s = s.replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    var bin = atob(s), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function inflateRaw(bytes) {
+    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    return new Response(stream).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+  }
+  // "p" + base64url(JSON) or "z" + base64url(raw deflate of JSON). Returns a Promise of the object.
+  function decodePayload(raw) {
+    return Promise.resolve().then(function () {
+      raw = decodeURIComponent(raw || "");
+      var kind = raw.charAt(0), bytes = b64uToBytes(raw.slice(1));
+      if (kind === "z") {
+        if (typeof DecompressionStream === "undefined") { var e = new Error("old"); e.old = true; throw e; }
+        return inflateRaw(bytes);
+      }
+      if (kind !== "p") throw new Error("kind");
+      return bytes;
+    }).then(function (bytes) { return JSON.parse(new TextDecoder().decode(bytes)); });
+  }
+  window.tpDecode = decodePayload;  // for tests
+
+  function load() {
+    var el = $("tp-data"), embedded = el && el.textContent.trim();
+    if (embedded) {
+      try { return Promise.resolve(JSON.parse(embedded)); } catch (e) { return Promise.reject(new Error("bad")); }
+    }
+    var raw = rawParam();
+    if (!raw) return Promise.resolve(null);
+    return decodePayload(raw);
+  }
+
+  // ---- Drawing ------------------------------------------------------------------------------
+  function applyLang() {
+    T = L[state.lang] || L.uz;
+    document.documentElement.lang = state.lang;
+    $("editTitle").textContent = T.edit;
+    $("editOk").textContent = T.ok;
+    $("editCancel").textContent = T.cancel;
+    $("editArea").placeholder = T.emptyText;
+  }
+  function words(s) { var m = String(s).match(/\S+/g); return m ? m.length : 0; }
+  function shownText() {
+    var hook = state.hooks[state.hook];
+    return (hook ? hook + "\n" : "") + state.body;
+  }
+  function render() {
+    var box = $("text");
+    box.textContent = "";
+    var hook = state.hooks[state.hook];
+    if (hook) { var hp = document.createElement("p"); hp.className = "hook"; hp.textContent = hook; box.appendChild(hp); }
+    String(state.body).split(/\n+/).forEach(function (line) {
+      if (!line.trim()) return;
+      var p = document.createElement("p"); p.textContent = line.trim(); box.appendChild(p);
+    });
+    renderTop();
+    info();
+  }
+  function renderTop() {
+    var top = $("top");
+    top.textContent = "";
+    if (!state.hooks.length) return;
+    state.hooks.forEach(function (h, i) {
+      var c = document.createElement("button");
+      c.className = "chip" + (i === state.hook ? " on" : "");
+      c.textContent = T.hook + " " + (i + 1);
+      c.title = h;
+      c.onclick = function () { state.hook = i; render(); toTop(); };
+      top.appendChild(c);
+    });
+    var n = document.createElement("button");
+    n.className = "chip" + (state.hook === -1 ? " on" : "");
+    n.textContent = T.noHook;
+    n.onclick = function () { state.hook = -1; render(); toTop(); };
+    top.appendChild(n);
+  }
+  function setSize() {
+    document.documentElement.style.setProperty("--size", state.size + "px");
+    info();
+  }
+  function pxPerSec() {
+    var w = words(shownText()) || 1;
+    return (state.wpm / 60) * ($("text").scrollHeight - textPadding()) / w;
+  }
+  function textPadding() {
+    var cs = getComputedStyle($("text"));
+    return parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  }
+  function info() {
+    $("speedVal").textContent = state.wpm + " " + T.wpm;
+    var w = words(shownText());
+    var sc = $("scroller"), total = Math.max(1, $("text").scrollHeight - textPadding());
+    var done = clamp(sc.scrollTop / total, 0, 1);
+    var sec = Math.round(w * (1 - done) / state.wpm * 60);
+    $("info").textContent = w ? (fmt(sec) + " " + T.left + " · " + w + " " + T.wpm.split("/")[0]) : "";
+    $("play").textContent = state.playing ? "⏸" : "▶ " + T.play;
+    $("mirror").classList.toggle("on", state.mirror);
+    document.body.classList.toggle("mirror", state.mirror);
+  }
+  function fmt(sec) { sec = Math.max(0, sec | 0); return Math.floor(sec / 60) + ":" + ("0" + sec % 60).slice(-2); }
+  function toast(msg, ms) {
+    var el = $("toast"); el.textContent = msg; el.style.display = "block";
+    clearTimeout(toast.t); toast.t = setTimeout(function () { el.style.display = "none"; }, ms || 2200);
+  }
+
+  // ---- Scrolling ----------------------------------------------------------------------------
+  var last = 0, raf = 0, wake = null, lastInfo = 0;
+  function frame(ts) {
+    if (!state.playing) return;
+    var dt = last ? Math.min(0.1, (ts - last) / 1000) : 0;
+    last = ts;
+    var sc = $("scroller");
+    state.pos += pxPerSec() * dt;
+    sc.scrollTop = state.pos;
+    var end = $("text").scrollHeight - textPadding() + 4;
+    if (state.pos >= end) { pause(); toast(T.end); return; }
+    if (ts - lastInfo > 500) { lastInfo = ts; info(); }
+    raf = requestAnimationFrame(frame);
+  }
+  function play() {
+    if (state.playing) return;
+    state.playing = true; state.pos = $("scroller").scrollTop; last = 0;
+    document.body.classList.add("playing");
+    info(); keepAwake(true);
+    raf = requestAnimationFrame(frame);
+  }
+  function pause() {
+    state.playing = false; cancelAnimationFrame(raf);
+    document.body.classList.remove("playing");
+    info();
+    if (!recorder) keepAwake(false);
+  }
+  function countdown(then) {
+    var el = $("count"), n = 3;
+    document.body.classList.add("playing");
+    el.style.display = "flex"; el.textContent = n;
+    var iv = setInterval(function () {
+      n -= 1;
+      if (n > 0) { el.textContent = n; return; }
+      clearInterval(iv); el.style.display = "none"; then();
+    }, 1000);
+  }
+  function toTop() { pause(); $("scroller").scrollTop = 0; state.pos = 0; info(); }
+  function keepAwake(on) {
+    try {
+      if (on && !wake && navigator.wakeLock) navigator.wakeLock.request("screen").then(function (w) { wake = w; }, function () {});
+      if (!on && wake) { wake.release(); wake = null; }
+    } catch (e) {}
+  }
+
+  // ---- Camera and recording -----------------------------------------------------------------
+  var stream = null, recorder = null, chunks = [], recStart = 0, recTimer = 0, lastFile = null;
+  function camera(withAudio) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error("no"));
+    if (stream && (!withAudio || stream.getAudioTracks().length)) return Promise.resolve(stream);
+    stopCamera();
+    return navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 1080 }, height: { ideal: 1920 }, frameRate: { ideal: 30 } },
+      audio: withAudio ? { echoCancellation: false, noiseSuppression: true, autoGainControl: false } : false
+    }).then(function (s) {
+      stream = s; var v = $("cam"); v.srcObject = s; v.play().catch(function () {});
+      document.body.classList.add("cam"); $("camBtn").classList.add("on");
+      return s;
+    });
+  }
+  function stopCamera() {
+    if (stream) stream.getTracks().forEach(function (tr) { tr.stop(); });
+    stream = null; $("cam").srcObject = null;
+    document.body.classList.remove("cam"); $("camBtn").classList.remove("on");
+  }
+  function pickType() {
+    var types = ["video/mp4;codecs=avc1,mp4a", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+    for (var i = 0; i < types.length; i++) if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(types[i])) return types[i];
+    return "";
+  }
+  function startRecording() {
+    if (!window.MediaRecorder) { msg(T.recTg, T.recNo, [[T.close, closeMsg]]); return; }
+    camera(true).then(function (s) {
+      countdown(function () {
+        var type = pickType(), opts = { videoBitsPerSecond: 3000000, audioBitsPerSecond: 128000 };
+        if (type) opts.mimeType = type;
+        try { recorder = new MediaRecorder(s, opts); } catch (e) { recorder = new MediaRecorder(s); }
+        chunks = [];
+        recorder.ondataavailable = function (ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
+        recorder.onstop = finished;
+        recorder.start(1000);
+        recStart = Date.now();
+        document.body.classList.add("recording"); $("recBtn").textContent = "⏹";
+        recTimer = setInterval(function () { $("recdot").textContent = fmt((Date.now() - recStart) / 1000); }, 500);
+        keepAwake(true);
+        play();
+      });
+    }, function () { document.body.classList.remove("playing"); toast(T.camErr, 3500); });
+  }
+  function stopRecording() { if (recorder && recorder.state !== "inactive") recorder.stop(); pause(); }
+  function finished() {
+    clearInterval(recTimer);
+    document.body.classList.remove("recording"); $("recBtn").textContent = "⏺";
+    var type = (recorder && recorder.mimeType) || "video/webm";
+    recorder = null; keepAwake(false);
+    var blob = new Blob(chunks, { type: type.split(";")[0] });
+    var ext = /mp4/.test(type) ? "mp4" : "webm";
+    var d = new Date(), stamp = d.getFullYear() + ("0" + (d.getMonth() + 1)).slice(-2) + ("0" + d.getDate()).slice(-2)
+      + "-" + ("0" + d.getHours()).slice(-2) + ("0" + d.getMinutes()).slice(-2);
+    lastFile = new File([blob], "teleprompter-" + stamp + "." + ext, { type: blob.type });
+    var v = $("msgVideo"); v.src = URL.createObjectURL(blob); v.style.display = "block";
+    msg(T.recDone, T.recDoneText, [[T.save, saveFile, true], [T.again, function () { closeMsg(); toTop(); startRecording(); }], [T.close, closeMsg]]);
+  }
+  function saveFile() {
+    if (!lastFile) return;
+    if (navigator.canShare && navigator.share && navigator.canShare({ files: [lastFile] })) {
+      navigator.share({ files: [lastFile] }).catch(download);
+      return;
+    }
+    download();
+  }
+  function download() {
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(lastFile); a.download = lastFile.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    toast(T.saved);
+  }
+  function browserUrl() {
+    var data = { v: 1, l: state.lang, b: state.body };
+    if (state.hooks.length) data.h = state.hooks;
+    var json = new TextEncoder().encode(JSON.stringify(data)), bin = "";
+    for (var i = 0; i < json.length; i++) bin += String.fromCharCode(json[i]);
+    var b64 = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return location.origin + location.pathname + "#tp=p" + b64;
+  }
+
+  // ---- Panels -------------------------------------------------------------------------------
+  function msg(title, text, buttons) {
+    $("msgTitle").textContent = title; $("msgText").textContent = text;
+    var row = $("msgRow"); row.textContent = "";
+    buttons.forEach(function (b) {
+      var el = document.createElement("button"); el.className = "btn" + (b[2] ? " main" : "");
+      el.textContent = b[0]; el.onclick = b[1]; row.appendChild(el);
+    });
+    $("msgPanel").classList.add("show");
+  }
+  function closeMsg() {
+    $("msgPanel").classList.remove("show");
+    var v = $("msgVideo"); v.pause(); v.removeAttribute("src"); v.style.display = "none";
+  }
+  function openEdit() {
+    pause();
+    $("editArea").value = state.body;
+    $("editPanel").classList.add("show");
+    setTimeout(function () { $("editArea").focus(); }, 50);
+  }
+  function closeEdit(apply) {
+    if (apply) { state.body = $("editArea").value.trim(); if (!state.body) state.hooks = []; render(); toTop(); }
+    $("editPanel").classList.remove("show");
+  }
+
+  // ---- Controls -----------------------------------------------------------------------------
+  function bind() {
+    $("play").onclick = function () { if (state.playing) pause(); else countdown(play); };
+    $("restart").onclick = toTop;
+    $("slower").onclick = function () { state.wpm = clamp(state.wpm - 10, 60, 260); save(); info(); };
+    $("faster").onclick = function () { state.wpm = clamp(state.wpm + 10, 60, 260); save(); info(); };
+    $("smaller").onclick = function () { state.size = clamp(state.size - 4, 18, 80); save(); setSize(); };
+    $("bigger").onclick = function () { state.size = clamp(state.size + 4, 18, 80); save(); setSize(); };
+    $("mirror").onclick = function () { state.mirror = !state.mirror; save(); info(); };
+    $("camBtn").onclick = function () {
+      if (stream && !recorder) { stopCamera(); return; }
+      camera(false).catch(function () { toast(T.camErr, 3500); });
+    };
+    $("recBtn").onclick = function () {
+      if (recorder) { stopRecording(); return; }
+      if (inTelegram) {
+        msg(T.recTg, T.recTgText, [[T.openBrowser, function () { closeMsg(); tg.openLink(browserUrl()); }, true], [T.close, closeMsg]]);
+        return;
+      }
+      startRecording();
+    };
+    $("editBtn").onclick = openEdit;
+    $("editOk").onclick = function () { closeEdit(true); };
+    $("editCancel").onclick = function () { closeEdit(false); };
+    $("fullBtn").onclick = fullscreen;
+    // Tap the text while it runs: pause (the recording goes on until ⏹).
+    $("scroller").addEventListener("pointerdown", function () { if (state.playing) pause(); });
+    $("scroller").addEventListener("scroll", function () { if (!state.playing) { state.pos = $("scroller").scrollTop; info(); } }, { passive: true });
+    document.addEventListener("keydown", function (e) {
+      if ($("editPanel").classList.contains("show")) return;
+      if (e.key === " ") { e.preventDefault(); $("play").onclick(); }
+      else if (e.key === "ArrowUp") $("faster").onclick();
+      else if (e.key === "ArrowDown") $("slower").onclick();
+    });
+    window.addEventListener("resize", info);
+  }
+  function fullscreen() {
+    try {
+      if (inTelegram && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0") && tg.requestFullscreen) {
+        if (tg.isFullscreen) tg.exitFullscreen(); else tg.requestFullscreen();
+        return;
+      }
+      var d = document;
+      if (d.fullscreenElement) d.exitFullscreen(); else if (d.documentElement.requestFullscreen) d.documentElement.requestFullscreen();
+    } catch (e) {}
+  }
+
+  function start(data, err) {
+    var user = inTelegram && tg.initDataUnsafe && tg.initDataUnsafe.user;
+    state.lang = pickLang(data && data.l) || pickLang(user && user.language_code) || pickLang(navigator.language) || "uz";
+    applyLang();
+    if (data) {
+      state.body = String(data.b || "").trim();
+      state.hooks = (Array.isArray(data.h) ? data.h : []).map(String).filter(function (h) { return h.trim(); }).slice(0, 5);
+    }
+    setSize(); render(); bind();
+    if (err) { msg(T.empty, err.old ? T.oldPhone : T.bad, [[T.ok, function () { closeMsg(); openEdit(); }, true]]); }
+    else if (!state.body) openEdit();
+  }
+
+  if (tg) {
+    try {
+      tg.ready(); tg.expand();
+      if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+      if (tg.setHeaderColor) tg.setHeaderColor("#000000");
+      if (tg.setBackgroundColor) tg.setBackgroundColor("#000000");
+    } catch (e) {}
+  }
+  load().then(function (d) { start(d, null); }, function (e) { start(null, e); });
+})();
+</script>
+</body>
+</html>
