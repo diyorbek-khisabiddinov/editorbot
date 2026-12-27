@@ -507,8 +507,12 @@ kutadi, chatda «▶️ Montajni boshlash» tugmasi turadi.
   yonganda o'zgaradi: eski tugmadan yuborilsa, sahifa «Yangilash»ni taklif qiladi, video telefonda qoladi.
   Doimiy manzil kerak bo'lsa: `APP_UPLOAD_URL`.
 - Qabul qilgich (`app_upload.py`) faqat `127.0.0.1` da turadi. Har so'rovda foydalanuvchining bir kunlik imzoli
-  ruxsati tekshiriladi, video bo'laklab keladi (aloqa uzilsa, qolgan joyidan davom etadi), turi va uzunligi FFmpeg
+  ruxsati tekshiriladi, video bo'laklab keladi (bir vaqtda 4 tagacha 1 MB'lik
+  bo'lak, aloqa uzilsa, faqat yetib bormagani qayta ketadi), turi va uzunligi FFmpeg
   bilan tekshiriladi. Ruxsat va manzil logga yozilmaydi.
+- Oldindan yuborish: video olinayotgandayoq kompyuterga keta boshlaydi, «Montajga yuborish» bosilguncha montaj
+  boshlanmaydi va limit sanalmaydi. Video qayta olinsa, nusxa darrov, yuborilmay qolsa, bir soatda o'chadi. Mobil
+  internet aniqlansa, oldindan yuborilmaydi. Ilovadagi «Oldindan yuborish» sozlamasi bilan o'chiriladi.
 - `.env`: `APP_UPLOAD=0`, `APP_UPLOAD_URL`, `APP_UPLOAD_PORT`, `APP_UPLOAD_MAX_MB` (standart 400).
 
 ## Required channel subscription
