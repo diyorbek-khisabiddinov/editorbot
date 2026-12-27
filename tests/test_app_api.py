@@ -6,6 +6,8 @@ import asyncio
 import hashlib
 import hmac
 import json
+import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -14,7 +16,7 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import quote, urlencode
 
-from app_api import LINK_SECONDS, LiveApi, out_video_id
+from app_api import LINK_SECONDS, MAX_ERRORS_A_DAY, LiveApi, out_video_id
 from app_upload import CALLS_PER_MINUTE, PASS_SECONDS, AppUploads
 from bot import create_router
 from config import Settings
@@ -23,6 +25,7 @@ from downloader import find_kept, keep_for_a_day
 from i18n import LANGS, t
 from menu import ADMIN_COMMANDS, APP_COMMANDS, USER_COMMANDS, CommandMenu, menu_commands
 from miniapp import PAGE_FILE, MiniApp
+from stats import recent_failures
 from script_bot import ScriptSettings, create_script_router
 from styles import PRESETS, EditOptions
 from subscription import SubscriptionSettings
@@ -319,6 +322,55 @@ class JobTests(Base):
             self.assertIsNone(find_kept(env.tmp, out_video_id(1)))
 
         self.go(body)
+
+
+class ErrorTests(Base):
+    def test_page_errors_reach_the_admins(self) -> None:
+        async def body(env) -> None:  # type: ignore[no-untyped-def]
+            self.assertIn("Xato bo'lgan video yo'q", await recent_failures(env.db))
+            with self.assertLogs("app_api", "WARNING") as log:
+                for _ in range(2):
+                    self.assertEqual((await env.ask("POST", "/app/error", {"e": ["app:0 Script <b>error</b>.\n"], "on": "android 9.0"}))[0], 200)
+            self.assertIn("app:0 Script", log.output[0])
+            text = await recent_failures(env.db)
+            self.assertIn("2 marta · <code>android 9.0 | app:0 Script &lt;b&gt;error&lt;/b&gt;.</code>", text)
+            self.assertEqual((await env.ask("POST", "/app/error", {"e": "x"}))[0], 400)
+            with self.assertLogs("app_api", "WARNING"):
+                for i in range(12):
+                    await env.ask("POST", "/app/error", {"e": [f"app:{i} {n}" for n in range(9)]})
+            self.assertEqual(await env.db.count_events(5, "app_error", 0), MAX_ERRORS_A_DAY)
+
+        self.go(body)
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node")
+    def test_telegram_may_call_before_its_script_is_here(self) -> None:
+        """Telegram's apps call window.Telegram.WebView.receiveEvent from outside as soon as the page asks for
+        something. Without a stand-in that was "Script error." on the user's screen."""
+        import re
+
+        for page in (PAGE_FILE, PAGE_FILE.parent.parent / "teleprompter" / "index.html"):
+            text = page.read_text(encoding="utf-8")
+            head = re.search(r"<script>\n([\s\S]*?)</script>", text)
+            assert head is not None
+            self.assertLess(head.start(), text.index('id="tgjs"'))
+            self.assertIn('<script async id="tgjs" onload="tgReplay()"', text)
+            code = """
+              const vm = require("vm"), store = {}, on = {}, got = [];
+              const w = { addEventListener: (n, f) => { on[n] = f; }, localStorage: { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; } },
+                TelegramWebviewProxy: { postEvent: n => w.Telegram.WebView.receiveEvent("answer", n) } };
+              w.window = w; vm.createContext(w); vm.runInContext(process.argv[1], w);
+              w.TelegramGameProxy.receiveEvent("back_button_pressed", null); w.TelegramGameProxy_receiveEvent("late", 1);
+              w.tgReplay();                                   // the script is still not here: nothing is lost
+              w.Telegram.WebView = { receiveEvent: (t, d) => { got.push([t, d]); if (d === "web_app_expand") throw new Error("one bad event"); } };
+              w.tgReplay(); w.tgReplay();
+              on.error({ message: "Script error.", lineno: 0 }); on.error({ message: "Script error.", lineno: 0 });
+              process.stdout.write(JSON.stringify([got, JSON.parse(store["app.errors"])]));"""
+            out = subprocess.run([shutil.which("node"), "-e", code, head[1]], capture_output=True, text=True, encoding="utf-8", timeout=30)
+            self.assertEqual(out.stderr, "")
+            got, errors = json.loads(out.stdout)
+            self.assertEqual(got, [["answer", "web_app_expand"], ["answer", "web_app_set_background_color"],
+                                   ["answer", "web_app_set_header_color"], ["back_button_pressed", None], ["late", 1]])
+            self.assertEqual(errors, [("app" if page == PAGE_FILE else "tele") + ":0 Script error."])
 
 
 class InviteTests(Base):

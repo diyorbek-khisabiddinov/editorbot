@@ -13,6 +13,7 @@ page goes back to Telegram's own way (miniapp.py), so nothing depends on this.
     POST /app/start             {"v": video}: a video that waited for a credit
     POST /app/again             {"job": number}: the same video in the style that is saved now
     POST /app/cancel            videos still in the queue
+    POST /app/error             {"e": ["app:12 message"], "on": "android 9.0"}: errors of the pages, for /fails
     POST /app/invite            an invitation Telegram's own "choose a chat" window can send
     GET  /app/video/<signed>    a finished video, to watch or save (works for 6 hours)
 """
@@ -44,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 RECENT = 48 * 3600.0
 MAX_JOBS = 12
+MAX_ERRORS_A_DAY = 20  # from one user
 LINK_SECONDS = 6 * 3600
 
 
@@ -72,6 +74,7 @@ class LiveApi:
             "GET /app/script": self._last_script, "GET /app/state": self._state, "GET /app/jobs": self._jobs_only, "POST /app/set": self._set,
             "POST /app/script": self._script, "POST /app/start": self._start, "POST /app/again": self._again,
             "POST /app/cancel": self._cancel, "POST /app/invite": self._invite,
+            "POST /app/error": self._error,
         }
 
     async def _user(self, user_id: int) -> tuple[User, str]:
@@ -173,6 +176,17 @@ class LiveApi:
         answer = {"ok": int(refused is None), "jobs": await self.jobs(user.id, lang)}
         # Only the reason: the lines after it name commands for the chat (/buy, /invite), and the page has buttons.
         return {**answer, "text": plain(refused).split("\n\n")[0]} if refused else answer
+
+    async def _error(self, user: User, _lang: str, data: dict) -> dict:
+        errors, where = data.get("e"), " ".join(str(data.get("on") or "?").split())[:24]
+        if not isinstance(errors, list):
+            raise Refused(400, "request")
+        left = MAX_ERRORS_A_DAY - await self.db.count_events(user.id, "app_error", self._clock() - 86400)
+        for text in errors[:max(0, min(5, left))]:
+            text = " ".join(str(text).split())[:240]
+            logger.warning("Mini App error (%s): %s", where, text)
+            await self.db.log_event(user.id, "app_error", f"{where} | {text}")
+        return {"ok": 1}
 
     async def _invite(self, user: User, lang: str, _data: dict) -> dict:
         """WebApp.shareMessage sends it from a window over the app, so nobody is taken to another chat.
