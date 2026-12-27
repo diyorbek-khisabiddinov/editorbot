@@ -214,6 +214,9 @@ class JobDatabase:
             ("referred_at", "REAL"),
             ("referral_rewarded", "INTEGER NOT NULL DEFAULT 0"),
             ("bonus_videos", "INTEGER NOT NULL DEFAULT 0"),
+            # How many of bonus_videos an admin gave with /bonus (bonus_bot.py): these do not
+            # count towards the most bonus videos a person can hold from invites.
+            ("gift_videos", "INTEGER NOT NULL DEFAULT 0"),
             # Videos bought with Telegram Stars (payments.py), used once the free limit is reached.
             ("paid_videos", "INTEGER NOT NULL DEFAULT 0"),
             # /script: the language the user picked for scripts (uz, ru, kk, en); NULL = the topic's own.
@@ -262,6 +265,23 @@ class JobDatabase:
             """
         )
         await self._create_referral_bonus_schema()
+        # Bonus videos given by an admin with /bonus. batch = one confirmed command; reason = the
+        # text this person gets; status: pending (message not sent yet), ok, blocked or error.
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS bonus_gifts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch TEXT NOT NULL,
+                ts REAL NOT NULL,
+                admin_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                videos INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                UNIQUE (batch, user_id)
+            );
+            """
+        )
         if not had_users:
             await conn.execute(
                 """
@@ -906,13 +926,16 @@ class JobDatabase:
 
     async def give_bonus_videos(self, user_id: int, videos: int, *, cap: int = 30,
                                 reason: str | None = None, other_id: int | None = None) -> tuple[int, int]:
-        """Add up to `videos` bonus videos, never taking the user above `cap`.
+        """Add up to `videos` bonus videos for an invite, never taking the user above `cap`
+        (videos an admin gave with /bonus are not counted in the cap).
 
         reason ('invite' or 'welcome') stores what was given in referral_bonuses, for /invites.
         Returns (videos given, bonus videos now).
         """
-        before = await self.get_bonus_videos(user_id)
-        given = max(0, min(videos, cap - before))
+        rows = await self.fetch_all("SELECT bonus_videos, gift_videos FROM users WHERE user_id = ?;", (user_id,))
+        before = int(rows[0]["bonus_videos"] or 0) if rows else 0
+        gifts = int(rows[0]["gift_videos"] or 0) if rows else 0
+        given = max(0, min(videos, cap - (before - gifts)))
         if given:
             conn = self._require_conn()
             cur = await conn.execute(
@@ -927,10 +950,12 @@ class JobDatabase:
         return given, before + given
 
     async def spend_bonus_video(self, user_id: int) -> int | None:
-        """Take one bonus video. Returns how many are left, or None if the user had none."""
+        """Take one bonus video (those from invites first, then an admin's gifts). Returns how many
+        are left, or None if the user had none."""
         conn = self._require_conn()
         cur = await conn.execute(
-            "UPDATE users SET bonus_videos = bonus_videos - 1 WHERE user_id = ? AND bonus_videos > 0;", (user_id,)
+            "UPDATE users SET bonus_videos = bonus_videos - 1, gift_videos = MIN(gift_videos, bonus_videos - 1) "
+            "WHERE user_id = ? AND bonus_videos > 0;", (user_id,)
         )
         await conn.commit()
         if not cur.rowcount:
@@ -941,6 +966,60 @@ class JobDatabase:
         conn = self._require_conn()
         await conn.execute("UPDATE users SET bonus_videos = bonus_videos + 1 WHERE user_id = ?;", (user_id,))
         await conn.commit()
+
+    # --- Bonus videos from an admin (/bonus, bonus_bot.py) ---------------------------------------
+
+    async def bonus_targets(self) -> list[int]:
+        """Everyone the bot knows except those who blocked it: a gift is about their own balance,
+        so people who turned reminders off get it and its message too."""
+        rows = await self.fetch_all("SELECT user_id FROM users WHERE blocked_at IS NULL ORDER BY last_seen DESC;")
+        return [int(r["user_id"]) for r in rows]
+
+    async def give_gifts(self, batch: str, admin_id: int, videos: int, reasons: dict[int, str]) -> int:
+        """Add `videos` bonus videos to every user in `reasons` ({user id: reason text}), all at once.
+
+        Once per batch: a second call with the same batch gives nothing. Returns how many people got them.
+        """
+        if not reasons or await self.gift_rows(batch):
+            return 0
+        conn = self._require_conn()
+        now = time.time()
+        try:
+            await conn.executemany(
+                "INSERT INTO bonus_gifts (batch, ts, admin_id, user_id, videos, reason) "
+                "SELECT ?, ?, ?, user_id, ?, ? FROM users WHERE user_id = ?;",
+                [(batch, now, admin_id, videos, reason, uid) for uid, reason in reasons.items()],
+            )
+            cur = await conn.execute(
+                "UPDATE users SET bonus_videos = bonus_videos + ?, gift_videos = gift_videos + ? "
+                "WHERE user_id IN (SELECT user_id FROM bonus_gifts WHERE batch = ?);",
+                (videos, videos, batch),
+            )
+            await conn.commit()
+        except Exception:
+            await conn.rollback()
+            raise
+        return int(cur.rowcount or 0)
+
+    async def gift_rows(self, batch: str) -> list:
+        """Everyone in one /bonus, with their names and whether the message reached them."""
+        return await self.fetch_all(
+            "SELECT g.*, u.username, u.first_name, u.last_name FROM bonus_gifts g "
+            "LEFT JOIN users u ON u.user_id = g.user_id WHERE g.batch = ? ORDER BY g.id;", (batch,)
+        )
+
+    async def set_gift_status(self, gift_id: int, status: str) -> None:
+        conn = self._require_conn()
+        await conn.execute("UPDATE bonus_gifts SET status = ? WHERE id = ?;", (status, gift_id))
+        await conn.commit()
+
+    async def unsent_gift_batches(self, within_sec: float = 2 * 86400.0) -> list[str]:
+        """Batches whose messages were cut off by a restart (videos were already given)."""
+        rows = await self.fetch_all(
+            "SELECT batch FROM bonus_gifts WHERE status = 'pending' AND ts >= ? GROUP BY batch ORDER BY MIN(id);",
+            (time.time() - within_sec,),
+        )
+        return [str(r["batch"]) for r in rows]
 
     async def set_referrer(self, user_id: int, referrer_id: int, *, now: float | None = None) -> bool:
         """Remember who invited a user who has never sent a video.

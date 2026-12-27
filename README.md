@@ -167,6 +167,17 @@ Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom,khiss
   join date, `/users ali` or `/users @ali` searches by username or name, `/users 123456789`
   by id. `/stats` also shows the 5 users who sent the most videos.
 
+- `/bonus @ali 5 <reason>` — gives bonus videos and tells the person how many and why. Several
+  people at once: `/bonus @ali @vali 123456789 3 <reason>` (up to 20, by @username or id), or
+  everyone who has not blocked the bot: `/bonus hammaga 1 <reason>`. Up to 100 videos per person
+  per command. A preview shows who was found and the message; nothing is given before the
+  button is pressed, and one preview gives only once. Each person reads the message in their bot
+  language; the reason is translated with `AI_LIGHT` when somebody uses another language than
+  Uzbek, and goes as written when AI is not available. It is a message about the person's own
+  balance, so people who turned reminders off get it too. Afterwards the admin sees whom the
+  message did not reach (they still have the videos). These videos are not counted in
+  `/invites` and do not use up `REFERRAL_MAX_BONUS`.
+
 - `/broadcast update` previews the built-in announcement about the eight new editing styles
   and improved subtitles. It works offline.
 - `/broadcast <text>` translates a draft into Uzbek, Russian, Kazakh and English using
@@ -188,7 +199,7 @@ Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom,khiss
   prevent sending. Each recipient gets one message in their selected interface language
   (default Uzbek). Users who turned reminders off or blocked the bot are skipped.
 
-Anyone else who types `/stats`, `/fails`, `/users`, `/invites`, `/ai`, `/update`, `/restart`, `/version`, `/setkey` or `/broadcast` gets no reply, as for an unknown command.
+Anyone else who types `/stats`, `/fails`, `/users`, `/bonus`, `/invites`, `/ai`, `/update`, `/restart`, `/version`, `/setkey` or `/broadcast` gets no reply, as for an unknown command.
 
 Set `STATS_DAILY_HOUR=21` to also get a short summary every day at 21:00.
 Telegram user ids, @usernames and first/last names, command names and message types are
@@ -244,6 +255,7 @@ editorbot/
 ├── key_manager.py    # Per-provider API key rotation and shared error types
 ├── net_tls.py        # HTTPS trust: the PC's own certificates (truststore) + CA_BUNDLE
 ├── subscription.py   # Required channel subscription check (REQUIRED_CHANNEL)
+├── bonus_bot.py      # /bonus: an admin gives bonus videos, the person gets a message with the reason
 ├── payments.py       # Video packs for Telegram Stars (/buy, /payments, /refund)
 ├── updater.py        # /update steps: git fetch/pull, pip, tests, rollback
 ├── update_bot.py     # /update, /restart, /version admin commands and the after-restart report
@@ -380,6 +392,9 @@ trafikni o'z sertifikati bilan qayta imzolayapti va bot AI xizmatlariga ulana ol
   bonus video turadi. Bonus videolar kunlik bepul video tugagach, Stars paketidan oldin
   ishlatiladi, muddati yo'q, montaj xato bilan tugasa yoki bekor qilinsa qaytadi.
   Sozlash: `REFERRAL_BONUS=3` (0 = bonus yo'q), `REFERRAL_MAX_BONUS=30`.
+- **`/bonus @ali 5 sabab`** (admin): istalgan odamga bonus video beradi, bot unga nechta va nima
+  uchun olganini yozadi. `/bonus hammaga 1 sabab` hammaga. Avval ko'rsatadi, tugma bosilgach beradi.
+  Bu videolar taklif bonusining 30 talik chegarasiga kirmaydi.
 - **Video ostida tugmalar**: "🔁 Boshqa uslubda" (shu videoni qayta yuklamasdan boshqa
   uslub tanlash) va "👥 Do'stga ulashish".
 - **`/broadcast update`** — tayyor yangilanish e’loni. **`/broadcast matn`** orqali

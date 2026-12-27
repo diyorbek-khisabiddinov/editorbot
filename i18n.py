@@ -769,6 +769,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "cmd.stats": ("Statistika", "Статистика", "Статистика", "Statistics"),
     "cmd.users": ("Foydalanuvchilar", "Пользователи", "Пайдаланушылар", "Users"),
     "cmd.invites": ("Takliflar reytingi", "Рейтинг приглашений", "Шақырулар рейтингі", "Invite leaderboard"),
+    "cmd.bonus": ("Bonus video berish", "Подарить бонусные видео", "Бонус бейне беру", "Give bonus videos"),
     "cmd.fails": ("Xato bo'lgan videolar", "Видео с ошибками", "Қатесі бар бейнелер", "Failed videos"),
     "cmd.broadcast": ("Hammaga xabar yuborish", "Рассылка всем", "Барлығына хабарлама", "Message everyone"),
     "cmd.ai": ("AI holati", "Состояние AI", "AI күйі", "AI status"),
@@ -1037,6 +1038,17 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "🎁 Использовано 1 бонусное видео, осталось: {left}.",
         "🎁 1 бонус бейне жұмсалды, қалды: {left}.",
         "🎁 1 bonus video used, {left} left.",
+    ),
+    # Sent when an admin gives bonus videos with /bonus (bonus_bot.py).
+    "bonus.gift": (
+        "🎁 Sizga <b>{videos} ta bonus video</b> berildi!\n\n<b>Nima uchun:</b> {reason}\n\n"
+        "Endi bonus videolaringiz: {total}. Kunlik bepul videolar tugaganda o'zi ishlatiladi.",
+        "🎁 Вам начислены бонусные видео: <b>+{videos}</b>!\n\n<b>За что:</b> {reason}\n\n"
+        "Теперь у вас бонусных видео: {total}. Они тратятся сами после бесплатных видео на день.",
+        "🎁 Сізге <b>{videos} бонус бейне</b> берілді!\n\n<b>Не үшін:</b> {reason}\n\n"
+        "Енді бонус бейнелеріңіз: {total}. Күндік тегін бейнелер біткенде өзі жұмсалады.",
+        "🎁 Bonus videos for you: <b>+{videos}</b>!\n\n<b>Why:</b> {reason}\n\n"
+        "Your bonus videos now: {total}. They are used automatically after your free videos of the day.",
     ),
     "bonus.start_left": (
         "🎁 Sizda {left} ta bonus video bor (kunlik bepul videolar tugaganda ishlatiladi). Ko'proq: /invite",

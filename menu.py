@@ -29,7 +29,7 @@ USER_COMMANDS: tuple[str, ...] = ("start", "app", "script", "teleprompter", "set
 # commands still work when typed.
 APP_COMMANDS: tuple[str, ...] = ("start", "app")
 ADMIN_COMMANDS: tuple[str, ...] = (
-    "stats", "users", "invites", "fails", "payments", "broadcast", "ai", "ytdlp", "cookies", "version", "update", "restart", "setkey", "camera",
+    "stats", "users", "bonus", "invites", "fails", "payments", "broadcast", "ai", "ytdlp", "cookies", "version", "update", "restart", "setkey", "camera",
 )
 RETRY_AFTER_ERROR_SEC = 600.0  # after a failed call, wait before trying that chat again
 _CACHE_MAX = 20_000
