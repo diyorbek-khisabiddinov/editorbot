@@ -25,6 +25,9 @@ from i18n import norm_lang, t
 logger = logging.getLogger(__name__)
 
 USER_COMMANDS: tuple[str, ...] = ("start", "app", "script", "teleprompter", "settings", "buy", "invite", "language", "cancel")
+# With the Mini App on, people's menu holds only the way in: everything else is inside. The other
+# commands still work when typed.
+APP_COMMANDS: tuple[str, ...] = ("start", "app")
 ADMIN_COMMANDS: tuple[str, ...] = (
     "stats", "users", "invites", "fails", "payments", "broadcast", "ai", "ytdlp", "cookies", "version", "update", "restart", "setkey", "camera",
 )
@@ -32,9 +35,10 @@ RETRY_AFTER_ERROR_SEC = 600.0  # after a failed call, wait before trying that ch
 _CACHE_MAX = 20_000
 
 
-def menu_commands(lang: str | None, *, admin: bool = False, admin_commands: Iterable[str] = ADMIN_COMMANDS) -> list[BotCommand]:
+def menu_commands(lang: str | None, *, admin: bool = False, admin_commands: Iterable[str] = ADMIN_COMMANDS,
+                  user_commands: Iterable[str] = USER_COMMANDS) -> list[BotCommand]:
     """The menu for one language; admins get their commands after the usual ones."""
-    names = list(USER_COMMANDS) + (list(admin_commands) if admin else [])
+    names = list(user_commands) + (list(admin_commands) if admin else [])
     return [BotCommand(command=name, description=t(lang, f"cmd.{name}")) for name in names]
 
 
@@ -55,6 +59,7 @@ class CommandMenu:
         save_sig: Callable[[int, str], Awaitable[None]],
         admin_ids: set[int],
         admin_commands: Iterable[str] = ADMIN_COMMANDS,
+        user_commands: Iterable[str] = USER_COMMANDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._set = set_commands
@@ -63,13 +68,15 @@ class CommandMenu:
         self._save_sig = save_sig
         self.admin_ids = admin_ids  # the shared admin set, so newly found admins count at once
         self.admin_commands = tuple(admin_commands)
+        self.user_commands = tuple(user_commands)
         self._clock = clock
         self._done: dict[int, str] = {}  # user id -> signature already in place (this run)
         self._failed: dict[int, float] = {}  # user id -> when the last call failed
         self._busy: set[int] = set()
 
     def _menu(self, user_id: int, lang: str) -> tuple[list[BotCommand], str]:
-        commands = menu_commands(lang, admin=user_id in self.admin_ids, admin_commands=self.admin_commands)
+        commands = menu_commands(lang, admin=user_id in self.admin_ids, admin_commands=self.admin_commands,
+                                 user_commands=self.user_commands)
         return commands, menu_signature(lang, commands)
 
     async def ensure(self, user_id: int, chat_id: int | None, chat_type: str | None, lang: str | None = None) -> bool:

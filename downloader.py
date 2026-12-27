@@ -1158,6 +1158,16 @@ def keep_for_edit(tmp_dir: Path, file_unique_id: str | None, src: Path) -> Path 
     return path
 
 
+def keep_for_a_day(tmp_dir: Path, file_unique_id: str, src: Path, hours: float = 24.0) -> Path | None:
+    """keep_for_edit for a video with no other copy to go back to: kept longer than KEEP_HOURS."""
+    path = keep_for_edit(tmp_dir, file_unique_id, src)
+    if path is not None:
+        until = time.time() + (hours - KEEP_HOURS) * 3600
+        with contextlib.suppress(OSError):
+            os.utime(path, (until, until))
+    return path
+
+
 def find_kept(tmp_dir: Path, file_unique_id: str | None, max_age_hours: float = KEEP_HOURS) -> Path | None:
     if not file_unique_id:
         return None

@@ -8,6 +8,7 @@ import html
 import logging
 import shutil
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from aiogram import Bot
@@ -17,7 +18,7 @@ from aiogram.types import FSInputFile
 from config import LOCAL_API_WORKDIR, Settings
 from db import Job, JobDatabase
 from app_upload import APP_VIDEO
-from downloader import find_kept
+from downloader import find_kept, keep_for_a_day
 from editor import CaptionPlan, VideoEditor
 from i18n import fmt_dur, has, norm_lang, summary, t
 from retention import after_video_keyboard, reward_inviter
@@ -26,8 +27,10 @@ from styles import EditOptions, get_preset
 
 logger = logging.getLogger(__name__)
 
+KEEP_FREE_DISK = 5 * 1024**3  # finished videos stay for the Mini App only while the disk has this much left
+
 # (i18n key, start %, end %) for each pipeline stage, used to draw one smooth progress bar.
-_STAGES: dict[str, tuple[str, float, float]] = {
+STAGES: dict[str, tuple[str, float, float]] = {
     "download": ("st.download", 0, 5),
     "audio": ("st.audio", 5, 8),
     "transcribe": ("st.transcribe", 8, 45),
@@ -115,6 +118,20 @@ class JobWorker:
         self._idle = asyncio.Event()  # set while no job is being claimed or edited
         self._idle.set()
         self.current_job_id: int | None = None
+        self.reasons: dict[int, str] = {}  # failed job -> what the user was told, for the Mini App
+        self.keep_output: Callable[[], bool] = lambda: False  # bot.py: can the Mini App show videos now?
+        self.progress: dict[int, tuple[str, float]] = {}  # running job -> (step, percent), for the Mini App
+
+    def _tell_app(self, job_id: int, text: str) -> str:
+        self.reasons[job_id] = text
+        for old in list(self.reasons)[:-200]:
+            del self.reasons[old]
+        return text
+
+    def _keep_for_app(self, job_id: int, path: Path) -> None:
+        with contextlib.suppress(OSError):
+            if shutil.disk_usage(self.settings.tmp_dir).free > KEEP_FREE_DISK:
+                keep_for_a_day(self.settings.tmp_dir, f"out:{job_id}", path)
 
     def stop(self) -> None:
         """Signal the worker loop to stop after the current poll/job."""
@@ -267,9 +284,10 @@ class JobWorker:
 
         async def progress(stage: str, frac: float) -> None:
             current_stage[0] = stage
-            key, lo, hi = _STAGES.get(stage, ("st.other", 0, 100))
+            key, lo, hi = STAGES.get(stage, ("st.other", 0, 100))
             label = t(lang, key)
             pct = lo + (hi - lo) * max(0.0, min(1.0, frac))
+            self.progress[job.id] = (stage, pct)
             text = f"{summary}\n\n{label}…\n{_bar(pct)} {pct:.0f}%"
             now = time.monotonic()
             # Telegram allows ~1 edit/sec per chat; stay well below.
@@ -357,6 +375,9 @@ class JobWorker:
                 logger.warning("job_id=%d could not send an attachment.", job.id, exc_info=True)
 
             await self._safe_edit_status(job, done_status(lang, done_no, summary))
+            if self.keep_output():
+                # Watched and saved in the Mini App for a day; Telegram has it in the chat for good.
+                await asyncio.to_thread(self._keep_for_app, job.id, result.output_path)
             try:
                 # A friend invited this user: their first finished video earns the friend a bonus.
                 await reward_inviter(self.db, self.bot, self.settings.retention, job.user_id)
@@ -377,26 +398,26 @@ class JobWorker:
             logger.error("Job #%d timed out.", job.id)
             limit = self.settings.timeout_for(job.duration_sec)
             await self.db.mark_failed(job.id, f"Job timed out after {limit}s.", current_stage[0])
-            await self._safe_edit_status(job, t(lang, "timeout", job_id=job.id, limit=limit))
+            await self._safe_edit_status(job, self._tell_app(job.id, t(lang, "timeout", job_id=job.id, limit=limit)))
             await self._notify_admins(job, f"timed out after {limit}s", current_stage[0])
         except FileTooBig as exc:
             # Telegram's limit, not a fault of the bot: the user gets a way around it.
             logger.warning("Job #%d: %s", job.id, exc)
             await self.db.mark_failed(job.id, short_error(exc, 1000), "download")
             await self._safe_edit_status(
-                job, "❌ " + t(lang, "e.too_big", max_mb=exc.max_mb,
-                                                   size=exc.size_bytes / 1048576)
+                job, self._tell_app(job.id, "❌ " + t(lang, "e.too_big", max_mb=exc.max_mb, size=exc.size_bytes / 1048576))
             )
         except Exception as exc:
             logger.exception("Job #%d failed at stage %s: %s", job.id, current_stage[0], exc)
             await self.db.mark_failed(job.id, short_error(exc, 1000), current_stage[0])
             detail = short_error(exc)
-            text = f"❌ {html.escape(format_error(exc, self.settings, lang))}"
+            text = self._tell_app(job.id, f"❌ {html.escape(format_error(exc, self.settings, lang))}")
             if job.user_id in self.settings.admin_ids:
                 # The admin sent it: show the real reason right here, no need to open bot.log.
                 text += f"\n\n<code>#{job.id} {html.escape(current_stage[0])}: {html.escape(detail)}</code>"
             await self._safe_edit_status(job, text)
             await self._notify_admins(job, detail, current_stage[0])
         finally:
+            self.progress.pop(job.id, None)
             shutil.rmtree(job_dir, ignore_errors=True)
             logger.debug("Cleaned up temp directory %s", job_dir)

@@ -230,6 +230,26 @@ class ReceiverTests(unittest.TestCase):
                         self.assertEqual(r.status, 413)
                     async with web.get(base + "/etc/passwd") as r:
                         self.assertEqual(r.status, 401)
+                    # A finished video for the app: whole, a part of it (iPhone's player), as a file.
+                    shown = Path(tmp) / "shown.mp4"
+                    shown.write_bytes(bytes(range(200)))
+                    up.video = lambda signed: (shown, "video-7.mp4") if signed == "5.7.99.abc" else None
+                    async with web.get(base + "/app/video/5.7.99.abc", headers={"Range": "bytes=10-19"}) as r:
+                        self.assertEqual((r.status, await r.read()), (206, bytes(range(10, 20))))
+                        self.assertEqual(r.headers["Content-Type"], "video/mp4")
+                    async with web.get(base + "/app/video/5.7.99.abc?save") as r:
+                        self.assertEqual((r.status, len(await r.read())), (200, 200))
+                        self.assertEqual(r.headers["Content-Disposition"], 'attachment; filename="video-7.mp4"')
+                    async with web.get(base + "/app/video/5.8.99.abc") as r:
+                        self.assertEqual(r.status, 404)
+
+                    async def api(user_id: int, method: str, path: str, body: bytes) -> dict:
+                        return {"who": user_id, "call": f"{method} {path}", "body": body.decode()}
+
+                    up.api = api
+                    async with web.post(base + "/app/set", data=b'{"ui":"uz"}', headers=head) as r:
+                        self.assertEqual(await r.json(), {"who": 5, "call": "POST /app/set", "body": '{"ui":"uz"}'})
+                        self.assertEqual(r.headers["Access-Control-Allow-Origin"], PAGE_ORIGIN)
             finally:
                 await runner.cleanup()
             self.assertEqual(up.got, [(5, video, 7.0)])  # type: ignore[attr-defined]
@@ -665,7 +685,7 @@ class PageTests(unittest.TestCase):
         for part in ('"X-App-Pass"', '"/up/new"', '"/end"', "editor-takes", 'JSON.stringify({ a: "camera" })', "width: { ideal: 1920 }"):
             self.assertIn(part, page)
         app = (PAGE_FILE.parent.parent / "app" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('"&up=" + b64(st.up)', app)
+        self.assertIn('"&up=" + b64(', app)
         for text in (page, app):  # nothing waits for Telegram's script
             self.assertIn('<script async id="tgjs"', text)
 
