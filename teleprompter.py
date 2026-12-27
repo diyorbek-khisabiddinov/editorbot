@@ -8,7 +8,8 @@ don't send that part, and the page reads it on the phone.
 
 When the page is not reachable (Pages not switched on yet, no internet, the address too long for
 a button), the bot sends the same page as an .html file with the text inside instead, which
-opens in Chrome or Safari.
+opens in Chrome on Android. Telegram on iPhone previews the file without JavaScript, so the
+text is also written into it as plain paragraphs (readable, not scrolling).
 
 Settings (.env):
 - TELEPROMPTER=0 turns the teleprompter off.
