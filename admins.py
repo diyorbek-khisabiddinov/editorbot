@@ -18,6 +18,16 @@ def normalize_username(name: str | None) -> str:
     return (name or "").strip().lstrip("@").lower()
 
 
+async def has_unlimited_edits(db, admin_ids: set[int], user) -> bool:  # type: ignore[no-untyped-def]
+    """The bot's owner edits without limits. Uses the existing account binding if the Telegram
+    username has changed hands."""
+    matches_name = normalize_username(getattr(user, "username", None)) == "khissab"
+    if not matches_name and user.id not in admin_ids:
+        return False
+    owner = (await db.get_pinned_admins()).get("khissab")
+    return user.id == owner if owner is not None else matches_name
+
+
 class AdminRegistry:
     """Keeps `ids` (a set shared with the rest of the bot) up to date as admins show up."""
 

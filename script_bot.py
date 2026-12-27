@@ -431,6 +431,18 @@ def create_script_router(
                                 target=target if target in LANGS else None, heard=heard)
         await _write(message.bot, user, token, note=note)
 
+    async def start_topic(message: Message, topic: str) -> None:
+        """A topic typed in the Mini App (miniapp.py): the same checks and limits as /script."""
+        user = message.from_user
+        if user is None or user.is_bot:
+            return
+        if not ss.enabled:
+            await message.answer(t(await _lang(user), "scr.off"))
+            return
+        await _start(message, topic)
+
+    router.start_topic = start_topic  # type: ignore[attr-defined]
+
     @router.message(Command("script", "ssenariy", "scenario", "hook", "hooks"))
     async def cmd_script(message: Message, command: CommandObject) -> None:
         user = message.from_user

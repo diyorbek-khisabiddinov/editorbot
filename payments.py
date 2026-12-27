@@ -24,7 +24,7 @@ import html
 import logging
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
 from aiogram import F, Router
@@ -116,6 +116,23 @@ def check_pre_checkout(ps: PaymentSettings, payload: str | None, currency: str |
     return ps.find(pack.videos, pack.stars) is not None
 
 
+def invoice_fields(pack: Pack, lang: str) -> dict:
+    """One pack's invoice, the same in the chat and in the Mini App."""
+    title = t(lang, "pay.title", videos=pack.videos)[:32]
+    return {
+        "title": title,
+        "description": t(lang, "pay.desc", videos=pack.videos)[:255],
+        "payload": make_payload(pack),
+        "provider_token": "",
+        "currency": CURRENCY,
+        "prices": [LabeledPrice(label=title, amount=pack.stars)],
+    }
+
+
+async def send_pack_invoice(bot, chat_id: int, pack: Pack, lang: str) -> None:  # type: ignore[no-untyped-def]
+    await bot.send_invoice(chat_id=chat_id, **invoice_fields(pack, lang))
+
+
 # --- Texts and buttons ---------------------------------------------------------------------
 
 def pack_button_text(lang: str, pack: Pack) -> str:
@@ -164,7 +181,9 @@ def _fmt_ts(ts: float) -> str:
 
 # --- Router --------------------------------------------------------------------------------
 
-def create_payments_router(*, db: JobDatabase, ps: PaymentSettings, admin_ids: set[int]) -> Router:
+def create_payments_router(*, db: JobDatabase, ps: PaymentSettings, admin_ids: set[int],
+                           reply: Callable[..., Awaitable[None]] | None = None) -> Router:
+    """reply(message, user, lang, text): answers with a fresh Mini App button (miniapp.py)."""
     router = Router()
 
     async def send_buy_menu(bot, chat_id: int, user) -> None:  # type: ignore[no-untyped-def]
@@ -202,15 +221,7 @@ def create_payments_router(*, db: JobDatabase, ps: PaymentSettings, admin_ids: s
             return
         await callback.answer()
         chat = getattr(callback.message, "chat", None)
-        await callback.bot.send_invoice(
-            chat_id=chat.id if chat else user.id,
-            title=t(lang, "pay.title", videos=pack.videos)[:32],
-            description=t(lang, "pay.desc", videos=pack.videos)[:255],
-            payload=make_payload(pack),
-            provider_token="",
-            currency=CURRENCY,
-            prices=[LabeledPrice(label=t(lang, "pay.title", videos=pack.videos)[:32], amount=pack.stars)],
-        )
+        await send_pack_invoice(callback.bot, chat.id if chat else user.id, pack, lang)
         with contextlib.suppress(Exception):
             await db.log_event(user.id, "pay_invoice", str(pack.videos))
 
@@ -252,7 +263,11 @@ def create_payments_router(*, db: JobDatabase, ps: PaymentSettings, admin_ids: s
                     user.id, pack.videos, paid.total_amount, charge_id)
         with contextlib.suppress(Exception):
             await db.log_event(user.id, "pay", str(pack.videos))
-        await message.answer(t(lang, "pay.done", videos=pack.videos, left=balance), parse_mode="HTML")
+        done = t(lang, "pay.done", videos=pack.videos, left=balance)
+        if reply is not None:
+            await reply(message, user, lang, done)
+        else:
+            await message.answer(done, parse_mode="HTML")
         name = f"@{user.username}" if user.username else html.escape(user.full_name or str(user.id))
         for admin_id in list(admin_ids):
             if admin_id == user.id:

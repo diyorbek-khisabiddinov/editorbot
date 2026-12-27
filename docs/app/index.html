@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="editorbot-app" content="1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Editor</title>
+<!-- Editor bot's Mini App (miniapp.py). The bot writes the user's settings and balance into the
+     address after "#app=" (it never goes to a server); what the user changes goes back to the bot
+     with Telegram.WebApp.sendData, which closes this page. -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+@font-face{font-family:Onest;font-weight:100 900;src:url(fonts/onest-latin-ext-wght-normal.woff2) format("woff2");unicode-range:U+100-2BA,U+2BD-2C5,U+1E00-1EFF,U+20A0-20AB,U+20AD-20CF;font-display:swap}
+@font-face{font-family:Onest;font-weight:100 900;src:url(fonts/onest-cyrillic-ext-wght-normal.woff2) format("woff2");unicode-range:U+492-49D,U+4A0-4A5,U+4AE-4AF,U+4B2-4B3,U+4B6-4BB,U+4CF-4D9,U+4E2-4EB;font-display:swap}
+@font-face{font-family:Onest;font-weight:100 900;src:url(fonts/onest-cyrillic-wght-normal.woff2) format("woff2");unicode-range:U+401-40C,U+40E-44F,U+451-45F,U+490-491,U+4B0-4B1,U+2116;font-display:swap}
+@font-face{font-family:Onest;font-weight:100 900;src:url(fonts/onest-latin-wght-normal.woff2) format("woff2");unicode-range:U+0-FF,U+131,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+2009,U+2013-2014,U+2018-201E,U+2022,U+2026,U+2212;font-display:swap}
+@font-face{font-family:cOswald;src:url(fonts/Oswald-Bold.woff2) format("woff2")}
+@font-face{font-family:cManrope;src:url(fonts/Manrope-ExtraBold.woff2) format("woff2")}
+@font-face{font-family:cMontBlack;src:url(fonts/Montserrat-Black.woff2) format("woff2")}
+@font-face{font-family:cMontX;src:url(fonts/Montserrat-ExtraBold.woff2) format("woff2")}
+@font-face{font-family:cMont;src:url(fonts/Montserrat-Bold.woff2) format("woff2")}
+@font-face{font-family:cSerif;src:url(fonts/EditorSerif-Bold.woff2) format("woff2")}
+@font-face{font-family:cInter;src:url(fonts/InterDisplay-Bold.woff2) format("woff2")}
+@font-face{font-family:cOnest;src:url(fonts/Onest-Bold.woff2) format("woff2")}
+
+:root{color-scheme:dark;--bg:#0a0b09;--s1:#151713;--s2:#20231c;--line:#2c3027;--ink:#f5f7ef;--mute:#9da392;
+  --lime:#d1fe17;--on:#0d1000;--vio:#8f63ff;--r:22px;--nav:68px;
+  --st:calc(max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px)) + var(--tg-content-safe-area-inset-top,0px));
+  --sb:max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.45 Onest,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+button,textarea{font:inherit;color:inherit}
+button{border:0;background:none;padding:0;cursor:pointer;text-align:start}
+:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+h1,h2,h3,p{margin:0}
+h1{font-size:34px;line-height:1.05;font-weight:750;letter-spacing:-.025em}
+h2{font-size:19px;line-height:1.2;font-weight:650;letter-spacing:-.01em}
+.mute{color:var(--mute)} small{font-size:13.5px;line-height:1.35}
+svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+
+#app{max-width:460px;margin:0 auto;padding:calc(var(--st) + 14px) 16px calc(var(--nav) + var(--sb) + 28px);min-height:100%}
+body.dirty #app{padding-bottom:calc(var(--nav) + var(--sb) + 104px)}
+.view{display:none}.view.on{display:block}
+.head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-bottom:14px}
+.view>h1{margin:10px 0 6px}.view>h1+p{margin-bottom:18px}
+.logo{display:flex;align-items:center;gap:9px;font-weight:750;font-size:19px;letter-spacing:-.02em}
+.logo b{width:28px;height:28px;border-radius:8px;background:var(--lime);display:flex;gap:3px;align-items:center;justify-content:center}
+.logo b i{width:4px;border-radius:2px;background:var(--on);height:14px}.logo b i:nth-child(2){height:7px}
+.pill{display:flex;align-items:center;gap:7px;height:44px;padding:0 15px;border-radius:99px;background:var(--s1);font-weight:600;font-size:15px}
+.pill::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--lime)}
+
+/* monitor: the caption as the video shows it */
+.mon{position:relative;border-radius:28px;background:radial-gradient(120% 90% at 70% 0,#272b20,#12140f 70%);overflow:hidden;container-type:inline-size}
+.stage{height:min(300px,40vh);min-height:220px;display:flex;justify-content:center;padding:52px 18px 26px;align-items:center}
+.stage.top{align-items:flex-start}.stage.bottom{align-items:flex-end}
+.cap{text-align:center;max-width:94%;text-wrap:balance;line-height:1.12;overflow-wrap:anywhere}
+.cap span{display:inline-block;border-radius:.18em;transition:color .12s,background .12s}
+.cap .pillw{padding:.02em .2em}
+.cap.boxed{background:#000a;padding:.28em .55em;border-radius:.4em}
+.mon .top{position:absolute;inset:14px 14px auto;display:flex;justify-content:space-between;align-items:center;z-index:2}
+.tag{line-height:1.2;font-size:14px;font-weight:600;color:var(--mute)}
+.chipb{display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 16px;border-radius:99px;background:#ffffff14;font-weight:600;font-size:15px}
+
+/* timeline: speech stays, pauses go */
+.tl{padding:0 14px 14px}
+.track{display:flex;align-items:center;height:46px;gap:0;position:relative}
+.seg{height:100%;border-radius:9px;background:var(--lime);display:flex;align-items:center;justify-content:space-evenly;overflow:hidden;padding:0 4px;margin-right:2px;transition:flex-grow .5s cubic-bezier(.3,.9,.3,1)}
+.seg i{width:2px;border-radius:1px;background:#0d1000b0;flex:none}
+.gap{height:100%;transition:flex-grow .5s cubic-bezier(.3,.9,.3,1);border-radius:6px;margin-right:2px;background:repeating-linear-gradient(115deg,#ffffff1c 0 3px,transparent 3px 7px)}
+.head-l{position:absolute;top:-5px;bottom:-5px;width:2px;background:#fff;border-radius:2px;left:0;animation:run 9s linear infinite}
+@keyframes run{to{left:100%}}
+.tlt{display:flex;justify-content:space-between;font-size:13.5px;color:var(--mute);margin-top:9px;font-variant-numeric:tabular-nums}
+.tlt b{color:var(--ink);font-weight:600}
+
+.cta{display:flex;width:100%;align-items:center;justify-content:center;gap:10px;min-height:58px;border-radius:20px;background:var(--lime);color:var(--on);font-weight:700;font-size:18px;letter-spacing:-.01em;transition:transform .12s}
+.cta:active,.tile:active,.card:active{transform:scale(.98)}
+.cta:disabled{background:var(--s2);color:var(--mute);cursor:default}
+.gapv{margin-top:12px}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+.tile{border-radius:var(--r);background:var(--s1);padding:16px;min-height:136px;display:flex;flex-direction:column;justify-content:space-between;transition:transform .12s}
+.tile strong{display:block;font-size:18px;font-weight:650;letter-spacing:-.01em;line-height:1.2}
+.tile.vio{background:var(--vio);color:#0d0420}
+.tile small{color:var(--mute)}.tile.vio small{color:#0d0420}
+.row{display:flex;align-items:center;gap:14px;width:100%;padding:14px 16px;min-height:60px;background:var(--s1);border-radius:var(--r)}
+.row .g{flex:1}.row strong{font-weight:600}
+
+/* styles */
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.card{position:relative;border-radius:var(--r);background:var(--s1);overflow:hidden;transition:transform .12s;box-shadow:inset 0 0 0 1px transparent}
+.card .pick{display:block;width:100%}
+.card .face{height:148px;display:flex;align-items:center;justify-content:center;padding:14px 10px;background:radial-gradient(120% 90% at 70% 0,#272b20,#12140f 75%);container-type:inline-size}
+.card .meta{padding:12px 14px 14px;display:block}
+.card .meta b{display:block;font-size:17px;font-weight:650;letter-spacing:-.01em}
+.card .meta small{display:block;color:var(--mute);margin-top:2px}
+.card.on::after{content:"";position:absolute;inset:0;border-radius:var(--r);box-shadow:inset 0 0 0 3px var(--lime);pointer-events:none}
+.card .ok{position:absolute;top:12px;left:12px;width:26px;height:26px;border-radius:50%;background:var(--lime);color:var(--on);display:none;place-items:center}
+.card .ok svg{width:16px;height:16px;stroke-width:3}
+.card.on .ok{display:grid}
+.play{position:absolute;top:2px;right:2px;width:48px;height:48px;display:grid;place-items:center}
+.play span{width:32px;height:32px;border-radius:50%;background:#ffffff1f;display:grid;place-items:center}
+.play svg{width:13px;height:13px;fill:currentColor;stroke:none}
+.auto{display:flex;align-items:center;gap:14px;width:100%;padding:18px;border-radius:var(--r);background:var(--s1);margin-bottom:12px;position:relative}
+.auto.on{background:var(--lime);color:var(--on)}.auto.on small{color:#2c3500}
+.auto small{color:var(--mute);display:block;margin-top:2px}
+.sec{margin:26px 0 12px}
+
+/* settings */
+.box{background:var(--s1);border-radius:var(--r);padding:16px;margin-top:12px}
+.box h3{font-size:16px;font-weight:600;margin-bottom:10px;display:flex;justify-content:space-between;gap:10px}
+.box h3 span{color:var(--mute);font-weight:400}
+.sgm{display:flex;background:var(--bg);border-radius:15px;padding:4px;gap:2px}
+.sgm button{flex:1 1 auto;min-height:44px;border-radius:12px;text-align:center;font-weight:550;font-size:15px;padding:0 6px;color:var(--mute)}
+.sgm button.on{background:var(--ink);color:#0a0b09;font-weight:650}
+.box+.note,.box .note{color:var(--mute);font-size:14px;margin-top:10px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{min-height:44px;padding:0 15px;border-radius:14px;background:var(--s2);font-size:15px;font-weight:550}
+.chips button.on{background:var(--ink);color:#0a0b09;font-weight:650}
+.sw{display:flex;justify-content:space-between}
+.sw button{width:44px;height:44px;border-radius:50%;display:grid;place-items:center}
+.sw i{width:30px;height:30px;border-radius:50%;background:var(--c)}
+.sw .on{box-shadow:inset 0 0 0 2.5px var(--ink)}
+.fmt{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.fmt button{border-radius:16px;background:var(--s2);padding:14px 6px 11px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:9px;min-height:104px;text-align:center;font-weight:600;font-size:15px}
+.fmt i{width:26px;border:2.5px solid var(--mute);border-radius:5px;aspect-ratio:var(--a)}
+.fmt small{display:block;font-weight:400;color:var(--mute);font-size:13px}
+.fmt .on{background:var(--ink);color:#0a0b09}.fmt .on i{border-color:#0a0b09;background:var(--lime)}.fmt .on small{color:#4b5042}
+.tg{display:flex;align-items:center;gap:14px;width:100%;padding:12px 0;min-height:60px}
+.tg+.tg{border-top:1px solid var(--line)}
+.tg .g{flex:1}.tg strong{font-weight:600;display:block}.tg small{color:var(--mute)}
+.tg u{width:50px;height:30px;border-radius:99px;background:var(--s2);position:relative;flex:none;transition:background .18s}
+.tg u::after{content:"";position:absolute;width:24px;height:24px;border-radius:50%;background:var(--mute);top:3px;left:3px;transition:transform .18s,background .18s}
+.tg[aria-checked=true] u{background:var(--lime)}.tg[aria-checked=true] u::after{transform:translateX(20px);background:var(--on)}
+.stick{position:sticky;top:var(--st);z-index:4;background:var(--bg);margin:0 -16px;padding:0 16px 10px}
+.stick .stage{height:172px;min-height:0;padding:20px 18px}
+
+/* script */
+textarea{display:block;width:100%;min-height:172px;resize:none;border:0;border-radius:var(--r);background:var(--s1);padding:18px;font-size:19px;line-height:1.4}
+textarea::placeholder{color:#7d8374}
+textarea:focus{outline:2px solid var(--lime)}
+.hint{display:flex;gap:8px;overflow-x:auto;margin:12px -16px 0;padding:0 16px;scrollbar-width:none}
+.hint button{flex:none;min-height:44px;padding:0 15px;border-radius:14px;border:1px solid var(--line);font-size:15px;color:var(--mute)}
+
+/* balance */
+.big{border-radius:28px;background:var(--lime);color:var(--on);padding:20px}
+.big .n{font-size:104px;line-height:.86;font-weight:800;letter-spacing:-.06em;margin:12px 0 10px}
+.big .t{display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.big button{width:44px;height:44px;margin:-10px;display:grid;place-items:center}
+.two{display:grid;grid-template-columns:1fr 1fr;border-top:1.5px solid #0d100030;margin-top:16px;padding-top:14px;gap:12px}
+.two b{font-size:26px;font-weight:750;line-height:1.1;display:block;letter-spacing:-.02em}
+.pk{display:flex;align-items:center;gap:14px;width:100%;min-height:72px;padding:12px 16px;border-radius:var(--r);background:var(--s1);margin-top:10px}
+.pk .g{flex:1}.pk b{font-size:19px;font-weight:650;letter-spacing:-.01em}.pk small{color:var(--mute);display:block}
+.pk .st{font-weight:700;font-size:18px;display:flex;align-items:center;gap:6px}
+.star{width:19px;height:19px;fill:var(--lime);stroke:none}
+.pk.on{box-shadow:inset 0 0 0 3px var(--lime)}
+.inv{border-radius:var(--r);background:var(--vio);color:#0d0420;padding:18px;margin-top:26px}
+.inv p{margin:6px 0 14px}.inv .cta{background:#0d0420;color:#fff}
+
+/* bars */
+nav{position:fixed;z-index:10;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding-bottom:var(--sb)}
+nav div{max-width:460px;margin:0 auto;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);height:var(--nav)}
+nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:13px;font-weight:550;color:var(--mute)}
+nav .on{color:var(--lime)}
+#save{position:fixed;z-index:9;left:0;right:0;bottom:calc(var(--nav) + var(--sb));padding:26px 16px 12px;background:linear-gradient(#0a0b0900,var(--bg) 34%);transform:translateY(120%);visibility:hidden;transition:transform .25s cubic-bezier(.3,.9,.3,1),visibility .25s}
+#save div{max-width:428px;margin:0 auto;display:flex;gap:10px}
+#save .un{flex:none;width:58px;height:58px;border-radius:20px;background:var(--s2);display:grid;place-items:center}
+body.dirty #save{transform:none;visibility:visible}
+
+/* sheets */
+#sheet{position:fixed;inset:0;z-index:20;display:none;align-items:flex-end;justify-content:center;background:#000a}
+#sheet.on{display:flex}
+#sheet .in{width:100%;max-width:460px;max-height:94%;overflow-y:auto;background:var(--s1);border-radius:28px 28px 0 0;padding:20px 16px calc(var(--sb) + 18px);animation:up .28s cubic-bezier(.2,.9,.3,1)}
+@keyframes up{from{transform:translateY(60px);opacity:0}}
+#sheet video{display:block;width:100%;height:min(52vh,430px);object-fit:cover;object-position:50% 42%;border-radius:20px;background:#000;margin:14px 0}
+.sh{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.x{width:44px;height:44px;border-radius:50%;background:var(--s2);display:grid;place-items:center;flex:none}
+.bub{background:var(--s2);border-radius:20px 20px 20px 6px;padding:13px 16px;margin:16px 0;white-space:pre-line;max-width:92%;overflow-wrap:anywhere}
+.ghost{background:var(--s2);color:var(--ink)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.tag small{display:block;font-weight:400;font-size:13px}
+.old{opacity:.45}
+.why{display:block;text-align:center;margin-top:12px}
+body.typing nav,body.typing #save{display:none}
+#toast{position:fixed;z-index:30;left:16px;right:16px;bottom:calc(var(--nav) + var(--sb) + 16px);max-width:428px;margin:0 auto;background:var(--ink);color:#0a0b09;border-radius:16px;padding:14px 18px;font-weight:600;text-align:center;opacity:0;visibility:hidden;transform:translateY(12px);transition:.2s}
+#toast.on{opacity:1;visibility:visible;transform:none}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main id="app">
+  <section class="view" id="v-home">
+    <div class="head"><div class="logo"><b><i></i><i></i><i></i></b>Editor</div><button class="pill" data-go="bal" id="pill"></button></div>
+    <div class="mon"><div class="top"><span class="tag" id="hName"></span><button class="chipb" data-go="style" data-s="change"></button></div>
+      <div class="stage"><div id="hCap"></div></div>
+      <div class="tl"><div class="track" id="hTl"></div><div class="tlt" id="hTt"></div></div></div>
+    <button class="cta gapv" id="send"></button>
+    <div class="tiles" id="tiles"><button class="tile" data-go="script" id="tScr"></button><button class="tile vio" id="tTp"></button></div>
+    <button class="row gapv" id="tInv"></button>
+  </section>
+
+  <section class="view" id="v-style">
+    <h1 data-s="style"></h1><p class="mute" data-s="styleSub"></p>
+    <button class="auto" id="auto" data-p="auto"></button>
+    <div class="grid" id="pro"></div>
+    <h2 class="sec" data-s="classic"></h2>
+    <div class="grid" id="classic"></div>
+  </section>
+
+  <section class="view" id="v-set">
+    <h1 style="margin-bottom:14px" data-s="set"></h1>
+    <div class="stick"><div class="mon"><div class="stage" id="sStage"><div id="sCap"></div></div></div></div>
+    <div id="set"></div>
+  </section>
+
+  <section class="view" id="v-script">
+    <h1 data-s="script"></h1><p class="mute" data-s="scriptSub"></p>
+    <textarea id="topic" maxlength="600"></textarea>
+    <div class="hint" id="hints"></div>
+    <div class="box"><h3 data-s="scriptLang"></h3><div class="chips" id="sl"></div></div>
+    <button class="cta gapv" id="write" data-s="write" disabled></button>
+    <small class="mute why" id="scLimit"></small>
+    <button class="row gapv" id="ownTp"></button>
+  </section>
+
+  <section class="view" id="v-bal">
+    <h1 style="margin-bottom:16px" data-s="bal"></h1>
+    <div class="big"><div class="t"><span data-s="freeToday"></span><button id="ref"></button></div>
+      <div class="n" id="free"></div><small id="fresh"></small>
+      <div class="two"><div><b id="bonus"></b><small data-s="bonus"></small></div><div><b id="paid"></b><small data-s="paid"></small></div></div></div>
+    <small class="mute why" id="sub"></small>
+    <div id="shop"><h2 class="sec" data-s="packs"></h2><div id="packs"></div>
+    <button class="cta gapv" id="buy"></button></div>
+    <div class="inv" id="inv"><h2 id="invH"></h2><p data-s="invP"></p><button class="cta" id="share" data-s="share"></button></div>
+  </section>
+</main>
+<div id="save"><div><button class="un" id="undo"></button><button class="cta" id="saveB" data-s="save"></button></div></div>
+<nav><div id="nav"></div></nav>
+<div id="sheet" role="dialog" aria-modal="true"><div class="in" id="sin" tabindex="-1" style="outline:0"></div></div>
+<div id="toast" role="status"></div>
+
+<script id="style-data" type="application/json">{"pro":["premium","viral","podcast","cinematic","business","vlog","stories","luxury"],"classic":["reels_dynamic","pro","minimal","reels_clean","stories_natural","talking_head"],"presets":{"reels_dynamic":{"captions":"karaoke","highlight":"yellow","cut":"tight","zoom":true,"fillers":true,"smart_cut":true,"color":true,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"pro":{"captions":"pill","highlight":"yellow","cut":"normal","zoom":true,"fillers":true,"smart_cut":true,"color":true,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"minimal":{"captions":"minimal","highlight":"yellow","cut":"normal","zoom":false,"fillers":true,"smart_cut":true,"color":true,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"reels_clean":{"captions":"clean","highlight":"yellow","cut":"normal","zoom":false,"fillers":true,"smart_cut":true,"color":false,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"stories_natural":{"captions":"box","highlight":"yellow","cut":"soft","zoom":false,"fillers":false,"smart_cut":false,"color":false,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"talking_head":{"captions":"word","highlight":"yellow","cut":"tight","zoom":true,"fillers":true,"smart_cut":true,"color":false,"position":"middle","font":"auto","size":"normal","motion":"auto"},"premium":{"captions":"premium","highlight":"gold","cut":"normal","zoom":true,"fillers":true,"smart_cut":true,"color":true,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"viral":{"captions":"viral","highlight":"yellow","cut":"tight","zoom":true,"fillers":true,"smart_cut":true,"color":true,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"podcast":{"captions":"podcast","highlight":"yellow","cut":"soft","zoom":false,"fillers":true,"smart_cut":true,"color":false,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"cinematic":{"captions":"cinematic","highlight":"gold","cut":"soft","zoom":false,"fillers":false,"smart_cut":false,"color":true,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"business":{"captions":"business","highlight":"cyan","cut":"normal","zoom":false,"fillers":true,"smart_cut":true,"color":true,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"vlog":{"captions":"vlog","highlight":"green","cut":"normal","zoom":true,"fillers":true,"smart_cut":true,"color":true,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"stories":{"captions":"stories","highlight":"yellow","cut":"soft","zoom":false,"fillers":false,"smart_cut":false,"color":false,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"luxury":{"captions":"luxury","highlight":"gold","cut":"soft","zoom":false,"fillers":true,"smart_cut":false,"color":true,"position":"bottom","font":"auto","size":"normal","motion":"auto"},"auto":{"captions":"premium","highlight":"gold","cut":"normal","zoom":true,"fillers":true,"smart_cut":true,"color":true,"position":"bottom","font":"auto","size":"normal","motion":"auto"}},"looks":{"karaoke":["Montserrat Black",76,"color",1,"#ffffff"],"pill":["Montserrat Black",74,"pill",1,"#ffffff"],"word":["Montserrat Black",106,"word",1,"#ffffff"],"clean":["Montserrat Bold",68,"color",0,"#ffffff"],"minimal":["Inter Display",62,"plain",0,"#ffffff"],"box":["Montserrat Bold",64,"box",0,"#ffffff"],"none":["Montserrat Bold",60,"none",0,"#ffffff"],"premium":["Manrope ExtraBold",92,"key",0,"#ffffff"],"viral":["Oswald",122,"color",1,"#ffffff"],"podcast":["Inter Display",76,"plain",0,"#ffffff"],"cinematic":["Editor Serif",89,"plain",0,"#fff4e9"],"business":["Onest",97,"key",0,"#ffffff"],"vlog":["Montserrat ExtraBold",99,"pill",0,"#ffffff"],"stories":["Onest",96,"box",0,"#ffffff"],"luxury":["Editor Serif",97,"key",0,"#ffffff"]},"colors":{"gold":"#ffd785","yellow":"#ffe500","green":"#33ff66","orange":"#ff8c00","cyan":"#00d5ff","pink":"#ff69b4"},"fonts":{"auto":"","inter":"Inter Display","manrope":"Manrope ExtraBold","onest":"Onest","oswald":"Oswald","montserrat":"Montserrat ExtraBold","serif":"Editor Serif"},"sizes":{"small":0.88,"normal":1.0,"large":1.16},"cuts":{"off":[99.0,99.0],"soft":[1.0,0.45],"normal":[0.6,0.3],"tight":[0.35,0.16]}}</script>
+<script>
+(function () {
+"use strict";
+const $ = i => document.getElementById(i);
+const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const tg = window.Telegram && window.Telegram.WebApp;
+const inTelegram = !!(tg && tg.platform && tg.platform !== "unknown");
+const FRESH = 600; // seconds: numbers older than this are shown as old
+
+const L = {
+uz: {
+  home: "Bosh", style: "Uslub", script: "Ssenariy", set: "Sozlama", bal: "Balans", change: "Almashtirish",
+  send: "Video yuborish", videos: "{n} ta video", endless: "Cheksiz", scTile: "Ssenariy yozdirish", scTileSub: "3 ta hook va matn",
+  tpTile: "Teleprompter", tpTileSub: "matnni o'qib suratga oling", invTile: "Do'st chaqiring, {n} ta video oling", invPlain: "Do'st chaqirish",
+  autoName: "Avto uslub", own: "O'zingizniki", cutN: "{n} ta pauza qisqardi", cutNo: "Pauzalar qoladi", stateAt: "{t} dagi holat",
+  styleSub: "Subtitr va kesish birga tanlanadi.", classic: "Klassik", auto: "Avto", autoSub: "Bot mavzu va gapirish tezligiga qarab o'zi tanlaydi",
+  sample: "Namuna: {n}", take: "Shu uslubni tanlash", close: "Yopish", save: "Saqlash", undo: "O'zgarishlarni qaytarish",
+  look: "Subtitr", color: "So'z rangi", pos: "Matn joyi", size: "Matn o'lchami", font: "Shrift", motion: "Matn harakati", cut: "Pauzalar", format: "Format", audio: "Ovoz", vlang: "Videodagi til", ui: "Bot tili",
+  noCap: "Subtitrsiz",
+  scriptSub: "Mavzuni yozing. Bot 3 ta hook va 30-60 soniyalik matn yozadi.", topicPh: "Masalan: kichik do'konga mijozni reklamasiz qanday olib kelish mumkin",
+  scriptLang: "Ssenariy tili", write: "Yozdirish", scLimit: "Har kuni {n} ta ssenariy bepul", ownTp: "O'z matnim bor", ownTpSub: "Teleprompterda ochish",
+  freeToday: "Bugungi bepul video", freshNow: "Hozirgi holat. Har kuni 00:00 da yangilanadi.", freshOld: "{t} dagi holat. Yangilash uchun ↻ ni bosing.", noState: "Balansni ko'rish uchun ↻ ni bosing.", refresh: "Yangilash",
+  bonus: "taklif bonusi", paid: "sotib olingan", needSub: "Bepul va bonus videolar uchun {ch} kanaliga obuna kerak.",
+  packs: "Video paketlar", each: "bittasi {n} Stars", pay: "{n} Stars to'lash", payOk: "To'lov o'tdi. Bot chatda tasdiqlaydi.", payBad: "To'lov o'tmadi. Qayta urinib ko'ring.",
+  invH: "Do'st chaqiring, ikkovingizga {n} tadan video", invP: "Unga darrov, sizga uning birinchi videosi tayyor bo'lgach beriladi.", share: "Havolani ulashish",
+  onlyTg: "Bu sahifa Telegram'da, botdagi tugma orqali ochiladi.", sendBad: "Botga yuborib bo'lmadi. Ilovani botdagi tugmadan qayta oching."
+},
+ru: {
+  home: "Главная", style: "Стиль", script: "Сценарий", set: "Настройки", bal: "Баланс", change: "Сменить",
+  send: "Отправить видео", videos: "{n} видео", endless: "Без лимита", scTile: "Написать сценарий", scTileSub: "3 хука и текст",
+  tpTile: "Телесуфлёр", tpTileSub: "читайте текст и снимайте", invTile: "Позовите друга, получите {n} видео", invPlain: "Позвать друга",
+  autoName: "Автостиль", own: "Свой стиль", cutN: "Сокращено пауз: {n}", cutNo: "Паузы остаются", stateAt: "Данные на {t}",
+  styleSub: "Субтитры и монтаж выбираются вместе.", classic: "Классика", auto: "Авто", autoSub: "Бот выберет сам по теме и темпу речи",
+  sample: "Пример: {n}", take: "Выбрать этот стиль", close: "Закрыть", save: "Сохранить", undo: "Отменить изменения",
+  look: "Субтитры", color: "Цвет слова", pos: "Место текста", size: "Размер текста", font: "Шрифт", motion: "Движение текста", cut: "Паузы", format: "Формат", audio: "Звук", vlang: "Язык видео", ui: "Язык бота",
+  noCap: "Без субтитров",
+  scriptSub: "Напишите тему. Бот напишет 3 хука и текст на 30-60 секунд.", topicPh: "Например: как привести клиентов в маленький магазин без рекламы",
+  scriptLang: "Язык сценария", write: "Написать", scLimit: "Бесплатных сценариев в день: {n}", ownTp: "У меня есть текст", ownTpSub: "Открыть в телесуфлёре",
+  freeToday: "Бесплатные видео сегодня", freshNow: "Данные на сейчас. Обновляется каждый день в 00:00.", freshOld: "Данные на {t}. Нажмите ↻, чтобы обновить.", noState: "Нажмите ↻, чтобы увидеть баланс.", refresh: "Обновить",
+  bonus: "бонус за друзей", paid: "куплено", needSub: "Для бесплатных и бонусных видео нужна подписка на {ch}.",
+  packs: "Пакеты видео", each: "{n} Stars за видео", pay: "Оплатить {n} Stars", payOk: "Оплата прошла. Бот подтвердит в чате.", payBad: "Оплата не прошла. Попробуйте ещё раз.",
+  invH: "Позовите друга: по {n} видео каждому", invP: "Другу сразу, вам после его первого готового видео.", share: "Поделиться ссылкой",
+  onlyTg: "Эта страница открывается в Telegram кнопкой в боте.", sendBad: "Не удалось отправить боту. Откройте приложение снова кнопкой в боте."
+},
+kk: {
+  home: "Басты", style: "Стиль", script: "Сценарий", set: "Баптау", bal: "Баланс", change: "Ауыстыру",
+  send: "Бейне жіберу", videos: "{n} бейне", endless: "Шексіз", scTile: "Сценарий жаздыру", scTileSub: "3 хук және мәтін",
+  tpTile: "Телесуфлёр", tpTileSub: "мәтінді оқып түсіріңіз", invTile: "Дос шақырыңыз, {n} бейне алыңыз", invPlain: "Дос шақыру",
+  autoName: "Авто стиль", own: "Өз стиліңіз", cutN: "{n} кідіріс қысқарды", cutNo: "Кідірістер қалады", stateAt: "{t} кездегі күй",
+  styleSub: "Субтитр мен монтаж бірге таңдалады.", classic: "Классика", auto: "Авто", autoSub: "Бот тақырып пен сөйлеу қарқынына қарай өзі таңдайды",
+  sample: "Үлгі: {n}", take: "Осы стильді таңдау", close: "Жабу", save: "Сақтау", undo: "Өзгерістерді қайтару",
+  look: "Субтитр", color: "Сөз түсі", pos: "Мәтін орны", size: "Мәтін өлшемі", font: "Қаріп", motion: "Мәтін қозғалысы", cut: "Кідірістер", format: "Формат", audio: "Дыбыс", vlang: "Бейне тілі", ui: "Бот тілі",
+  noCap: "Субтитрсіз",
+  scriptSub: "Тақырыпты жазыңыз. Бот 3 хук және 30-60 секундтық мәтін жазады.", topicPh: "Мысалы: шағын дүкенге клиентті жарнамасыз қалай әкелуге болады",
+  scriptLang: "Сценарий тілі", write: "Жаздыру", scLimit: "Күн сайын {n} сценарий тегін", ownTp: "Өз мәтінім бар", ownTpSub: "Телесуфлёрде ашу",
+  freeToday: "Бүгінгі тегін бейне", freshNow: "Қазіргі күй. Күн сайын 00:00-де жаңарады.", freshOld: "{t} кездегі күй. Жаңарту үшін ↻ басыңыз.", noState: "Балансты көру үшін ↻ басыңыз.", refresh: "Жаңарту",
+  bonus: "шақыру бонусы", paid: "сатып алынған", needSub: "Тегін және бонус бейнелер үшін {ch} арнасына жазылу керек.",
+  packs: "Бейне пакеттері", each: "біреуі {n} Stars", pay: "{n} Stars төлеу", payOk: "Төлем өтті. Бот чатта растайды.", payBad: "Төлем өтпеді. Қайталап көріңіз.",
+  invH: "Дос шақырыңыз, екеуіңізге {n} бейнеден", invP: "Оған бірден, сізге оның бірінші бейнесі дайын болғанда беріледі.", share: "Сілтемені бөлісу",
+  onlyTg: "Бұл бет Telegram-да боттағы батырмамен ашылады.", sendBad: "Ботқа жіберілмеді. Қосымшаны боттағы батырмадан қайта ашыңыз."
+},
+en: {
+  home: "Home", style: "Style", script: "Script", set: "Settings", bal: "Balance", change: "Change",
+  send: "Send a video", videos: "{n} videos", endless: "Unlimited", scTile: "Write a script", scTileSub: "3 hooks and the text",
+  tpTile: "Teleprompter", tpTileSub: "read your text while filming", invTile: "Invite a friend, get {n} videos", invPlain: "Invite a friend",
+  autoName: "Auto style", own: "Your own style", cutN: "Pauses shortened: {n}", cutNo: "Pauses stay", stateAt: "As of {t}",
+  styleSub: "Subtitles and cuts are picked together.", classic: "Classic", auto: "Auto", autoSub: "The bot picks by your topic and speaking pace",
+  sample: "Sample: {n}", take: "Use this style", close: "Close", save: "Save", undo: "Undo changes",
+  look: "Subtitles", color: "Word color", pos: "Text position", size: "Text size", font: "Font", motion: "Text motion", cut: "Pauses", format: "Format", audio: "Sound", vlang: "Language in the video", ui: "Bot language",
+  noCap: "No subtitles",
+  scriptSub: "Type a topic. The bot writes 3 hooks and a 30-60 second text.", topicPh: "For example: how a small shop can get customers without ads",
+  scriptLang: "Script language", write: "Write it", scLimit: "Free scripts per day: {n}", ownTp: "I have my own text", ownTpSub: "Open in the teleprompter",
+  freeToday: "Free videos today", freshNow: "Up to date. Renews every day at 00:00.", freshOld: "As of {t}. Tap ↻ to update.", noState: "Tap ↻ to see your balance.", refresh: "Update",
+  bonus: "invite bonus", paid: "bought", needSub: "Free and bonus videos need a subscription to {ch}.",
+  packs: "Video packs", each: "{n} Stars each", pay: "Pay {n} Stars", payOk: "Payment done. The bot confirms in the chat.", payBad: "The payment didn't go through. Try again.",
+  invH: "Invite a friend, you both get {n} videos", invP: "Your friend right away, you after their first finished video.", share: "Share the link",
+  onlyTg: "This page opens in Telegram with the button in the bot.", sendBad: "Couldn't send it to the bot. Open the app again with the button in the bot."
+}
+};
+// Names of the choices: [uz, ru, kk, en]
+const N = {
+  position: { top: ["Tepada", "Сверху", "Жоғарыда", "Top"], middle: ["O'rtada", "По центру", "Ортада", "Middle"], bottom: ["Pastda", "Снизу", "Төменде", "Bottom"] },
+  size: { small: ["Kichik", "Мелкий", "Кіші", "Small"], normal: ["O'rtacha", "Средний", "Орташа", "Medium"], large: ["Katta", "Крупный", "Үлкен", "Large"] },
+  motion: { auto: ["Avto", "Авто", "Авто", "Auto"], fade: ["Asta-sekin", "Плавно", "Баяу", "Fade"], rise: ["Pastdan", "Снизу вверх", "Төменнен", "Rise"], pop: ["Kattalashib", "С увеличением", "Үлкейіп", "Pop"], off: ["Harakatsiz", "Без движения", "Қозғалыссыз", "Still"] },
+  cut: { off: ["Yo'q", "Нет", "Жоқ", "Off"], soft: ["Yumshoq", "Мягко", "Жұмсақ", "Soft"], normal: ["O'rtacha", "Средне", "Орташа", "Medium"], tight: ["Tez", "Быстро", "Жылдам", "Tight"] },
+  audio_mode: { natural: ["Tabiiy", "Естественный", "Табиғи", "Natural"], original: ["Asl", "Исходный", "Түпнұсқа", "Original"], studio: ["Studiya", "Студия", "Студия", "Studio"] },
+  language: { auto: ["Avto", "Авто", "Авто", "Auto"], uz: ["O'zbek", "Узбекский", "Өзбек", "Uzbek"], ru: ["Rus", "Русский", "Орыс", "Russian"], kk: ["Qozoq", "Казахский", "Қазақ", "Kazakh"], en: ["Ingliz", "Английский", "Ағылшын", "English"] },
+  highlight: { gold: ["Oltin", "Золотой", "Алтын", "Gold"], yellow: ["Sariq", "Жёлтый", "Сары", "Yellow"], green: ["Yashil", "Зелёный", "Жасыл", "Green"], orange: ["To'q sariq", "Оранжевый", "Қызғылт сары", "Orange"], cyan: ["Moviy", "Голубой", "Көгілдір", "Cyan"], pink: ["Pushti", "Розовый", "Қызғылт", "Pink"] },
+  aspect: { "9:16": ["Reels, TikTok", "Reels, TikTok", "Reels, TikTok", "Reels, TikTok"], "4:5": ["Post", "Пост", "Пост", "Post"], "1:1": ["Kvadrat", "Квадрат", "Шаршы", "Square"] },
+  font: { auto: ["Avto", "Авто", "Авто", "Auto"], inter: ["Inter"], manrope: ["Manrope"], onest: ["Onest"], oswald: ["Oswald"], montserrat: ["Montserrat"], serif: ["Serif"] }
+};
+const HINT = {
+  cut: { off: ["Pauzalar o'zgarmaydi", "Паузы не меняются", "Кідірістер өзгермейді", "Pauses stay as they are"], soft: ["Faqat uzun pauzalar qisqaradi", "Сокращаются только длинные паузы", "Тек ұзақ кідірістер қысқарады", "Only long pauses get shorter"], normal: ["Ko'p videoga mos", "Подходит большинству видео", "Көп бейнеге сай", "Fits most videos"], tight: ["Deyarli pauzasiz", "Почти без пауз", "Кідіріссіз дерлік", "Almost no pauses"] },
+  audio_mode: { natural: ["Fon shovqini yengil kamayadi", "Фоновый шум немного тише", "Фон шуы сәл азаяды", "Background noise a little quieter"], original: ["Ovozga ishlov berilmaydi", "Звук не обрабатывается", "Дыбыс өңделмейді", "Sound is left as it is"], studio: ["Shovqin kuchli kamayadi, nutq tiniqlashadi", "Шум сильно тише, речь чище", "Шу қатты азаяды, сөз анығырақ", "Much less noise, clearer speech"] }
+};
+const TOGGLE = {
+  smart_cut: [["Aqlli kesish", "Qaytarilgan va xato gaplar olib tashlanadi"], ["Умный монтаж", "Убирает повторы и оговорки"], ["Ақылды монтаж", "Қайталанған және қате сөйлемдер алынады"], ["Smart cut", "Removes retakes and mistakes"]],
+  fillers: [["«Eee-mmm»siz", "Ortiqcha tovushlar kesiladi"], ["Без «эээ» и «ммм»", "Вырезает лишние звуки"], ["«Эээ-ммм»сіз", "Артық дыбыстар қиылады"], ["No “uh” and “um”", "Cuts filler sounds"]],
+  zoom: [["Zoom", "Kesish joylarida yaqinlashadi"], ["Зум", "Приближает на склейках"], ["Зум", "Қиылған жерлерде жақындайды"], ["Zoom", "Moves closer at the cuts"]],
+  color: [["Yorqin ranglar", "Rang va kontrast biroz oshadi"], ["Яркие цвета", "Немного больше цвета и контраста"], ["Жарқын түстер", "Түс пен контраст сәл артады"], ["Brighter colors", "A little more color and contrast"]],
+  hook: [["Sarlavha va post matni", "Boshida sarlavha, oxirida tayyor post matni"], ["Заголовок и текст поста", "Заголовок в начале и готовый текст поста"], ["Тақырып пен пост мәтіні", "Басында тақырып, соңында дайын пост мәтіні"], ["Title and post text", "A title at the start and a ready post text"]],
+  srt: [["SRT fayl", "Subtitr alohida fayl bo'lib ham keladi"], ["Файл SRT", "Субтитры придут и отдельным файлом"], ["SRT файл", "Субтитр бөлек файл болып та келеді"], ["SRT file", "Subtitles also come as a file"]]
+};
+// key: [name, what it suits, sample line, its accent word], per language
+const P = {
+  premium: ["Premium", ["Ekspert videosi", "Bitta odat hammasini o'zgartirdi", 1], ["Видео эксперта", "Одна привычка изменила всё", 1], ["Сарапшы бейнесі", "Бір әдет бәрін өзгертті", 1], ["Expert videos", "One habit changed everything", 1]],
+  viral: ["Viral", ["Tezkor maslahat", "3 ta xato pulingizni yeydi", 2], ["Быстрые советы", "3 ошибки съедают деньги", 1], ["Жылдам кеңес", "3 қате ақшаңызды жейді", 1], ["Quick tips", "3 mistakes cost you money", 1]],
+  podcast: ["Podcast", ["Suhbat, intervyu", "Men buni kech tushundim", 2], ["Беседа, интервью", "Я понял это слишком поздно", 4], ["Әңгіме, сұхбат", "Мен мұны кеш түсіндім", 2], ["Talks, interviews", "I learned this too late", 4]],
+  cinematic: ["Cinematic", ["Hikoya", "Hammasi shu yerdan boshlandi", 1], ["История", "Всё началось именно здесь", 3], ["Оқиға", "Бәрі осы жерден басталды", 1], ["Stories", "It all started right here", 4]],
+  business: ["Business", ["Taqdimot", "Savdo 40% oshdi", 1], ["Презентация", "Продажи выросли на 40%", 3], ["Таныстырылым", "Сату 40% өсті", 1], ["Presentations", "Sales grew by 40%", 3]],
+  vlog: ["Vlog", ["Kundalik video", "Bugun yo'lga chiqdik", 1], ["Видео на каждый день", "Сегодня мы в дороге", 3], ["Күнделікті бейне", "Бүгін жолға шықтық", 1], ["Everyday videos", "Today we hit the road", 4]],
+  stories: ["Stories", ["Qisqa stories", "Ertaga soat 10 da", 2], ["Короткие сторис", "Завтра в 10 утра", 2], ["Қысқа сторис", "Ертең сағат 10-да", 2], ["Short stories", "Tomorrow at 10 am", 2]],
+  luxury: ["Luxury", ["Mahsulot", "Har bir detal muhim", 2], ["Товар", "Важна каждая деталь", 2], ["Өнім", "Әр бөлшегі маңызды", 1], ["Products", "Every detail matters", 1]],
+  reels_dynamic: [["Dinamik", "Динамик", "Динамик", "Dynamic"], ["Karaoke, zoom"], ["Караоке, зум"], ["Караоке, зум"], ["Karaoke, zoom"]],
+  pro: ["Pro", ["So'z rangli qutida"], ["Слово в рамке"], ["Сөз түрлі-түсті жақтауда"], ["Word in a color box"]],
+  minimal: ["Minimal", ["Tinch montaj"], ["Спокойный монтаж"], ["Тыныш монтаж"], ["Calm cuts"]],
+  reels_clean: [["Toza", "Чистый", "Таза", "Clean"], ["Oddiy subtitr"], ["Простые субтитры"], ["Қарапайым субтитр"], ["Simple subtitles"]],
+  stories_natural: [["Tabiiy", "Естественный", "Табиғи", "Natural"], ["Fonli subtitr"], ["Субтитры на фоне"], ["Фондағы субтитр"], ["Subtitles on a box"]],
+  talking_head: [["Katta so'z", "Крупное слово", "Үлкен сөз", "Big word"], ["Bitta so'z markazda"], ["Одно слово в центре"], ["Ортада бір сөз"], ["One word in the center"]]
+};
+const DAILY = [["Har kuni 10 daqiqa", 2], ["Каждый день 10 минут", 2], ["Күн сайын 10 минут", 2], ["10 minutes every day", 0]];
+const TOPICS = [["Xaridorni qaytarish", "Birinchi 3 soniya qoidasi", "Telefonda yaxshi ovoz"], ["Как вернуть покупателя", "Правило первых 3 секунд", "Хороший звук на телефон"], ["Сатып алушыны қайтару", "Алғашқы 3 секунд ережесі", "Телефонда жақсы дыбыс"], ["Win a customer back", "The first 3 seconds rule", "Good sound on a phone"]];
+const LANGS = ["uz", "ru", "kk", "en"], UI = { uz: "O'zbek", ru: "Русский", kk: "Қазақ", en: "English" };
+const FAMILY = { "Montserrat Black": "cMontBlack", "Montserrat ExtraBold": "cMontX", "Montserrat Bold": "cMont", "Manrope ExtraBold": "cManrope", "Inter Display": "cInter", "Editor Serif": "cSerif", Onest: "cOnest", Oswald: "cOswald" };
+const S = JSON.parse($("style-data").textContent); // from styles.py
+
+const I = { home: "M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z", style: "M4 7V5h16v2M12 5v14M9 19h6", set: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5", script: "M5 19h4L19.500 8.500a2.100 2.100 0 0 0-3-3L6 16zM13 20h7", bal: "M4 8a2 2 0 0 1 2-2h12v4M4 8v9a2 2 0 0 0 2 2h14V10H6a2 2 0 0 1-2-2M16 14.500h.01", up: "M12 19V5M6 11l6-6 6 6", tp: "M5 5h14M5 10h14M8 15h8M10 20h4", gift: "M4 12h16v8H4zM3 8h18v4H3zM12 8v12M12 8C9 8 7 6.800 7 5.200 7 3 11 3 12 8c1-5 5-5 5-2.800C17 6.800 15 8 12 8", go: "M9 6l6 6-6 6", ok: "M5 13l4.500 4.500L19 7", x: "M6 6l12 12M18 6 6 18", re: "M20 11a8 8 0 1 0-2.300 6.300M20 5v6h-6", un: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" };
+const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${I[n]}"/></svg>`;
+const STAR = '<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.900 6.600 7.100.700-5.400 4.800 1.600 7L12 17.400 5.800 21l1.600-7L2 9.300l7.100-.700z"/></svg>';
+
+// --- What the bot wrote into the address --------------------------------------------------
+function readState() {
+  const part = location.hash.slice(1).split("&").find(x => x.indexOf("app=") === 0);
+  try {
+    if (part) {
+      let b = part.slice(4).replace(/-/g, "+").replace(/_/g, "/");
+      while (b.length % 4) b += "=";
+      const bytes = Uint8Array.from(atob(b), c => c.charCodeAt(0));
+      const d = JSON.parse(new TextDecoder().decode(bytes));
+      if (d && d.v === 1 && d.o && typeof d.o === "object") return d;
+    }
+  } catch (e) { /* a broken address: the page works without the numbers */ }
+  return null;
+}
+const D = readState();
+const st = D || { l: (navigator.language || "uz").slice(0, 2), o: null, ai: 1, rb: 0 };
+const DEFAULTS = { ...S.presets.auto, aspect: "9:16", language: "auto", audio_mode: "natural", srt: false, hook: true, auto_style: true };
+const base = { ...DEFAULTS, ...(st.o || {}) };
+const baseUi = LANGS.includes(st.l) ? st.l : "uz";
+
+let ui = baseUi, li = LANGS.indexOf(ui), T = L[ui];
+let preset = null, fields = {}, tab = "home", tick = 0, topic = "", busy = false;
+let scriptLang = st.sl || "auto", pack = 0, bought = 0;
+const packs = Array.isArray(st.pk) ? st.pk : [];
+if (packs.length) pack = packs[Math.min(1, packs.length - 1)][0];
+
+const say = (key, v) => T[key].replace(/\{(\w+)\}/g, (_, k) => v[k]).replace(/^1 videos$/, "1 video");
+const name = k => Array.isArray(P[k][0]) ? P[k][0][li] : P[k][0];
+const about = k => P[k][li + 1][0];
+const sample = k => P[k][li + 1].length > 1 ? P[k][li + 1].slice(1) : DAILY[li];
+const label = (f, v) => N[f][v].length > 1 ? N[f][v][li] : N[f][v][0];
+
+// --- Settings: the same rules as apply_changes and matching_preset in the bot ---------------
+const KEEPS = ["language", "aspect", "audio_mode", "srt", "hook"];
+function applyChanges(o, p, f) {
+  let r = { ...o };
+  if (p) {
+    const keep = {};
+    for (const k of KEEPS) keep[k] = o[k];
+    if (S.classic.includes(p)) keep.highlight = o.highlight;
+    r = { ...S.presets[p], ...keep, auto_style: p === "auto" };
+  }
+  const names = Object.keys(f);
+  if (names.length) r = { ...r, ...f, auto_style: r.auto_style && names.every(k => KEEPS.includes(k)) };
+  return r;
+}
+function matching(o) {
+  if (o.auto_style) return "auto";
+  if (o.font !== "auto" || o.motion !== "auto" || o.size !== "normal") return null;
+  for (const k of Object.keys(S.presets)) {
+    if (k === "auto") continue;
+    const p = S.presets[k];
+    if (S.pro.includes(k) && o.highlight !== p.highlight) continue;
+    if (["captions", "cut", "zoom", "fillers", "position", "smart_cut", "color"].every(f => p[f] === o[f])) return k;
+  }
+  return null;
+}
+const now = () => applyChanges(base, preset, fields);
+const same = (a, b) => Object.keys({ ...a, ...b }).every(k => a[k] === b[k]);
+const dirty = () => ui !== baseUi || !same(now(), base);
+function changes() {
+  const d = { a: "set" };
+  if (preset) d.p = preset;
+  if (Object.keys(fields).length) d.f = fields;
+  if (ui !== baseUi) d.ui = ui;
+  return d;
+}
+function pick(k) {
+  preset = k;
+  const keep = {};
+  for (const f of Object.keys(fields)) if (KEEPS.includes(f) || (f === "highlight" && S.classic.includes(k))) keep[f] = fields[f];
+  fields = keep;
+  draw();
+}
+
+// --- Talking to the bot -------------------------------------------------------------------
+let toastTimer;
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.remove("on"), 3500);
+}
+function send(data) {
+  if (!inTelegram) { toast(T.onlyTg); return false; }
+  if (busy) return false;
+  try {
+    tg.disableClosingConfirmation && tg.disableClosingConfirmation();
+    tg.sendData(JSON.stringify(data)); // Telegram closes the page now
+  } catch (e) { toast(T.sendBad); return false; }
+  busy = true;
+  // Still here: this page wasn't opened from the bot's own button, so nothing was sent.
+  setTimeout(() => { busy = false; toast(T.sendBad); }, 2500);
+  return true;
+}
+const haptic = kind => { try { kind === "pick" ? tg.HapticFeedback.selectionChanged() : tg.HapticFeedback.notificationOccurred(kind); } catch (e) { /* old Telegram */ } };
+
+// --- Drawing ------------------------------------------------------------------------------
+function cap(o, words, accent, scale, t) {
+  const [font, px, mode, upper, white] = S.looks[o.captions] || S.looks.viral;
+  if (mode === "none") return `<span class="mute">${esc(T.noCap)}</span>`;
+  const family = FAMILY[S.fonts[o.font] || font] || "cOnest", color = S.colors[o.highlight];
+  const size = px / 10.8 * scale * (S.sizes[o.size] || 1);
+  const w = words.split(" ").map(x => upper ? x.toUpperCase() : x), live = t % w.length;
+  const html = mode === "word" ? `<span style="color:${color}">${esc(w[live])}</span>` : w.map((x, i) => {
+    if (mode === "pill") return `<span class="pillw"${i === live ? ` style="background:${color};color:#111"` : ""}>${esc(x)}</span>`;
+    return `<span${(mode === "key" ? i === accent : mode === "color" && i === live) ? ` style="color:${color}"` : ""}>${esc(x)}</span>`;
+  }).join(" ");
+  return `<div class="cap${mode === "box" ? " boxed" : ""}" style="font-family:${family},Onest,sans-serif;font-size:${size.toFixed(2)}cqw;color:${white}">${html}</div>`;
+}
+function captions() {
+  const o = now(), k = matching(o), [w, a] = sample(k && k !== "auto" ? k : "premium");
+  if (tab === "home") $("hCap").innerHTML = cap(o, w, a, 1.12, tick);
+  if (tab === "set") $("sCap").innerHTML = cap(o, w, a, .92, tick);
+  if (tab === "style") document.querySelectorAll("[data-face]").forEach(e => {
+    const s = sample(e.dataset.face);
+    e.innerHTML = cap(applyChanges(o, e.dataset.face, {}), s[0], s[1], e.dataset.face === "talking_head" ? 1.7 : 1.38, tick);
+  });
+}
+// A made-up 20 second take: speech and pauses in seconds, cut with the bot's own numbers.
+const SPEECH = [2.1, 1.4, 2.8, 1.1, 2.4, 1.9, 2.6], PAUSES = [.5, 1.3, .7, .42, 1.6, .9];
+const mmss = s => Math.floor(Math.round(s) / 60) + ":" + String(Math.round(s) % 60).padStart(2, "0");
+const sum = a => a.reduce((x, y) => x + y, 0);
+function timeline(el, note, cut) {
+  const [limit, keep] = S.cuts[cut], kept = PAUSES.map(p => p > limit ? keep : p), all = sum(SPEECH) + sum(PAUSES);
+  if (!el.children.length) el.innerHTML = SPEECH.map((s, i) => `<div class="seg">${Array.from({ length: Math.round(s * 4) }, (_, j) => `<i style="height:${22 + Math.abs(Math.sin(i * 7 + j * 2.3)) * 50 | 0}%"></i>`).join("")}</div>${i < PAUSES.length ? '<div class="gap"></div>' : ""}`).join("") + '<div class="head-l"></div>';
+  let s = 0, g = 0;
+  for (const c of el.children) {
+    if (c.className === "seg") c.style.flex = SPEECH[s++] + " 1 0";
+    if (c.className === "gap") c.style.flex = kept[g++] + " 0 0";
+  }
+  const n = PAUSES.filter(p => p > limit).length;
+  note.innerHTML = n ? `<span>${esc(say("cutN", { n }))}</span><span>${mmss(all)} → <b>${mmss(sum(SPEECH) + sum(kept))}</b></span>` : `<span>${esc(T.cutNo)}</span><b>${mmss(all)}</b>`;
+}
+function settingsHtml() {
+  const o = now();
+  const btn = (f, v, text, style) => `<button data-f="${f}" data-v="${v}" aria-pressed="${o[f] === v}" class="${o[f] === v ? "on" : ""}"${style ? ` style="${style}"` : ""}>${text}</button>`;
+  const seg = f => `<div class="sgm">${Object.keys(N[f]).map(v => btn(f, v, esc(label(f, v)))).join("")}</div>`;
+  const chips = (f, style) => `<div class="chips">${Object.keys(N[f]).map(v => btn(f, v, esc(label(f, v)), style && style(v))).join("")}</div>`;
+  const box = (title, body, side) => `<div class="box"><h3>${esc(title)}${side ? ` <span>${esc(side)}</span>` : ""}</h3>${body}</div>`;
+  const text = o.captions !== "none", mode = (S.looks[o.captions] || [])[2], accent = !["plain", "none"].includes(mode);
+  const toggles = Object.keys(TOGGLE).filter(k => k !== "hook" || st.ai);
+  $("set").innerHTML =
+    (text && accent ? box(T.color, `<div class="sw">${Object.keys(N.highlight).map(v => `<button data-f="highlight" data-v="${v}" aria-label="${esc(label("highlight", v))}" aria-pressed="${o.highlight === v}" class="${o.highlight === v ? "on" : ""}"><i style="--c:${S.colors[v]}"></i></button>`).join("")}</div>`, label("highlight", o.highlight)) : "") +
+    (text ? box(T.pos, seg("position")) + box(T.size, seg("size")) + box(T.font, chips("font", v => v === "auto" ? "" : `font-family:${FAMILY[S.fonts[v]]}`)) + box(T.motion, chips("motion")) : "") +
+    box(T.cut, seg("cut") + `<p class="note">${esc(HINT.cut[o.cut][li])}</p><div style="margin-top:12px"><div class="track" id="sTl"></div><div class="tlt" id="sTt"></div></div>`) +
+    box(T.format, `<div class="fmt">${Object.keys(N.aspect).map(v => btn("aspect", v, `<i style="--a:${v.replace(":", "/")}"></i><span>${v}<small>${esc(label("aspect", v))}</small></span>`)).join("")}</div>`) +
+    box(T.audio, seg("audio_mode") + `<p class="note">${esc(HINT.audio_mode[o.audio_mode][li])}</p>`) +
+    box(T.vlang, chips("language")) +
+    `<div class="box" style="padding-block:6px">${toggles.map(k => `<button class="tg" role="switch" aria-checked="${!!o[k]}" data-t="${k}"><span class="g"><strong>${esc(TOGGLE[k][li][0])}</strong><small>${esc(TOGGLE[k][li][1])}</small></span><u></u></button>`).join("")}</div>` +
+    box(T.ui, `<div class="chips">${LANGS.map(c => `<button data-ui="${c}" aria-pressed="${ui === c}" class="${ui === c ? "on" : ""}">${UI[c]}</button>`).join("")}</div>`);
+  timeline($("sTl"), $("sTt"), o.cut);
+}
+function balance() {
+  const t = Date.now() / 1000, known = !!D, age = known ? t - D.t : Infinity, z = (D && D.z || 0) * 3600;
+  const fresh = age < FRESH && age > -FRESH, unlimited = known && D.f === null;
+  const at = new Date((known ? D.t : 0) * 1000), two = x => String(x).padStart(2, "0");
+  // After midnight on the bot's clock the free videos are back, whatever the button says.
+  const newDay = known && Math.floor((t + z) / 86400) > Math.floor((D.t + z) / 86400);
+  const free = !known ? null : newDay ? D.d : D.f;
+  const when = known ? two(at.getHours()) + ":" + two(at.getMinutes()) : "";
+  const day = known ? two(at.getDate()) + "." + two(at.getMonth() + 1) + " " : "";
+  return { known, fresh, unlimited, free, bonus: known ? D.b : null, paid: known ? D.p + bought : null, when: (age > 43200 ? day : "") + when };
+}
+function draw() {
+  T = L[ui]; li = LANGS.indexOf(ui); document.documentElement.lang = ui;
+  const o = now(), k = matching(o), b = balance(), show = v => v === null ? "–" : String(v);
+  document.querySelectorAll("[data-s]").forEach(e => { e.textContent = T[e.dataset.s]; });
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + tab));
+  $("nav").innerHTML = ["home", "style", st.sc ? "script" : "", "set", "bal"].filter(Boolean).map(n => `<button data-go="${n}" class="${tab === n ? "on" : ""}"${tab === n ? ' aria-current="page"' : ""}>${ic(n)}${esc(T[n])}</button>`).join("");
+  document.body.classList.toggle("dirty", dirty());
+
+  const title = k === "auto" ? T.autoName : k ? name(k) : T.own;
+  $("hName").innerHTML = esc(title) + (b.known && !b.fresh && !dirty() ? `<small>${esc(say("stateAt", { t: b.when }))}</small>` : "");
+  timeline($("hTl"), $("hTt"), o.cut);
+  $("pill").textContent = b.unlimited ? T.endless : b.fresh ? say("videos", { n: b.free + b.bonus + b.paid }) : T.bal;
+  $("send").innerHTML = ic("up") + esc(T.send);
+  $("tScr").innerHTML = ic("script") + `<span><strong>${esc(T.scTile)}</strong><small>${esc(T.scTileSub)}</small></span>`;
+  $("tTp").innerHTML = ic("tp") + `<span><strong>${esc(T.tpTile)}</strong><small>${esc(T.tpTileSub)}</small></span>`;
+  $("tScr").hidden = !st.sc; $("tTp").hidden = $("ownTp").hidden = !st.tp;
+  $("tiles").hidden = !st.sc && !st.tp;
+  $("tiles").style.gridTemplateColumns = st.sc && st.tp ? "" : "minmax(0,1fr)";
+  $("tInv").innerHTML = ic("gift") + `<span class="g"><strong>${esc(st.rb ? say("invTile", { n: st.rb }) : T.invPlain)}</strong></span>` + ic("go");
+
+  $("auto").innerHTML = ic("style") + `<span class="g"><strong style="font-size:18px;font-weight:650">${esc(T.auto)}</strong><small>${esc(T.autoSub)}</small></span>`;
+  $("auto").classList.toggle("on", k === "auto"); $("auto").setAttribute("aria-pressed", k === "auto");
+  for (const g of ["pro", "classic"]) $(g).innerHTML = S[g].map(p => `<div class="card${p === k ? " on" : ""}"><button class="pick" data-p="${p}" aria-pressed="${p === k}"><span class="face" data-face="${p}"></span><span class="meta"><b>${esc(name(p))}</b><small>${esc(about(p))}</small></span></button><span class="ok">${ic("ok")}</span><button class="play" data-demo="${p}" aria-label="${esc(say("sample", { n: name(p) }))}"><span><svg viewBox="0 0 24 24"><path d="M6 3.500v17l15-8.500z"/></svg></span></button></div>`).join("");
+  $("undo").innerHTML = ic("un"); $("undo").setAttribute("aria-label", T.undo);
+
+  $("sStage").className = "stage " + ({ top: "top", bottom: "bottom" }[o.position] || "");
+
+  $("topic").placeholder = T.topicPh; $("topic").setAttribute("aria-label", T.script);
+  $("hints").innerHTML = TOPICS[li].map(x => `<button data-h="${esc(x)}">${esc(x)}</button>`).join("");
+  $("sl").innerHTML = Object.keys(N.language).map(v => `<button data-sl="${v}" aria-pressed="${scriptLang === v}" class="${scriptLang === v ? "on" : ""}">${esc(label("language", v))}</button>`).join("");
+  $("write").disabled = topic.trim().length < 4;
+  $("scLimit").textContent = b.unlimited ? "" : say("scLimit", { n: st.sc || 0 });
+  $("ownTp").innerHTML = ic("tp") + `<span class="g"><strong>${esc(T.ownTp)}</strong><br><small class="mute">${esc(T.ownTpSub)}</small></span>` + ic("go");
+
+  $("free").textContent = b.unlimited ? "∞" : show(b.free);
+  $("bonus").textContent = show(b.bonus); $("paid").textContent = show(b.paid);
+  for (const i of ["free", "bonus", "paid"]) $(i).classList.toggle("old", !b.fresh);
+  $("fresh").textContent = !b.known ? T.noState : b.fresh ? T.freshNow : say("freshOld", { t: b.when });
+  $("ref").innerHTML = ic("re"); $("ref").setAttribute("aria-label", T.refresh);
+  $("sub").textContent = st.ch ? say("needSub", { ch: st.ch }) : "";
+  $("sub").hidden = !st.ch;
+  $("shop").hidden = !packs.length;
+  $("packs").innerHTML = packs.map(([v, s]) => `<button class="pk${pack === v ? " on" : ""}" aria-pressed="${pack === v}" data-pk="${Number(v)}"><span class="g"><b>${esc(say("videos", { n: v }))}</b><small>${esc(say("each", { n: Math.round(s / v) }))}</small></span><span class="st">${STAR}${Number(s)}</span></button>`).join("");
+  const chosen = packs.find(p => p[0] === pack);
+  if (chosen) $("buy").textContent = say("pay", { n: chosen[1] });
+  $("inv").hidden = !st.rb; $("invH").textContent = say("invH", { n: st.rb });
+  if (tab === "set") settingsHtml();
+  captions();
+  chrome();
+}
+function chrome() {
+  if (!inTelegram) return;
+  try {
+    const back = tab !== "home" || $("sheet").classList.contains("on");
+    back ? tg.BackButton.show() : tg.BackButton.hide();
+    dirty() ? tg.enableClosingConfirmation() : tg.disableClosingConfirmation();
+  } catch (e) { /* old Telegram */ }
+}
+function go(t) { tab = t; draw(); scrollTo(0, 0); }
+let last;
+function sheet(html) { last = document.activeElement; $("sin").innerHTML = html; $("sheet").classList.add("on"); $("sin").focus({ preventScroll: true }); chrome(); }
+function shut() { $("sheet").classList.remove("on"); $("sin").innerHTML = ""; if (last && last.focus) last.focus({ preventScroll: true }); chrome(); }
+function demo(k) {
+  sheet(`<div class="sh"><div><h2>${esc(name(k))}</h2><small class="mute">${esc(about(k))}</small></div><button class="x" data-x aria-label="${esc(T.close)}">${ic("x")}</button></div><video src="previews/${k}.mp4" autoplay muted loop playsinline></video><button class="cta" data-take="${k}">${esc(T.take)}</button>`);
+}
+function buy() {
+  const chosen = packs.find(p => p[0] === pack);
+  if (!chosen) return;
+  const inChat = () => send({ a: "buy", n: chosen[0] }); // the bot sends the invoice to the chat
+  if (!inTelegram || !/^https:\/\/t\.me\//.test(chosen[2] || "") || !tg.openInvoice) return inChat();
+  try {
+    tg.openInvoice(chosen[2], status => {
+      if (status === "paid") { bought += chosen[0]; haptic("success"); draw(); toast(T.payOk); }
+      else if (status === "failed") { haptic("error"); toast(T.payBad); }
+    });
+  } catch (e) { inChat(); }
+}
+function invite() {
+  if (inTelegram && /^https:\/\/t\.me\/share\//.test(st.iv || "")) {
+    try { return tg.openTelegramLink(st.iv); } catch (e) { /* the bot sends the link instead */ }
+  }
+  send({ a: "invite" });
+}
+function prompter() {
+  if (!inTelegram) return toast(T.onlyTg);
+  const raw = btoa(JSON.stringify({ v: 1, l: ui, b: "" })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  location.href = "../teleprompter/#tp=p" + raw;
+}
+const draft = v => { try { v === undefined ? topic = localStorage.getItem("app.topic") || "" : v ? localStorage.setItem("app.topic", v) : localStorage.removeItem("app.topic"); } catch (e) { /* private mode */ } };
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) { if (e.target === $("sheet")) shut(); return; }
+  const d = b.dataset, keepFocus = q => { const x = $("set").querySelector(q); if (x) x.focus({ preventScroll: true }); };
+  if ("x" in d) return shut();
+  if (d.go) return go(d.go);
+  if (d.demo) return demo(d.demo);
+  if (d.take) { haptic("pick"); shut(); return pick(d.take); }
+  if (d.p) { haptic("pick"); return pick(d.p); }
+  if (d.f) { haptic("pick"); fields = { ...fields, [d.f]: d.v }; draw(); return keepFocus(`[data-f="${d.f}"][data-v="${d.v}"]`); }
+  if (d.t) { haptic("pick"); fields = { ...fields, [d.t]: !now()[d.t] }; draw(); return keepFocus(`[data-t="${d.t}"]`); }
+  if (d.ui) { ui = d.ui; draw(); return keepFocus(`[data-ui="${d.ui}"]`); }
+  if (d.pk) { haptic("pick"); pack = Number(d.pk); return draw(); }
+  if (d.sl) { scriptLang = d.sl; return draw(); }
+  if (d.h) { $("topic").value = topic = d.h; draft(topic); return draw(); }
+  switch (b.id) {
+    case "undo": preset = null; fields = {}; ui = baseUi; return draw();
+    case "saveB": return send(changes());
+    // Unsaved changes go to the bot first, so the video gets them; either way the chat opens.
+    case "send": return dirty() ? send(changes()) : inTelegram ? tg.close() : toast(T.onlyTg);
+    case "write": if (send({ a: "script", t: topic.trim(), l: scriptLang })) draft(""); return;
+    case "ref": return send({ a: "state" });
+    case "buy": return buy();
+    case "tInv": case "share": return invite();
+    case "tTp": case "ownTp": return prompter();
+  }
+});
+$("topic").addEventListener("input", e => { topic = e.target.value; draft(topic); $("write").disabled = topic.trim().length < 4; });
+$("topic").addEventListener("focus", () => document.body.classList.add("typing"));
+$("topic").addEventListener("blur", () => document.body.classList.remove("typing"));
+document.addEventListener("keydown", e => { if (e.key === "Escape") shut(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) draw(); }); // numbers may be old by now
+
+draft();
+$("topic").value = topic;
+if (inTelegram) {
+  try {
+    tg.ready(); tg.expand();
+    tg.setHeaderColor("#0a0b09"); tg.setBackgroundColor("#0a0b09");
+    if (tg.setBottomBarColor) tg.setBottomBarColor("#0a0b09");
+    if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+    tg.BackButton.onClick(() => { if ($("sheet").classList.contains("on")) shut(); else go("home"); });
+  } catch (e) { /* an older Telegram without some of these */ }
+}
+draw();
+if (!inTelegram) toast(T.onlyTg);
+if (!matchMedia("(prefers-reduced-motion:reduce)").matches) setInterval(() => { if (!document.hidden) { tick++; captions(); } }, 520);
+window.EditorApp = { applyChanges, matching, texts: L, strings: { N, HINT, TOGGLE, P, DAILY, TOPICS } }; // for the tests
+})();
+</script>
+</body>
+</html>

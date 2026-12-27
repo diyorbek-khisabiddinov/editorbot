@@ -423,6 +423,8 @@ def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids
         await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup,
                                disable_web_page_preview=True)
 
+    router.send_invite = send_invite  # type: ignore[attr-defined]  # the Mini App's invite button
+
     @router.message(Command("invite", "referral", "ref"))
     async def cmd_invite(message: Message) -> None:
         if message.from_user is None:

@@ -230,6 +230,8 @@ editorbot/
 ├── script_bot.py     # /script: Reels script + 3 hooks from a topic (text or voice)
 ├── teleprompter.py   # Teleprompter: Mini App address with the text, page check, .html file
 ├── docs/teleprompter/ # The teleprompter page (GitHub Pages serves docs/)
+├── miniapp.py        # Mini App: the button with the user's state, and what the page sends back
+├── docs/app/         # The Mini App page (styles, settings, scripts, balance)
 ├── stats.py          # /stats, /fails, /users and /invites text for admins
 ├── admins.py         # ADMIN_IDS + ADMIN_USERNAMES (pinned to the first account)
 ├── menu.py           # "/" command menu in each user's /language choice; admin commands for admins
@@ -447,6 +449,23 @@ AI ishlatilmaydi, limit yo'q.
   matn juda uzun bo'lsa, tugma sahifani `.html` fayl qilib yuboradi (Chrome/Safari'da ochiladi).
 - `.env`: `TELEPROMPTER=0` o'chiradi, `TELEPROMPTER_URL=https://...` boshqa manzildagi nusxani ishlatadi.
 - `/stats`: o'z matni bilan ochilgan va fayl qilib yuborilgan teleprompterlar soni.
+
+## Mini App (/app)
+
+Chatdagi matn maydoni ostida «📱 Ilova» tugmasi: bosh sahifa, uslub tanlash (namunalari bilan), sozlamalar,
+ssenariy so'rash, balans va Stars paketlari, do'st taklifi, teleprompter. Video oldingidek chatga yuboriladi.
+Server kerak emas, hamma buyruqlar avvalgidek ishlayveradi.
+
+- Sahifa: `docs/app/index.html`, teleprompter bilan bitta GitHub Pages'da (Settings → Pages → `main`, `/docs`).
+  Sahifa ochilmayotgan bo'lsa tugma chiqmaydi; admin `/app` yozsa, sababi aytiladi.
+- Botdan sahifaga: sozlama va balans tugma havolasining `#app=` qismida boradi (serverga yuborilmaydi).
+  Tugma yasalgan payt ham yoziladi: 10 daqiqadan eski raqamlar «... dagi holat» deb xira ko'rsatiladi.
+- Sahifadan botga: `Telegram.WebApp.sendData` (faqat shu turdagi tugmada ishlaydi, 4096 baytgacha, oynani yopadi).
+  Bot har bir qiymatni tekshiradi; limit, kanal obunasi va narxlar faqat botda hal bo'ladi.
+- Faqat o'zgargan sozlama yuboriladi, shuning uchun eski tugma yangi sozlamani bosib ketmaydi.
+- Tugma `/start`, `/app`, til tanlash, `/settings` saqlash va to'lovdan keyin yangilanadi.
+- `styles.py` o'zgarsa: `python miniapp.py` sahifadagi uslub jadvallarini yangilaydi (test eslatadi).
+- `.env`: `MINI_APP=0` o'chiradi, `MINI_APP_URL=https://...` boshqa manzildagi nusxa.
 
 ## Required channel subscription
 
