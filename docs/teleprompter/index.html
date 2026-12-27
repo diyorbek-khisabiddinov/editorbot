@@ -7,81 +7,146 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>Teleprompter</title>
-<!-- Editor bot's teleprompter. The script comes in the address after "#tp=" (it never goes to a
-     server), or inside the tp-data block when the bot sends this page as a file. Works as a
-     Telegram Mini App and in any browser. -->
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<!-- Editor bot's teleprompter: the words scroll over the camera while the person films themselves.
+     The script comes in the address after "#tp=" (it never goes to a server), or inside the tp-data
+     block when the bot sends this page as a file. "up=" beside it says where a finished video can be
+     sent for editing (app_upload.py). Works as a Telegram Mini App and in any browser. -->
+<script>
+// Telegram's own script may take seconds on a slow connection, so nothing waits for it: the full
+// height and the dark background are asked for directly, and the page draws itself at once.
+try {
+  var P = window.TelegramWebviewProxy;
+  if (P) {
+    P.postEvent("web_app_expand", '""');
+    P.postEvent("web_app_set_background_color", '{"color":"#0a0b09"}');
+    P.postEvent("web_app_set_header_color", '{"color":"#0a0b09"}');
+  }
+} catch (e) { /* the script below does the same */ }
+</script>
+<script async id="tgjs" src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-  :root { --size: 34px; --accent: #ffd84d;
+  @font-face { font-family: Onest; font-weight: 100 900; src: url(../app/fonts/onest-latin-ext-wght-normal.woff2) format("woff2"); unicode-range: U+100-2BA,U+2BD-2C5,U+1E00-1EFF,U+20A0-20AB,U+20AD-20CF; font-display: swap; }
+  @font-face { font-family: Onest; font-weight: 100 900; src: url(../app/fonts/onest-cyrillic-ext-wght-normal.woff2) format("woff2"); unicode-range: U+492-49D,U+4A0-4A5,U+4AE-4AF,U+4B2-4B3,U+4B6-4BB,U+4CF-4D9,U+4E2-4EB; font-display: swap; }
+  @font-face { font-family: Onest; font-weight: 100 900; src: url(../app/fonts/onest-cyrillic-wght-normal.woff2) format("woff2"); unicode-range: U+401-40C,U+40E-44F,U+451-45F,U+490-491,U+4B0-4B1,U+2116; font-display: swap; }
+  @font-face { font-family: Onest; font-weight: 100 900; src: url(../app/fonts/onest-latin-wght-normal.woff2) format("woff2"); unicode-range: U+0-FF,U+131,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+2009,U+2013-2014,U+2018-201E,U+2022,U+2026,U+2212; font-display: swap; }
+  :root { color-scheme: dark; --size: 32px; --accent: #d1fe17; --on: #0d1000; --vio: #8f63ff; --bg: #0a0b09; --s1: #151713; --s2: #20231c;
+    --ink: #f5f7ef; --mute: #9da392; --red: #ff3b30;
     --safe-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
     --safe-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
-    --line: calc(var(--safe-top) + 20vh); }
+    --line: calc(var(--safe-top) + 20vh); --boxh: 100%; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-  button { font: inherit; color: inherit; border: 0; cursor: pointer; }
-  #cam { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); display: none; }
-  #shade { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: none; pointer-events: none; }
-  body.cam #cam, body.cam #shade { display: block; }
-  #scroller { position: fixed; inset: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
-    scrollbar-width: none; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); overflow: hidden;
+    font: 400 16px/1.4 Onest, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; touch-action: manipulation; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  [hidden] { display: none !important; }
+  svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; display: block; flex: none; }
+  #cam { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; background: #000; }
+  body.front #cam { transform: scaleX(-1); }
+  body.cam #cam { display: block; }
+  /* With the camera on, the words stay in the top half, right under the lens: the eyes look at the
+     camera while they read, and the face stays visible below. */
+  body.cam { --line: calc(var(--safe-top) + 74px); --boxh: calc(var(--safe-top) + 42vh); }
+  #scroller { position: fixed; left: 0; right: 0; top: 0; height: var(--boxh); overflow-y: auto; overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none; }
   #scroller::-webkit-scrollbar { display: none; }
-  #text { max-width: 860px; margin: 0 auto; padding: var(--line) 7vw 85vh; font-size: var(--size); line-height: 1.38;
-    font-weight: 600; text-shadow: 0 2px 6px rgba(0,0,0,.6); white-space: pre-wrap; word-wrap: break-word; }
-  #text p { margin: 0 0 .7em; }
+  body.cam #scroller { -webkit-mask: linear-gradient(transparent calc(var(--safe-top) + 34px), #000 calc(var(--safe-top) + 66px), #000 74%, transparent);
+    mask: linear-gradient(transparent calc(var(--safe-top) + 34px), #000 calc(var(--safe-top) + 66px), #000 74%, transparent); }
+  #shade { position: fixed; left: 0; right: 0; top: 0; height: calc(var(--boxh) + 5vh); display: none; pointer-events: none;
+    background: linear-gradient(rgba(0,0,0,.72), rgba(0,0,0,.6) 65%, transparent); }
+  body.cam #shade { display: block; }
+  #text { max-width: 860px; margin: 0 auto; padding: var(--line) 26px 85vh; font-size: var(--size); line-height: 1.34;
+    font-weight: 650; letter-spacing: -.01em; text-shadow: 0 1px 8px rgba(0,0,0,.75); white-space: pre-wrap; overflow-wrap: break-word; }
+  #text p { margin: 0 0 .6em; }
   #text p.hook { color: var(--accent); }
   body.mirror #text { transform: scaleX(-1); }
-  #marker { position: fixed; left: 0; right: 0; top: calc(var(--line) + var(--size) * .69); height: 0; pointer-events: none; }
-  #marker::before { content: ""; position: absolute; left: 6px; top: -9px; border: 9px solid transparent; border-left: 13px solid var(--accent); }
-  #marker::after { content: ""; position: absolute; right: 6px; top: -9px; border: 9px solid transparent; border-right: 13px solid var(--accent); }
+  #marker { position: fixed; left: 0; top: calc(var(--line) + var(--size) * .67); height: 0; pointer-events: none; }
+  #marker::before { content: ""; position: absolute; left: 0; top: -13px; width: 6px; height: 26px; border-radius: 0 6px 6px 0; background: var(--accent); }
   .fadeTop, .fadeBottom { position: fixed; left: 0; right: 0; pointer-events: none; }
-  .fadeTop { top: 0; height: calc(var(--line) - 2vh); background: linear-gradient(#000 20%, rgba(0,0,0,0)); opacity: .85; }
-  .fadeBottom { bottom: 0; height: 22vh; background: linear-gradient(rgba(0,0,0,0), #000 85%); opacity: .7; }
-  body.cam .fadeTop, body.cam .fadeBottom { opacity: .45; }
-  .bar { position: fixed; left: 0; right: 0; display: flex; gap: 8px; padding: 10px 12px; align-items: center;
-    justify-content: center; flex-wrap: wrap; transition: opacity .25s; z-index: 5; }
-  #top { top: 0; padding-top: calc(var(--safe-top) + 8px); }
-  #bottom { bottom: 0; padding-bottom: calc(var(--safe-bottom) + 12px); background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.85) 40%); }
-  body.playing .bar { opacity: 0; pointer-events: none; }
-  .btn { background: rgba(255,255,255,.14); border-radius: 14px; padding: 10px 13px; min-width: 46px; font-size: 17px; line-height: 1;
-    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-  .btn.on { background: var(--accent); color: #000; }
-  .btn.main { background: var(--accent); color: #000; font-weight: 700; padding: 12px 22px; font-size: 19px; }
-  .btn.rec { background: #ff3b30; color: #fff; font-weight: 700; }
-  .grp { display: flex; align-items: center; gap: 4px; background: rgba(255,255,255,.08); border-radius: 16px; padding: 3px; }
-  .grp .btn { background: transparent; padding: 9px 11px; }
-  .val { min-width: 54px; text-align: center; font-size: 14px; opacity: .9; }
-  .chip { background: rgba(255,255,255,.14); border-radius: 999px; padding: 7px 12px; font-size: 14px; max-width: 30vw;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chip.on { background: var(--accent); color: #000; font-weight: 600; }
-  #info { font-size: 13px; opacity: .75; width: 100%; text-align: center; }
-  #count { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; font-size: 34vmin;
-    font-weight: 800; color: var(--accent); text-shadow: 0 4px 20px rgba(0,0,0,.7); z-index: 9; pointer-events: none; }
-  #recdot { position: fixed; top: calc(var(--safe-top) + 12px); left: 50%; transform: translateX(-50%); z-index: 8;
-    display: none; background: rgba(0,0,0,.55); border-radius: 999px; padding: 6px 12px; font-size: 15px; font-weight: 700; }
-  #recdot::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #ff3b30;
-    margin-right: 7px; vertical-align: 0; animation: blink 1s infinite; }
-  @keyframes blink { 50% { opacity: .2; } }
+  .fadeTop { top: 0; height: calc(var(--line) - 2vh); background: linear-gradient(var(--bg) 20%, transparent); }
+  .fadeBottom { bottom: 0; height: calc(var(--safe-bottom) + 260px); background: linear-gradient(transparent, var(--bg) 34%); }
+  body.playing:not(.cam) .fadeBottom { height: 20vh; background: linear-gradient(transparent, var(--bg)); }
+  body.cam .fadeTop { display: none; }
+  body.cam .fadeBottom, body.cam.playing .fadeBottom { height: 210px; background: linear-gradient(transparent, rgba(0,0,0,.7)); }
+
+  .bar { position: fixed; left: 0; right: 0; z-index: 5; transition: opacity .2s; }
+  #top { top: 0; padding: calc(var(--safe-top) + 10px) 16px 0; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+  #bottom { bottom: 0; padding: 0 16px calc(var(--safe-bottom) + 18px); max-width: 520px; margin: 0 auto; }
+  .chip { flex: none; min-height: 40px; border-radius: 99px; background: rgba(32,35,28,.82); padding: 0 15px; font-size: 14.5px; font-weight: 600; }
+  .chip.on { background: var(--ink); color: #0a0b09; }
+  .chip.new { background: var(--vio); color: #0d0420; }
+  #info { font-size: 14px; color: var(--ink); text-align: center; margin-bottom: 12px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 6px #000; }
+  .tools { display: flex; justify-content: center; gap: 8px; margin-bottom: 18px; }
+  .grp { display: flex; align-items: center; border-radius: 99px; background: rgba(32,35,28,.82); }
+  .btn { min-width: 48px; min-height: 48px; display: grid; place-items: center; border-radius: 99px; font-weight: 600; }
+  .tools > .btn { background: rgba(32,35,28,.82); padding: 0 16px; font-size: 15px; }
+  .val { min-width: 62px; text-align: center; font-weight: 650; font-size: 15px; line-height: 1.15; }
+  .val small { display: block; font-size: 11.5px; font-weight: 500; color: var(--mute); }
+  .shoot { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; }
+  /* No camera: the red button has nothing to film; "Start" is the main one. */
+  body:not(.cam) .shoot { display: flex; justify-content: center; gap: 12px; }
+  body:not(.cam) #recBtn { display: none; }
+  .side { width: 56px; height: 56px; border-radius: 50%; background: rgba(32,35,28,.82); display: grid; place-items: center; }
+  .side.lime { background: var(--accent); color: var(--on); }
+  #recBtn { width: 84px; height: 84px; border-radius: 50%; border: 4px solid var(--ink); display: grid; place-items: center; }
+  #recBtn::before { content: ""; width: 66px; height: 66px; border-radius: 50%; background: var(--red); transition: all .2s; }
+  #play { min-height: 66px; min-width: 176px; border-radius: 24px; background: var(--accent); color: var(--on); font-weight: 750; font-size: 19px; padding: 0 26px; }
+  body.cam #play { min-width: 56px; min-height: 56px; width: 56px; padding: 0; border-radius: 50%; background: rgba(32,35,28,.82); color: var(--ink); }
+  /* While the text runs: nothing on the screen but the words, the time and the stop button. */
+  body.playing #top, body.playing #info, body.playing .tools, body.playing .side, body.playing #play { opacity: 0; pointer-events: none; }
+  body.recording #recBtn::before { width: 32px; height: 32px; border-radius: 9px; }
+  body.recording .side { opacity: 1; pointer-events: auto; background: rgba(10,11,9,.6); }
+  body.recording #top, body.recording #info, body.recording .tools, body.recording #play { opacity: 0; pointer-events: none; }
+  body.playing:not(.recording) #recBtn { opacity: 0; pointer-events: none; }
+  body:not(.recording) .live, body.recording .idle { display: none !important; }
+  #count { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; font-size: 40vmin;
+    font-weight: 800; letter-spacing: -.05em; color: var(--accent); text-shadow: 0 4px 30px rgba(0,0,0,.6); z-index: 9; pointer-events: none; }
+  #recdot { position: fixed; top: calc(var(--safe-top) + 8px); left: 50%; transform: translateX(-50%); z-index: 8; display: none;
+    background: var(--red); color: #fff; border-radius: 99px; padding: 4px 13px; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
   body.recording #recdot { display: block; }
-  .panel { position: fixed; inset: 0; background: rgba(0,0,0,.92); z-index: 10; display: none; flex-direction: column;
-    padding: calc(var(--safe-top) + 16px) 16px calc(var(--safe-bottom) + 16px); gap: 12px; overflow-y: auto; }
+  #recdot.end { background: var(--accent); color: var(--on); }
+
+  .panel { position: fixed; inset: 0; background: var(--bg); z-index: 10; display: none; flex-direction: column;
+    padding: calc(var(--safe-top) + 18px) 16px calc(var(--safe-bottom) + 18px); gap: 14px; overflow-y: auto; }
   .panel.show { display: flex; }
-  .panel h2 { margin: 0; font-size: 20px; }
-  .panel p { margin: 0; font-size: 16px; line-height: 1.45; opacity: .9; }
-  .panel textarea { flex: 1; min-height: 40vh; width: 100%; background: #111; color: #fff; border: 1px solid #333;
-    border-radius: 12px; padding: 12px; font: inherit; font-size: 17px; line-height: 1.45; resize: none; }
-  .panel .row { display: flex; gap: 10px; flex-wrap: wrap; }
-  .panel .row .btn { flex: 1; padding: 14px; font-size: 17px; text-align: center; }
-  .panel video { width: 100%; max-height: 50vh; border-radius: 12px; background: #111; }
+  .panel > * { width: 100%; max-width: 480px; margin-inline: auto; }
+  .panel h2 { margin: 0 auto; font-size: 28px; line-height: 1.1; font-weight: 750; letter-spacing: -.025em; }
+  .panel p { margin: 0 auto; font-size: 16px; color: var(--mute); }
+  .panel textarea { flex: 1; min-height: 36vh; background: var(--s1); color: var(--ink); border: 0; border-radius: 22px; padding: 18px;
+    font: inherit; font-size: 19px; line-height: 1.45; resize: none; }
+  .panel textarea:focus { outline: 2px solid var(--accent); }
+  .cta { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 58px; border-radius: 20px;
+    background: var(--s2); font-weight: 650; font-size: 17px; text-align: center; padding: 8px 14px; }
+  .cta.main { background: var(--accent); color: var(--on); font-weight: 750; font-size: 18px; }
+  .row { display: flex; gap: 10px; }
+  .panel video { flex: 1; min-height: 0; height: 40vh; object-fit: contain; border-radius: 26px; background: #000; }
+  .meter { height: 10px; border-radius: 99px; background: var(--s2); overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .3s; }
+  #takePanel.sent { text-align: center; } .ok { width: 92px; height: 92px; border-radius: 50%; background: var(--accent); color: var(--on); display: grid; place-items: center; margin: 14vh auto 6px !important; }
+  .ok svg { width: 46px; height: 46px; stroke-width: 2.6; }
+  .take { display: flex; align-items: center; gap: 14px; background: var(--s1); border-radius: 22px; padding: 12px 12px 12px 16px; }
+  .take .g { flex: 1; min-width: 0; text-align: start; } .take b { display: block; font-size: 18px; font-weight: 650; } .take small { color: var(--mute); font-size: 14px; }
+  #moreSheet { position: fixed; inset: 0; z-index: 9; display: none; align-items: flex-end; justify-content: center; }
+  #moreSheet.show { display: flex; }
+  #moreSheet > div { width: 100%; max-width: 520px; background: var(--s1); border-radius: 28px 28px 0 0; padding: 10px 18px calc(var(--safe-bottom) + 18px); }
+  .opt { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 8px 0; text-align: start; }
+  .opt + .opt { border-top: 1px solid #2c3027; }
+  .opt .g { flex: 1; } .opt strong { display: block; font-weight: 600; } .opt small { color: var(--mute); font-size: 13.5px; line-height: 1.3; display: block; }
+  .opt .grp { background: var(--s2); }
+  .opt u { width: 50px; height: 30px; border-radius: 99px; background: var(--s2); position: relative; flex: none; }
+  .opt u::after { content: ""; position: absolute; width: 24px; height: 24px; border-radius: 50%; background: var(--mute); top: 3px; left: 3px; transition: transform .18s; }
+  .opt[aria-checked=true] u { background: var(--accent); } .opt[aria-checked=true] u::after { transform: translateX(20px); background: var(--on); }
   /* Without JavaScript (Telegram's file preview on iPhone): the text as a plain page, no controls. */
-  #nojs { display: none; margin: 0 auto; max-width: 860px; padding: 16px 7vw 0; color: var(--accent); font-size: 17px; line-height: 1.45; }
+  #nojs { display: none; margin: 0 auto; max-width: 860px; padding: 16px 26px 0; color: var(--accent); font-size: 17px; line-height: 1.45; }
   html.nojs, html.nojs body { overflow: auto; height: auto; }
-  html.nojs #scroller { position: static; overflow: visible; }
-  html.nojs #text { padding: 16px 7vw 40px; }
+  html.nojs #scroller { position: static; overflow: visible; height: auto; }
+  html.nojs #text { padding: 16px 26px 40px; }
   html.nojs .bar, html.nojs #marker, html.nojs .fadeTop, html.nojs .fadeBottom, html.nojs #cam, html.nojs #shade { display: none; }
   html.nojs #nojs { display: block; }
-  #toast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: rgba(40,40,40,.95);
-    padding: 10px 16px; border-radius: 12px; font-size: 15px; z-index: 20; display: none; max-width: 90vw; text-align: center; }
+  #toast { position: fixed; left: 16px; right: 16px; max-width: 440px; margin: 0 auto; bottom: calc(var(--safe-bottom) + 190px); background: var(--ink); color: #0a0b09;
+    padding: 13px 18px; border-radius: 16px; font-size: 15.5px; font-weight: 600; z-index: 20; display: none; text-align: center; }
+  @media (max-height: 640px) { .tools { margin-bottom: 12px; } #recBtn { width: 72px; height: 72px; } #recBtn::before { width: 56px; height: 56px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
@@ -91,35 +156,44 @@
 <div id="scroller"><div id="text"></div></div>
 <div class="fadeTop"></div><div class="fadeBottom"></div>
 <div id="marker"></div>
-<div id="recdot">00:00</div>
+<div id="recdot" role="timer">0:00</div>
 <div id="count"></div>
 
 <div id="top" class="bar"></div>
 <div id="bottom" class="bar">
   <div id="info"></div>
-  <button class="btn" id="restart" title="⏮">⏮</button>
-  <div class="grp"><button class="btn" id="slower">−</button><span class="val" id="speedVal"></span><button class="btn" id="faster">+</button></div>
-  <button class="btn main" id="play">▶</button>
-  <div class="grp"><button class="btn" id="smaller">A−</button><button class="btn" id="bigger">A+</button></div>
-  <button class="btn" id="mirror">⇋</button>
-  <button class="btn" id="camBtn">📷</button>
-  <button class="btn rec" id="recBtn">⏺</button>
-  <button class="btn" id="editBtn">✏️</button>
-  <button class="btn" id="fullBtn">⛶</button>
+  <div class="tools">
+    <div class="grp"><button class="btn" id="slower">−</button><span class="val" id="speedVal"></span><button class="btn" id="faster">+</button></div>
+    <button class="btn" id="editBtn"></button>
+    <button class="btn" id="moreBtn">Aa</button>
+  </div>
+  <div class="shoot">
+    <div><button id="play" class="btn idle"></button><button class="side live" id="liveSlow">−</button></div>
+    <button id="recBtn"></button>
+    <div><button class="side idle" id="camBtn"></button><button class="side live" id="liveFast">+</button></div>
+  </div>
 </div>
 
+<div id="moreSheet"><div id="moreIn"></div></div>
 <div class="panel" id="editPanel">
   <h2 id="editTitle"></h2>
-  <textarea id="editArea"></textarea>
-  <div class="row"><button class="btn" id="editCancel"></button><button class="btn main" id="editOk"></button></div>
+  <textarea id="editArea" maxlength="6000"></textarea>
+  <div class="row"><button class="cta" id="editCancel"></button><button class="cta main" id="editOk"></button></div>
 </div>
 <div class="panel" id="msgPanel">
   <h2 id="msgTitle"></h2>
   <p id="msgText"></p>
-  <video id="msgVideo" playsinline controls style="display:none"></video>
-  <div class="row" id="msgRow"></div>
+  <div id="msgRow" style="display:grid;gap:10px"></div>
 </div>
-<div id="toast"></div>
+<div class="panel" id="takePanel">
+  <video id="takeVideo" playsinline controls></video>
+  <div><h2 id="takeTitle"></h2><p id="takeText"></p></div>
+  <div class="meter" id="meter" hidden><i id="meterIn"></i></div>
+  <div id="takeRow" style="display:grid;gap:10px"></div>
+</div>
+<div class="panel" id="listPanel"><h2 id="listTitle"></h2><p id="listText"></p><div id="list" style="display:grid;gap:10px"></div><div style="flex:1"></div><button class="cta" id="listClose"></button></div>
+<input type="file" id="file" accept="video/*" hidden>
+<div id="toast" role="status"></div>
 
 <script id="tp-data" type="application/json"></script>
 <script>
@@ -127,57 +201,76 @@
   "use strict";
   document.documentElement.classList.remove("nojs");
   var L = {
-    uz: { play: "Boshlash", paused: "Pauza", wpm: "so'z/daq", left: "qoldi", edit: "Matnni o'zgartirish", ok: "Tayyor",
-      cancel: "Bekor qilish", empty: "Teleprompter", emptyText: "Gapiradigan matningizni shu yerga yozing yoki qo'ying.",
-      hook: "Hook", noHook: "Hooksiz", camErr: "Kameraga ruxsat berilmadi yoki kamera topilmadi.",
-      recTg: "Video yozish", recTgText: "Telegram ichida yozilgan videoni telefonga saqlab bo'lmaydi. Teleprompter brauzerda ochiladi: o'sha yerda matnni o'qib turib video yozasiz, saqlaysiz, keyin videoni botga yuborasiz.",
-      openBrowser: "Brauzerda ochish", recNo: "Bu brauzer video yoza olmaydi. Chrome yoki Safari'da oching.",
-      recDone: "Video tayyor", recDoneText: "Videoni saqlang yoki ulashing, keyin botga yuboring: pauza va takrorlarni kesib, subtitr qo'yadi.",
-      save: "Saqlash / ulashish", again: "Qayta yozish", close: "Yopish", saved: "Saqlandi",
-      camTg: "Kamera", camTgText: "Telegram bu telefonda kamerani bermadi. Matn kamerasiz ham ishlaydi. Kamera ko'rinib, video yozilishi uchun teleprompterni brauzerda oching (Telegram'ning kameraga ruxsati yoqilganini ham tekshiring).",
-      bad: "Havola buzilgan. Botdan teleprompterni qayta oching.", end: "Tugadi", tapPause: "Pauza uchun ekranga bosing" },
-    ru: { play: "Старт", paused: "Пауза", wpm: "сл/мин", left: "осталось", edit: "Изменить текст", ok: "Готово",
-      cancel: "Отмена", empty: "Телесуфлёр", emptyText: "Напишите или вставьте сюда текст, который будете говорить.",
-      hook: "Хук", noHook: "Без хука", camErr: "Нет доступа к камере или камера не найдена.",
-      recTg: "Запись видео", recTgText: "Видео, записанное внутри Telegram, нельзя сохранить в телефон. Суфлёр откроется в браузере: там записываете видео, читая текст, сохраняете и отправляете боту.",
-      openBrowser: "Открыть в браузере", recNo: "Этот браузер не умеет записывать видео. Откройте в Chrome или Safari.",
-      recDone: "Видео готово", recDoneText: "Сохраните или отправьте видео, потом пришлите его боту: он вырежет паузы и повторы и добавит субтитры.",
-      save: "Сохранить / поделиться", again: "Записать заново", close: "Закрыть", saved: "Сохранено",
-      camTg: "Камера", camTgText: "Telegram на этом телефоне не дал доступ к камере. Текст работает и без камеры. Чтобы видеть камеру и записывать видео, откройте суфлёр в браузере (и проверьте, что у Telegram есть доступ к камере).",
-      bad: "Ссылка повреждена. Откройте суфлёр из бота ещё раз.", end: "Конец", tapPause: "Нажмите на экран для паузы" },
-    kk: { play: "Бастау", paused: "Үзіліс", wpm: "сөз/мин", left: "қалды", edit: "Мәтінді өзгерту", ok: "Дайын",
-      cancel: "Бас тарту", empty: "Телесуфлёр", emptyText: "Айтатын мәтініңізді осында жазыңыз немесе қойыңыз.",
-      hook: "Хук", noHook: "Хуксыз", camErr: "Камераға рұқсат берілмеді немесе камера табылмады.",
-      recTg: "Бейне жазу", recTgText: "Telegram ішінде жазылған бейнені телефонға сақтау мүмкін емес. Суфлёр браузерде ашылады: сонда мәтінді оқып тұрып бейне жазасыз, сақтайсыз, сосын ботқа жібересіз.",
-      openBrowser: "Браузерде ашу", recNo: "Бұл браузер бейне жаза алмайды. Chrome не Safari-де ашыңыз.",
-      recDone: "Бейне дайын", recDoneText: "Бейнені сақтаңыз не бөлісіңіз, сосын ботқа жіберіңіз: үзіліс пен қайталауды кесіп, субтитр қояды.",
-      save: "Сақтау / бөлісу", again: "Қайта жазу", close: "Жабу", saved: "Сақталды",
-      camTg: "Камера", camTgText: "Бұл телефонда Telegram камераны бермеді. Мәтін камерасыз да жұмыс істейді. Камера көрініп, бейне жазылуы үшін суфлёрді браузерде ашыңыз (Telegram-ның камераға рұқсатын да тексеріңіз).",
-      bad: "Сілтеме бұзылған. Суфлёрді боттан қайта ашыңыз.", end: "Бітті", tapPause: "Үзіліс үшін экранды басыңыз" },
-    en: { play: "Start", paused: "Paused", wpm: "wpm", left: "left", edit: "Edit text", ok: "Done",
-      cancel: "Cancel", empty: "Teleprompter", emptyText: "Type or paste the words you are going to say.",
-      hook: "Hook", noHook: "No hook", camErr: "No camera access, or no camera found.",
-      recTg: "Record video", recTgText: "A video recorded inside Telegram can't be saved to your phone. The teleprompter opens in your browser: record there while you read, save it, then send the video to the bot.",
-      openBrowser: "Open in browser", recNo: "This browser can't record video. Open it in Chrome or Safari.",
-      recDone: "Video ready", recDoneText: "Save or share the video, then send it to the bot: it cuts the pauses and repeats and adds subtitles.",
-      save: "Save / share", again: "Record again", close: "Close", saved: "Saved",
-      camTg: "Camera", camTgText: "Telegram didn't give the camera on this phone. The text works without it. To see the camera and record, open the teleprompter in your browser (and check that Telegram may use the camera).",
-      bad: "This link is broken. Open the teleprompter from the bot again.", end: "The end", tapPause: "Tap the screen to pause" }
+    uz: { play: "Boshlash", wpm: "so'z/daq", left: "qoldi", words: "so'z", edit: "Matn", editTitle: "Matningiz", ok: "Tayyor", cancel: "Bekor qilish", close: "Yopish",
+      emptyText: "Gapiradigan matningizni shu yerga yozing yoki qo'ying.", hook: "Hook", noHook: "Hooksiz", end: "Matn tugadi", rec: "Yozish", stop: "To'xtatish", flip: "Kamerani almashtirish", camOn: "Kamerani yoqish",
+      size: "Matn o'lchami", mirror: "Matnni ko'zguda ko'rsatish", mirrorSub: "Teleprompter oynasi uchun", follow: "Ovozga qarab yurish", followSub: "Jim tursangiz, matn ham to'xtaydi", cam: "Kamera", camSub: "O'chirsangiz, faqat matn qoladi", top: "Boshiga qaytish",
+      camTitle: "Kamera ochilmadi", camDenied: "Kamera va mikrofonga ruxsat bering: telefon sozlamalari → Telegram → Kamera, Mikrofon. Keyin qayta urinib ko'ring. Matn kamerasiz ham yuradi.", camErr: "Bu telefonda kamera ochilmadi. Matn kamerasiz ham yuradi. Kamera bilan olish uchun sahifani brauzerda oching.",
+      retry: "Qayta urinish", browser: "Brauzerda ochish", noCam: "Kamerasiz davom etish", recNo: "Bu brauzer video yoza olmaydi. Chrome yoki Safari'da oching.",
+      noWay: "Yuborish hozir o'chiq", noWayText: "Bot videoni ilovadan qabul qilmayapti, Telegram esa bu telefonda saqlashga ruxsat bermaydi. Brauzerda oching: videoni olib, saqlaysiz va chatga yuborasiz.",
+      done: "Video tayyor", send: "Montajga yuborish", save: "Saqlash", again: "Yana olish", kept: "Video ilovada saqlandi.", notKept: "Telefonda joy kam: bu video faqat sahifa ochiq turganda saqlanadi.",
+      gallery: "Galereya", pickTitle: "Video yuborish", pickText: "Bot videoni saqlangan uslubingizda montaj qiladi.", pick: "Galereyadan tanlash", film: "Suflyor bilan olish", viaChat: "Chatga yuborish", picked: "Galereyadan tanlandi.", noUp: "Videoni saqlang yoki ulashing, keyin botga yuboring.", sending: "Yuborilmoqda", keepOpen: "Tugaguncha ilovani yopmang.", again2: "Aloqa sust, qayta urinyapman", checking: "Bot videoni tekshiryapti", stopSend: "To'xtatish",
+      sent: "Video botda", sentText: "Montaj navbatiga qo'yildi. Tayyor video chatga keladi.", sentWait: "Bot chatda javob yozdi: davom etish uchun o'sha yerga qarang.", toChat: "Chatga qaytish",
+      notSent: "Yuborilmadi", net: "Internet yo'q. Video saqlangan, internet kelgach qayta yuboring.", stale: "Bot bilan aloqa eskirgan yoki kompyuter o'chiq. «Yangilash»ni bosing, chatga yangi tugma keladi. Video saqlanib turadi.", staleOther: "Bot bilan aloqa eskirgan yoki kompyuter o'chiq. Chatdagi «📱 Ilova» tugmasidan oching, video saqlanib turadi.",
+      big: "Video juda katta. Eng ko'pi {n}.", long: "Video juda uzun. Eng ko'pi {n}.", badVideo: "Bot bu videoni ocha olmadi. Yana bir bor olib ko'ring yoki telefonga saqlab, chatga yuboring.", busy: "Bot hozir band. Birozdan keyin qayta yuboring.", refresh: "Yangilash", resend: "Qayta yuborish",
+      noSave: "Telegram bu telefonda saqlashga ruxsat bermadi. Montajga yuborsangiz, video chatga keladi.", saved: "Saqlangan videolar", savedSub: "Hali yuborilmagan videolar. Telefonda 7 kun turadi.", savedN: "Saqlangan: {n}", del: "O'chirish", sure: "O'chiraymi?", none: "Saqlangan video yo'q.",
+      bad: "Havola buzilgan. Botdan teleprompterni qayta oching.", empty: "Teleprompter" },
+    ru: { play: "Старт", wpm: "сл/мин", left: "осталось", words: "слов", edit: "Текст", editTitle: "Ваш текст", ok: "Готово", cancel: "Отмена", close: "Закрыть",
+      emptyText: "Напишите или вставьте сюда текст, который будете говорить.", hook: "Хук", noHook: "Без хука", end: "Текст закончился", rec: "Снимать", stop: "Остановить", flip: "Сменить камеру", camOn: "Включить камеру",
+      size: "Размер текста", mirror: "Отразить текст", mirrorSub: "Для стекла телесуфлёра", follow: "Следовать за голосом", followSub: "Молчите, и текст ждёт", cam: "Камера", camSub: "Без неё остаётся только текст", top: "В начало",
+      camTitle: "Камера не открылась", camDenied: "Разрешите камеру и микрофон: настройки телефона → Telegram → Камера, Микрофон. Потом попробуйте снова. Текст работает и без камеры.", camErr: "На этом телефоне камера не открылась. Текст работает и без неё. Чтобы снимать, откройте страницу в браузере.",
+      retry: "Попробовать снова", browser: "Открыть в браузере", noCam: "Продолжить без камеры", recNo: "Этот браузер не умеет записывать видео. Откройте в Chrome или Safari.",
+      noWay: "Отправка сейчас выключена", noWayText: "Бот пока не принимает видео из приложения, а Telegram на этом телефоне не даёт его сохранить. Откройте в браузере: снимете, сохраните и отправите в чат.",
+      done: "Видео готово", send: "Отправить на монтаж", save: "Сохранить", again: "Снять ещё", kept: "Видео сохранено в приложении.", notKept: "Мало места в телефоне: видео хранится, только пока открыта страница.",
+      gallery: "Галерея", pickTitle: "Отправить видео", pickText: "Бот смонтирует видео в сохранённом вами стиле.", pick: "Выбрать из галереи", film: "Снять с суфлёром", viaChat: "Отправить в чат", picked: "Выбрано из галереи.", noUp: "Сохраните видео или поделитесь им, потом пришлите его боту.", sending: "Отправляется", keepOpen: "Не закрывайте приложение до конца.", again2: "Связь слабая, пробую ещё раз", checking: "Бот проверяет видео", stopSend: "Остановить",
+      sent: "Видео у бота", sentText: "Оно в очереди на монтаж. Готовое видео придёт в чат.", sentWait: "Бот ответил в чате: посмотрите там, как продолжить.", toChat: "Вернуться в чат",
+      notSent: "Не отправлено", net: "Нет интернета. Видео сохранено, отправьте его, когда появится связь.", stale: "Связь с ботом устарела или компьютер выключен. Нажмите «Обновить», в чат придёт новая кнопка. Видео сохранено.", staleOther: "Связь с ботом устарела или компьютер выключен. Откройте кнопкой «📱 Приложение» в чате, видео сохранено.",
+      big: "Видео слишком большое. Максимум {n}.", long: "Видео слишком длинное. Максимум {n}.", badVideo: "Бот не смог открыть это видео. Снимите ещё раз или сохраните в телефон и отправьте в чат.", busy: "Бот сейчас занят. Отправьте чуть позже.", refresh: "Обновить", resend: "Отправить снова",
+      noSave: "Telegram на этом телефоне не дал сохранить. Отправьте на монтаж, и видео придёт в чат.", saved: "Сохранённые видео", savedSub: "Ещё не отправленные видео. Хранятся в телефоне 7 дней.", savedN: "Сохранено: {n}", del: "Удалить", sure: "Удалить?", none: "Сохранённых видео нет.",
+      bad: "Ссылка повреждена. Откройте суфлёр из бота ещё раз.", empty: "Телесуфлёр" },
+    kk: { play: "Бастау", wpm: "сөз/мин", left: "қалды", words: "сөз", edit: "Мәтін", editTitle: "Мәтініңіз", ok: "Дайын", cancel: "Бас тарту", close: "Жабу",
+      emptyText: "Айтатын мәтініңізді осында жазыңыз немесе қойыңыз.", hook: "Хук", noHook: "Хуксыз", end: "Мәтін бітті", rec: "Түсіру", stop: "Тоқтату", flip: "Камераны ауыстыру", camOn: "Камераны қосу",
+      size: "Мәтін өлшемі", mirror: "Мәтінді айнада көрсету", mirrorSub: "Суфлёр әйнегі үшін", follow: "Дауысқа қарай жүру", followSub: "Үндемесеңіз, мәтін де тоқтайды", cam: "Камера", camSub: "Өшірсеңіз, тек мәтін қалады", top: "Басына оралу",
+      camTitle: "Камера ашылмады", camDenied: "Камера мен микрофонға рұқсат беріңіз: телефон баптаулары → Telegram → Камера, Микрофон. Содан кейін қайта көріңіз. Мәтін камерасыз да жүреді.", camErr: "Бұл телефонда камера ашылмады. Мәтін камерасыз да жүреді. Камерамен түсіру үшін бетті браузерде ашыңыз.",
+      retry: "Қайта көру", browser: "Браузерде ашу", noCam: "Камерасыз жалғастыру", recNo: "Бұл браузер бейне жаза алмайды. Chrome не Safari-де ашыңыз.",
+      noWay: "Жіберу қазір өшірулі", noWayText: "Бот бейнені қосымшадан қабылдамай тұр, ал Telegram бұл телефонда сақтауға рұқсат бермейді. Браузерде ашыңыз: түсіріп, сақтап, чатқа жібересіз.",
+      done: "Бейне дайын", send: "Монтажға жіберу", save: "Сақтау", again: "Тағы түсіру", kept: "Бейне қосымшада сақталды.", notKept: "Телефонда орын аз: бұл бейне бет ашық тұрғанда ғана сақталады.",
+      gallery: "Галерея", pickTitle: "Бейне жіберу", pickText: "Бот бейнені сіз сақтаған стильде монтаждайды.", pick: "Галереядан таңдау", film: "Суфлёрмен түсіру", viaChat: "Чатқа жіберу", picked: "Галереядан таңдалды.", noUp: "Бейнені сақтаңыз не бөлісіңіз, сосын ботқа жіберіңіз.", sending: "Жіберілуде", keepOpen: "Біткенше қосымшаны жаппаңыз.", again2: "Байланыс нашар, қайта көріп жатырмын", checking: "Бот бейнені тексеріп жатыр", stopSend: "Тоқтату",
+      sent: "Бейне ботта", sentText: "Монтаж кезегіне қойылды. Дайын бейне чатқа келеді.", sentWait: "Бот чатта жауап жазды: жалғастыру үшін сол жерге қараңыз.", toChat: "Чатқа оралу",
+      notSent: "Жіберілмеді", net: "Интернет жоқ. Бейне сақталды, интернет келгенде қайта жіберіңіз.", stale: "Ботпен байланыс ескірген немесе компьютер өшірулі. «Жаңарту» басыңыз, чатқа жаңа батырма келеді. Бейне сақтаулы.", staleOther: "Ботпен байланыс ескірген немесе компьютер өшірулі. Чаттағы «📱 Қосымша» батырмасынан ашыңыз, бейне сақтаулы.",
+      big: "Бейне тым үлкен. Ең көбі {n}.", long: "Бейне тым ұзақ. Ең көбі {n}.", badVideo: "Бот бұл бейнені аша алмады. Қайта түсіріңіз не телефонға сақтап, чатқа жіберіңіз.", busy: "Бот қазір бос емес. Сәл кейін қайта жіберіңіз.", refresh: "Жаңарту", resend: "Қайта жіберу",
+      noSave: "Telegram бұл телефонда сақтауға рұқсат бермеді. Монтажға жіберсеңіз, бейне чатқа келеді.", saved: "Сақталған бейнелер", savedSub: "Әлі жіберілмеген бейнелер. Телефонда 7 күн тұрады.", savedN: "Сақталған: {n}", del: "Жою", sure: "Жоямын ба?", none: "Сақталған бейне жоқ.",
+      bad: "Сілтеме бұзылған. Суфлёрді боттан қайта ашыңыз.", empty: "Телесуфлёр" },
+    en: { play: "Start", wpm: "wpm", left: "left", words: "words", edit: "Text", editTitle: "Your text", ok: "Done", cancel: "Cancel", close: "Close",
+      emptyText: "Type or paste the words you are going to say.", hook: "Hook", noHook: "No hook", end: "End of the text", rec: "Record", stop: "Stop", flip: "Switch camera", camOn: "Turn on the camera",
+      size: "Text size", mirror: "Mirror the text", mirrorSub: "For teleprompter glass", follow: "Follow my voice", followSub: "The text waits while you are silent", cam: "Camera", camSub: "Without it only the text stays", top: "Back to the start",
+      camTitle: "The camera didn't open", camDenied: "Allow the camera and microphone: phone settings → Telegram → Camera, Microphone. Then try again. The text works without the camera too.", camErr: "The camera didn't open on this phone. The text works without it. To film, open this page in your browser.",
+      retry: "Try again", browser: "Open in browser", noCam: "Go on without camera", recNo: "This browser can't record video. Open it in Chrome or Safari.",
+      noWay: "Sending is off right now", noWayText: "The bot isn't taking videos from the app, and Telegram doesn't let this phone save them. Open it in your browser: film there, save, then send the video to the chat.",
+      done: "Video ready", send: "Send to editing", save: "Save", again: "Record another", kept: "The video is saved in the app.", notKept: "The phone is low on space: this video is kept only while the page is open.",
+      gallery: "Gallery", pickTitle: "Send a video", pickText: "The bot edits it in the style you saved.", pick: "Choose from gallery", film: "Film with the teleprompter", viaChat: "Send in the chat", picked: "Chosen from the gallery.", noUp: "Save or share the video, then send it to the bot.", sending: "Sending", keepOpen: "Keep the app open until it finishes.", again2: "Weak connection, trying again", checking: "The bot is checking the video", stopSend: "Stop",
+      sent: "The bot has your video", sentText: "It is in line for editing. The finished video will come to the chat.", sentWait: "The bot answered in the chat: look there to go on.", toChat: "Back to the chat",
+      notSent: "Not sent", net: "No internet. The video is saved, send it again when you're online.", stale: "The link to the bot is old or the computer is off. Press “Refresh” and a new button comes to the chat. The video stays saved.", staleOther: "The link to the bot is old or the computer is off. Open the app with the “📱 App” button in the chat, the video stays saved.",
+      big: "The video is too big. The limit is {n}.", long: "The video is too long. The limit is {n}.", badVideo: "The bot couldn't open this video. Record it again, or save it to your phone and send it to the chat.", busy: "The bot is busy. Send it again a little later.", refresh: "Refresh", resend: "Send again",
+      noSave: "Telegram didn't allow saving on this phone. Send it to editing and the video comes to the chat.", saved: "Saved videos", savedSub: "Videos you haven't sent yet. They stay on this phone for 7 days.", savedN: "Saved: {n}", del: "Delete", sure: "Delete it?", none: "No saved videos.",
+      bad: "This link is broken. Open the teleprompter from the bot again.", empty: "Teleprompter" }
   };
 
-  var tg = (window.Telegram && window.Telegram.WebApp) || null;
-  var inTelegram = !!(tg && tg.initData);
+  // Set by connect(), when Telegram's script is here. fromKeyboard: opened with the "📱 Ilova"
+  // button; only there can the page write to the chat (sendData).
+  var tg = null, inTelegram = false, fromKeyboard = false;
+  var opened = !!window.TelegramWebviewProxy || /[#&]tgWebApp/.test(location.hash || "");
   var $ = function (id) { return document.getElementById(id); };
+  var IOS = /iP(hone|ad|od)/.test(navigator.userAgent || "") || (/Mac/.test(navigator.userAgent || "") && navigator.maxTouchPoints > 1);
   var store = {};
   try { store = JSON.parse(localStorage.getItem("tp.settings") || "{}") || {}; } catch (e) { store = {}; }
-  var state = { wpm: clamp(+store.wpm || 140, 60, 260), size: clamp(+store.size || defaultSize(), 18, 80),
-    mirror: !!store.mirror, hook: 0, hooks: [], body: "", lang: "uz", playing: false, pos: 0 };
+  var state = { wpm: clamp(+store.wpm || 140, 60, 260), size: clamp(+store.size || defaultSize(), 18, 80), follow: !!store.follow,
+    mirror: !!store.mirror, cam: store.cam, hook: 0, hooks: [], body: "", lang: "uz", playing: false, pos: 0 };
   var T = L.uz;
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-  function defaultSize() { return Math.round(clamp(Math.min(window.innerWidth, 900) / 11, 24, 48)); }
+  function defaultSize() { return Math.round(clamp(Math.min(window.innerWidth, 900) / 12.5, 24, 46)); }
   function save() {
-    try { localStorage.setItem("tp.settings", JSON.stringify({ wpm: state.wpm, size: state.size, mirror: state.mirror })); } catch (e) {}
+    try { localStorage.setItem("tp.settings", JSON.stringify({ wpm: state.wpm, size: state.size, mirror: state.mirror, follow: state.follow, cam: state.cam })); } catch (e) {}
   }
   function pickLang(l) {
     l = String(l || "").toLowerCase().slice(0, 2);
@@ -186,12 +279,13 @@
   }
 
   // ---- Reading the script -------------------------------------------------------------------
-  function rawParam() {
+  function hashPart(name) {
     var all = (location.hash || "").replace(/^#/, "") + "&" + (location.search || "").replace(/^\?/, "");
     var parts = all.split(/[?&#]/);
-    for (var i = 0; i < parts.length; i++) if (parts[i].indexOf("tp=") === 0) return parts[i].slice(3);
+    for (var i = 0; i < parts.length; i++) if (parts[i].indexOf(name + "=") === 0) return parts[i].slice(name.length + 1);
     return null;
   }
+  function rawParam() { return hashPart("tp"); }
   function b64uToBytes(s) {
     s = s.replace(/-/g, "+").replace(/_/g, "/");
     while (s.length % 4) s += "=";
@@ -318,14 +412,46 @@
     return raw ? decodePayload(raw) : null;
   }
 
+  // Where a finished video can go: {u: address, k: the user's short-lived pass, s: seconds, m: MB}.
+  function readUp() {
+    try {
+      var raw = hashPart("up");
+      var d = raw && inTelegram ? JSON.parse(utf8(b64uToBytes(raw))) : null;
+      if (d && typeof d.k === "string" && /^(https:\/\/[\w.-]+|http:\/\/(localhost|127\.0\.0\.1))(:\d+)?(\/[\w\/-]*)?$/.test(d.u || "")) return d;
+    } catch (e) {}
+    return null;
+  }
+  var up = null, maxSec = 180;
+
   // ---- Drawing ------------------------------------------------------------------------------
+  var ICONS = { play: "M8 5v14l11-7z", flip: "M4 9a8 8 0 0 1 14-3l2 2M20 4v4h-4M20 15a8 8 0 0 1-14 3l-2-2M4 20v-4h4", cam: "M4 8h3l2-3h6l2 3h3v11H4zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6",
+    ok: "M5 12.500l4.500 4.500L19 7.500", up: "M12 19V5M6 11l6-6 6 6", x: "M6 6l12 12M18 6L6 18", del: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" };
+  function ic(n) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"' + (n === "play" ? ' style="fill:currentColor;stroke:none"' : "") + '><path d="' + ICONS[n] + '"/></svg>'; }
+  function say(key, n) { return T[key].replace("{n}", n); }
+  function button(text, onclick, main, icon) {
+    var el = document.createElement("button"), sp = document.createElement("span");
+    el.className = "cta" + (main ? " main" : "");
+    if (icon) el.innerHTML = ic(icon);
+    sp.textContent = text; el.appendChild(sp); el.onclick = onclick;
+    return el;
+  }
+  function fill(id, buttons) {
+    var row = $(id); row.textContent = "";
+    buttons.forEach(function (b) {
+      if (!b) return;
+      if (b.length && b[0] && b[0].length && typeof b[0] !== "string") {  // two beside each other
+        var r = document.createElement("div"); r.className = "row";
+        b.forEach(function (x) { r.appendChild(button(x[0], x[1], x[2], x[3])); });
+        row.appendChild(r);
+      } else row.appendChild(button(b[0], b[1], b[2], b[3]));
+    });
+  }
   function applyLang() {
     T = L[state.lang] || L.uz;
     document.documentElement.lang = state.lang;
-    $("editTitle").textContent = T.edit;
-    $("editOk").textContent = T.ok;
-    $("editCancel").textContent = T.cancel;
-    $("editArea").placeholder = T.emptyText;
+    $("editTitle").textContent = T.editTitle; $("editOk").textContent = T.ok; $("editCancel").textContent = T.cancel;
+    $("editArea").placeholder = T.emptyText; $("editBtn").textContent = T.edit; $("listClose").textContent = T.close;
+    $("moreBtn").setAttribute("aria-label", T.size);
   }
   function words(s) { var m = String(s).match(/\S+/g); return m ? m.length : 0; }
   function shownText() {
@@ -344,23 +470,20 @@
     renderTop();
     info();
   }
+  function chip(text, cls, onclick) {
+    var c = document.createElement("button");
+    c.className = "chip" + (cls ? " " + cls : ""); c.textContent = text; c.onclick = onclick;
+    $("top").appendChild(c);
+    return c;
+  }
   function renderTop() {
-    var top = $("top");
-    top.textContent = "";
-    if (!state.hooks.length) return;
+    $("top").textContent = "";
+    if (takes.length) chip(say("savedN", takes.length), "new", openList);
     state.hooks.forEach(function (h, i) {
-      var c = document.createElement("button");
-      c.className = "chip" + (i === state.hook ? " on" : "");
-      c.textContent = T.hook + " " + (i + 1);
-      c.title = h;
-      c.onclick = function () { state.hook = i; render(); toTop(); };
-      top.appendChild(c);
+      chip(T.hook + " " + (i + 1), i === state.hook ? "on" : "", function () { state.hook = i; render(); toTop(); }).title = h;
     });
-    var n = document.createElement("button");
-    n.className = "chip" + (state.hook === -1 ? " on" : "");
-    n.textContent = T.noHook;
-    n.onclick = function () { state.hook = -1; render(); toTop(); };
-    top.appendChild(n);
+    if (state.hooks.length) chip(T.noHook, state.hook === -1 ? "on" : "", function () { state.hook = -1; render(); toTop(); });
+    if (up) chip(T.gallery, "", pickFile);
   }
   function setSize() {
     document.documentElement.style.setProperty("--size", state.size + "px");
@@ -375,257 +498,661 @@
     return parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
   }
   function info() {
-    $("speedVal").textContent = state.wpm + " " + T.wpm;
-    var w = words(shownText());
-    var sc = $("scroller"), total = Math.max(1, $("text").scrollHeight - textPadding());
-    var done = clamp(sc.scrollTop / total, 0, 1);
-    var sec = Math.round(w * (1 - done) / state.wpm * 60);
-    $("info").textContent = w ? (fmt(sec) + " " + T.left + " · " + w + " " + T.wpm.split("/")[0]) : "";
-    $("play").textContent = state.playing ? "⏸" : "▶ " + T.play;
-    $("mirror").classList.toggle("on", state.mirror);
+    var val = $("speedVal"), small = document.createElement("small");
+    val.textContent = String(state.wpm); small.textContent = T.wpm; val.appendChild(small);
+    var w = words(shownText()), sc = $("scroller"), total = Math.max(1, $("text").scrollHeight - textPadding());
+    var sec = Math.round(w * (1 - clamp(sc.scrollTop / total, 0, 1)) / state.wpm * 60), bits = [];
+    if (w) bits.push(fmt(sec) + " " + T.left, w + " " + T.words);
+    if (stream && $("cam").videoWidth) bits.push(Math.min($("cam").videoWidth, $("cam").videoHeight) + "p");
+    $("info").textContent = bits.join(" · ");
+    $("play").innerHTML = ic("play"); $("play").setAttribute("aria-label", T.play);
+    if (!stream) { var sp = document.createElement("span"); sp.textContent = T.play; $("play").textContent = ""; $("play").appendChild(sp); }
+    $("camBtn").innerHTML = ic(stream ? "flip" : "cam"); $("camBtn").setAttribute("aria-label", stream ? T.flip : T.camOn);
+    $("recBtn").setAttribute("aria-label", recorder ? T.stop : T.rec);
     document.body.classList.toggle("mirror", state.mirror);
   }
-  function fmt(sec) { sec = Math.max(0, sec | 0); return Math.floor(sec / 60) + ":" + ("0" + sec % 60).slice(-2); }
+  function fmt(sec) { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ":" + ("0" + sec % 60).slice(-2); }
   function toast(msg, ms) {
     var el = $("toast"); el.textContent = msg; el.style.display = "block";
-    clearTimeout(toast.t); toast.t = setTimeout(function () { el.style.display = "none"; }, ms || 2200);
+    clearTimeout(toast.t); toast.t = setTimeout(function () { el.style.display = "none"; }, ms || 2600);
   }
 
   // ---- Scrolling ----------------------------------------------------------------------------
-  var last = 0, raf = 0, wake = null, lastInfo = 0;
+  var last = 0, raf = 0, wake = null, lastInfo = 0, gas = 0;
+  var held = false, settle = 0, lastTop = 0;  // a finger on the text: it follows the finger, then goes on
   function frame(ts) {
     if (!state.playing) return;
-    var dt = last ? Math.min(0.1, (ts - last) / 1000) : 0;
+    var dt = last ? Math.min(0.1, (ts - last) / 1000) : 0, sc = $("scroller");
     last = ts;
-    var sc = $("scroller");
-    state.pos += pxPerSec() * dt;
-    sc.scrollTop = state.pos;
-    var end = $("text").scrollHeight - textPadding() + 4;
-    if (state.pos >= end) { pause(); toast(T.end); return; }
-    if (ts - lastInfo > 500) { lastInfo = ts; info(); }
+    if (held || ts < settle) {
+      if (sc.scrollTop !== lastTop) settle = Math.max(settle, ts + 160);  // still gliding after the finger left
+      lastTop = state.pos = sc.scrollTop;
+    } else {
+      // Starts and stops softly; with "follow my voice" it waits while the person is silent.
+      gas += ((state.follow && ear && !ear.speaking() ? 0 : 1) - gas) * Math.min(1, dt * 5);
+      state.pos += pxPerSec() * dt * gas;
+      sc.scrollTop = state.pos;
+    }
+    if (state.pos >= $("text").scrollHeight - textPadding() + 4) { pause(); toast(T.end); return; }
+    if (ts - lastInfo > 500 && !recorder) { lastInfo = ts; info(); }
     raf = requestAnimationFrame(frame);
   }
   function play() {
     if (state.playing) return;
-    state.playing = true; state.pos = $("scroller").scrollTop; last = 0;
+    state.playing = true; state.pos = $("scroller").scrollTop; last = 0; gas = 0; held = false; settle = 0;
     document.body.classList.add("playing");
-    info(); keepAwake(true);
+    if (state.follow) listen();
+    keepAwake(true);
     raf = requestAnimationFrame(frame);
   }
   function pause() {
     state.playing = false; cancelAnimationFrame(raf);
+    if (recorder) return;  // still filming: the screen stays clear
     document.body.classList.remove("playing");
-    info();
-    if (!recorder) keepAwake(false);
+    info(); keepAwake(false);
   }
+  var counting = 0;
   function countdown(then) {
     var el = $("count"), n = 3;
+    clearInterval(counting);
     document.body.classList.add("playing");
     el.style.display = "flex"; el.textContent = n;
-    var iv = setInterval(function () {
+    counting = setInterval(function () {
       n -= 1;
       if (n > 0) { el.textContent = n; return; }
-      clearInterval(iv); el.style.display = "none"; then();
-    }, 1000);
+      stopCount(); then();
+    }, 800);
   }
+  function stopCount() { clearInterval(counting); counting = 0; $("count").style.display = "none"; }
   function toTop() { pause(); $("scroller").scrollTop = 0; state.pos = 0; info(); }
+  function speed(by) { state.wpm = clamp(state.wpm + by, 60, 260); save(); info(); if (recorder) toast(state.wpm + " " + T.wpm, 700); }
   function keepAwake(on) {
     try {
-      if (on && !wake && navigator.wakeLock) navigator.wakeLock.request("screen").then(function (w) { wake = w; }, function () {});
+      if (on && !wake && navigator.wakeLock) navigator.wakeLock.request("screen").then(function (w) { wake = w; if (w.addEventListener) w.addEventListener("release", function () { wake = null; }); }, function () {});
       if (!on && wake) { wake.release(); wake = null; }
     } catch (e) {}
   }
+  // The microphone's loudness against the room's own noise: is the person speaking now?
+  var ear = null;
+  function listen() {
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    if (ear) { try { ear.ctx.resume(); } catch (e) {} return; }
+    if (!Ctx || !stream || !stream.getAudioTracks().length) return;
+    try {
+      var ctx = new Ctx(), an = ctx.createAnalyser(), buf, floor = 0.02, heard = Date.now();
+      an.fftSize = 1024; buf = new Uint8Array(an.fftSize);
+      ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(an);
+      if (ctx.resume) ctx.resume();
+      ear = { ctx: ctx, speaking: function () {
+        if (ctx.state !== "running") return true;  // the phone gives no level: just scroll
+        an.getByteTimeDomainData(buf);
+        for (var s = 0, i = 0; i < buf.length; i++) s += (buf[i] - 128) * (buf[i] - 128);
+        var level = Math.sqrt(s / buf.length) / 128;
+        floor = level < floor ? floor * 0.9 + level * 0.1 : floor + (level - floor) * 0.0015;
+        if (level > Math.max(0.008, floor * 2.2)) heard = Date.now();
+        return Date.now() - heard < 650;
+      } };
+    } catch (e) { ear = null; }
+  }
+  function deaf() { if (ear) { try { ear.ctx.close(); } catch (e) {} } ear = null; }
 
-  // ---- Camera and recording -----------------------------------------------------------------
-  var stream = null, recorder = null, chunks = [], recStart = 0, recTimer = 0, lastFile = null;
-  function camera(withAudio) {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error("no"));
-    if (stream && (!withAudio || stream.getAudioTracks().length)) return Promise.resolve(stream);
+  // ---- Camera -------------------------------------------------------------------------------
+  var stream = null, facing = "user", recorder = null, turned = Promise.resolve(false);
+  function camera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error("no camera here"));
+    if (stream && live(stream)) return Promise.resolve(stream);
     stopCamera();
-    return navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user", width: { ideal: 1080 }, height: { ideal: 1920 }, frameRate: { ideal: 30 } },
-      audio: withAudio ? { echoCancellation: false, noiseSuppression: true, autoGainControl: false } : false
+    // Width and height as the sensor has them: phones turn the picture upright by themselves.
+    // Asking for 1080x1920 makes newer iPhones record it lying on its side (WebKit bug 323550).
+    var video = { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+    var audio = { echoCancellation: false, noiseSuppression: true, autoGainControl: false };
+    var ask = function (c) { return navigator.mediaDevices.getUserMedia(c); };
+    return ask({ video: video, audio: audio }).catch(function (e) {
+      if (e && /NotAllowed|Security/.test(e.name || "")) throw e;
+      return ask({ video: { facingMode: facing }, audio: true });
     }).then(function (s) {
-      stream = s; var v = $("cam"); v.srcObject = s; v.play().catch(function () {});
-      document.body.classList.add("cam"); $("camBtn").classList.add("on");
-      return s;
+      var v = $("cam");
+      stream = s; v.srcObject = s; v.muted = true;
+      if (v.play) v.play().catch(function () {});
+      document.body.classList.add("cam"); document.body.classList.toggle("front", facing === "user");
+      state.cam = true; save(); fullscreen(); info();
+      s.getVideoTracks()[0].addEventListener("ended", function () { if (recorder) stopRecording(); });
+      return firstFrame(v).then(function () { info(); turned = IOS ? recordsTurned(s, v) : Promise.resolve(false); return s; });
     });
   }
-  // No camera: the text goes on working. Inside Telegram (Android often refuses the camera to
-  // Mini Apps) offer the same page in the browser, where camera and recording work.
+  function live(s) { return s.getTracks().every(function (tr) { return tr.readyState === "live"; }); }
+  function firstFrame(v) {
+    return new Promise(function (done) {
+      var tries = 0, iv = setInterval(function () { if (v.videoWidth || ++tries > 40) { clearInterval(iv); done(); } }, 50);
+    });
+  }
+  // iPhone: half a second is recorded and looked at. When it lies on its side, the video is
+  // recorded from a canvas instead (see videoStream).
+  function recordsTurned(s, v) {
+    return new Promise(function (done) {
+      var got = [], out = function (x) { clearTimeout(timer); done(x); }, timer = setTimeout(function () { done(false); }, 4000);
+      try {
+        var r = recorderFor(new MediaStream(s.getVideoTracks()));
+        r.ondataavailable = function (e) { if (e.data && e.data.size) got.push(e.data); };
+        r.onstop = function () {
+          var probe = document.createElement("video"), url = URL.createObjectURL(new Blob(got, { type: r.mimeType }));
+          probe.muted = true; probe.playsInline = true; probe.preload = "metadata";
+          probe.onloadedmetadata = function () { URL.revokeObjectURL(url); out((probe.videoWidth > probe.videoHeight) !== (v.videoWidth > v.videoHeight)); };
+          probe.onerror = function () { out(false); };
+          probe.src = url;
+        };
+        r.start(); setTimeout(function () { r.stop(); }, 500);
+      } catch (e) { out(false); }
+    });
+  }
+  function videoStream(s, viaCanvas) {
+    var v = $("cam"), c = document.createElement("canvas"), out;
+    if (!viaCanvas || !c.captureStream || !v.videoWidth) return s;
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    var x = c.getContext("2d"), draw = function () {
+      if (!recorder && draw.on) return;
+      draw.on = !!recorder;
+      x.drawImage(v, 0, 0, c.width, c.height);
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(draw); else requestAnimationFrame(draw);
+    };
+    draw();
+    out = c.captureStream(30);
+    s.getAudioTracks().forEach(function (tr) { out.addTrack(tr); });
+    return out;
+  }
   function cameraFailed(e) {
-    var why = e && (e.name || e.message) ? " (" + (e.name || e.message) + ")" : "";
-    if (inTelegram && tg.openLink) {
-      msg(T.camTg, T.camTgText + why, [[T.openBrowser, function () { closeMsg(); tg.openLink(browserUrl()); }, true], [T.close, closeMsg]]);
-      return;
-    }
-    toast(T.camErr + why, 4000);
+    var name = (e && e.name) || "", why = e && (e.name || e.message) ? " (" + (e.name || e.message) + ")" : "", denied = /NotAllowed|Security/.test(name);
+    document.body.classList.remove("playing");
+    if (denied) { state.cam = false; save(); }
+    msg(T.camTitle, (denied && inTelegram ? T.camDenied : T.camErr) + why, [
+      [T.retry, function () { closeMsg(); camera().catch(cameraFailed); }, true],
+      inTelegram && tg.openLink ? [T.browser, openBrowser] : null, [T.noCam, closeMsg]]);
   }
   function stopCamera() {
+    deaf();
     if (stream) stream.getTracks().forEach(function (tr) { tr.stop(); });
     stream = null; $("cam").srcObject = null;
-    document.body.classList.remove("cam"); $("camBtn").classList.remove("on");
+    document.body.classList.remove("cam", "front"); info();
   }
+  function flip() {
+    if (!stream) return camera().catch(cameraFailed);
+    facing = facing === "user" ? "environment" : "user";
+    stopCamera(); return camera().catch(cameraFailed);
+  }
+
+  // ---- Recording ----------------------------------------------------------------------------
+  var take = null, chunks = [], recStart = 0, recTimer = 0, saving = Promise.resolve();
   function pickType() {
-    var types = ["video/mp4;codecs=avc1,mp4a", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+    var h = "video/mp4;codecs=", types = [h + "avc1.640028,mp4a.40.2", h + "avc1.4d0028,mp4a.40.2", h + "avc1.42e028,mp4a.40.2", h + "avc1,mp4a", "video/mp4",
+      h + "avc1.640028,opus", "video/webm;codecs=h264,opus", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
     for (var i = 0; i < types.length; i++) if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(types[i])) return types[i];
     return "";
   }
-  function startRecording() {
-    if (!window.MediaRecorder) { msg(T.recTg, T.recNo, [[T.close, closeMsg]]); return; }
-    camera(true).then(function (s) {
-      countdown(function () {
-        var type = pickType(), opts = { videoBitsPerSecond: 3000000, audioBitsPerSecond: 128000 };
-        if (type) opts.mimeType = type;
-        try { recorder = new MediaRecorder(s, opts); } catch (e) { recorder = new MediaRecorder(s); }
-        chunks = [];
-        recorder.ondataavailable = function (ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
-        recorder.onstop = finished;
-        recorder.start(1000);
-        recStart = Date.now();
-        document.body.classList.add("recording"); $("recBtn").textContent = "⏹";
-        recTimer = setInterval(function () { $("recdot").textContent = fmt((Date.now() - recStart) / 1000); }, 500);
-        keepAwake(true);
-        play();
-      });
-    }, function (e) { document.body.classList.remove("playing"); cameraFailed(e); });
+  function recorderFor(s) {
+    var v = $("cam"), px = (v.videoWidth || 1280) * (v.videoHeight || 720), type = pickType();
+    var opts = { videoBitsPerSecond: Math.round(clamp(px * 3.9, 2.5e6, 10e6)), audioBitsPerSecond: 160000,  // 1080p: 8 Mbit/s
+      videoKeyFrameIntervalDuration: 1000 };  // Chrome hands an .mp4 over only at key frames: every second, then
+    if (type) opts.mimeType = type;
+    try { return new MediaRecorder(s, opts); } catch (e) { return new MediaRecorder(s); }
   }
-  function stopRecording() { if (recorder && recorder.state !== "inactive") recorder.stop(); pause(); }
-  function finished() {
+  function canShare() {
+    try { return !!(navigator.share && navigator.canShare && navigator.canShare({ files: [new File([new Blob(["x"])], "a.mp4", { type: "video/mp4" })] })); } catch (e) { return false; }
+  }
+  var starting = false;
+  function startRecording() {
+    if (starting) return;
+    if (!window.MediaRecorder) return msg(T.camTitle, T.recNo, [inTelegram && tg.openLink ? [T.browser, openBrowser, true] : null, [T.close, closeMsg]]);
+    // Nothing is filmed that couldn't leave the phone afterwards.
+    if (inTelegram && !up && !canShare()) return msg(T.noWay, T.noWayText, [[T.browser, openBrowser, true], [T.close, closeMsg]]);
+    if (state.follow) listen();
+    starting = true;
+    camera().then(function (s) {
+      return turned.then(function (t) { countdown(function () { begin(s, t); }); });
+    }).catch(cameraFailed).then(function () { starting = false; });
+  }
+  function begin(s, viaCanvas) {
+    var n = 0, mine = { id: rid(), at: Date.now(), type: "", size: 0, sec: 0, state: "rec", kept: true };
+    try { recorder = recorderFor(videoStream(s, viaCanvas)); } catch (e) { recorder = null; return cameraFailed(e); }
+    take = mine; chunks = [];
+    mine.type = recorder.mimeType || pickType() || "video/webm";
+    saving = put("takes", mine);
+    recorder.ondataavailable = function (ev) {
+      if (!ev.data || !ev.data.size) return;
+      var blob = ev.data, no = n++;
+      chunks.push(blob); mine.size += blob.size;
+      // Every second goes to the phone's storage at once: a call or a closed app loses nothing.
+      saving = saving.then(function () { return bytes(blob); }).then(function (b) { return put("parts", { id: mine.id, n: no, b: b }); })
+        .catch(function () { mine.kept = false; });
+    };
+    recorder.onstop = finished; recorder.onerror = stopRecording;
+    recorder.start(1000);
+    recStart = Date.now();
+    document.body.classList.add("recording"); info(); tick();
+    recTimer = setInterval(tick, 250);
+    closing(true); orient(true); keepAwake(true); play();
+  }
+  function tick() {
+    var gone = (Date.now() - recStart) / 1000, left = maxSec - gone, dot = $("recdot");
+    if (take) take.sec = gone;
+    dot.textContent = left < 11 ? "−" + fmt(left) : fmt(gone);
+    dot.classList.toggle("end", left < 11);
+    if (left <= 0) stopRecording();
+  }
+  function stopRecording() {
     clearInterval(recTimer);
-    document.body.classList.remove("recording"); $("recBtn").textContent = "⏺";
-    var type = (recorder && recorder.mimeType) || "video/webm";
-    recorder = null; keepAwake(false);
-    var blob = new Blob(chunks, { type: type.split(";")[0] });
-    var ext = /mp4/.test(type) ? "mp4" : "webm";
-    var d = new Date(), stamp = d.getFullYear() + ("0" + (d.getMonth() + 1)).slice(-2) + ("0" + d.getDate()).slice(-2)
-      + "-" + ("0" + d.getHours()).slice(-2) + ("0" + d.getMinutes()).slice(-2);
-    lastFile = new File([blob], "teleprompter-" + stamp + "." + ext, { type: blob.type });
-    var v = $("msgVideo"); v.src = URL.createObjectURL(blob); v.style.display = "block";
-    msg(T.recDone, T.recDoneText, [[T.save, saveFile, true], [T.again, function () { closeMsg(); toTop(); startRecording(); }], [T.close, closeMsg]]);
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+  }
+  function finished() {
+    var mine = take, blob = new Blob(chunks, { type: mine.type.split(";")[0] });
+    clearInterval(recTimer);
+    recorder = null; chunks = []; take = null;
+    document.body.classList.remove("recording"); toTop(); orient(false);
+    if (!blob.size) { drop(mine); closing(false); return cameraFailed(new Error("empty video")); }
+    mine.state = "ready"; mine.size = blob.size;
+    saving.then(function () { return put("takes", mine); }).catch(function () { mine.kept = false; }).then(function () {
+      if (mine.kept) { takes.unshift(mine); count(); }
+      showTake(mine, blob);
+    });
+  }
+
+  // ---- Videos kept on the phone (IndexedDB) ----------------------------------------------------
+  var takes = [], base = null, KEEP = 7 * 86400000;
+  function rid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 12); }
+  function bytes(blob) {
+    if (blob.arrayBuffer) return blob.arrayBuffer();
+    return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = no; r.readAsArrayBuffer(blob); });
+  }
+  function open() {
+    if (base) return base;
+    base = new Promise(function (ok, no) {
+      if (typeof indexedDB === "undefined" || !indexedDB) return no(new Error("no storage"));
+      var r = indexedDB.open("editor-takes", 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore("takes", { keyPath: "id" }); r.result.createObjectStore("parts", { keyPath: ["id", "n"] }); };
+      r.onsuccess = function () { ok(r.result); };
+      r.onerror = r.onblocked = function () { no(r.error || new Error("storage")); };
+    });
+    return base;
+  }
+  function run(store_, mode, work) {
+    return open().then(function (d) {
+      return new Promise(function (ok, no) {
+        var tr = d.transaction(store_, mode), req = work(tr.objectStore(store_));
+        tr.oncomplete = function () { ok(req && req.result); };
+        tr.onerror = tr.onabort = function () { no(tr.error || new Error("storage")); };
+      });
+    });
+  }
+  function put(name, value) { return run(name, "readwrite", function (s) { return s.put(value); }); }
+  function range(id) { return IDBKeyRange.bound([id, 0], [id, 1e9]); }
+  function drop(t) {
+    takes = takes.filter(function (x) { return x.id !== t.id; }); count();
+    return run("takes", "readwrite", function (s) { return s.delete(t.id); })
+      .then(function () { return run("parts", "readwrite", function (s) { return s.delete(range(t.id)); }); }).catch(function () {});
+  }
+  function blobOf(t) {
+    return run("parts", "readonly", function (s) { return s.getAll(range(t.id)); }).then(function (rows) {
+      return new Blob(rows.map(function (r) { return r.b; }), { type: t.type.split(";")[0] });
+    });
+  }
+  function count() {
+    try { localStorage.setItem("tp.saved", String(takes.length)); } catch (e) {}  // the Mini App's home page shows it
+    renderTop();
+  }
+  function loadTakes() {
+    return run("takes", "readonly", function (s) { return s.getAll(); }).then(function (rows) {
+      var old = Date.now() - KEEP;
+      rows.filter(function (t) { return t.at < old; }).forEach(drop);
+      // state "rec": the app was closed while filming; what was recorded until then is there.
+      return Promise.all(rows.filter(function (t) { return t.at >= old; }).map(function (t) {
+        if (t.state !== "rec") return t;
+        return blobOf(t).then(function (b) { t.size = b.size; t.sec = t.sec || Math.round(b.size / 1e6); if (b.size) return t; drop(t); return null; });
+      }));
+    }).then(function (rows) {
+      takes = rows.filter(Boolean).sort(function (a, b) { return b.at - a.at; });
+      count();
+    }).catch(function () {});
+  }
+  function when(t) {
+    var d = new Date(t.at), two = function (x) { return ("0" + x).slice(-2); };
+    return two(d.getDate()) + "." + two(d.getMonth() + 1) + ", " + two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+  function mb(size) { return Math.max(1, Math.round(size / 1048576)) + " MB"; }
+  function openList() {
+    var box = $("list");
+    $("listTitle").textContent = T.saved; $("listText").textContent = takes.length ? T.savedSub : T.none;
+    box.textContent = "";
+    takes.forEach(function (t) {
+      var row = document.createElement("div"), main = document.createElement("button"), del = document.createElement("button");
+      var b = document.createElement("b"), s = document.createElement("small");
+      row.className = "take"; main.className = "g"; del.className = "side";
+      b.textContent = when(t); s.textContent = (t.state === "rec" ? "" : fmt(t.sec) + " · ") + mb(t.size);
+      main.appendChild(b); main.appendChild(s);
+      main.onclick = function () { blobOf(t).then(function (blob) { hide("listPanel"); showTake(t, blob); }, function () { toast(T.badVideo); }); };
+      del.innerHTML = ic("del"); del.setAttribute("aria-label", T.del);
+      del.onclick = function () {
+        if (!del.sure) { del.sure = true; del.className = "chip on"; del.textContent = T.sure; setTimeout(openListIfShown, 3500); return; }
+        drop(t).then(openList);
+      };
+      row.appendChild(main); row.appendChild(del); box.appendChild(row);
+    });
+    show("listPanel");
+  }
+  function openListIfShown() { if ($("listPanel").classList.contains("show")) openList(); }
+
+  // ---- The finished video: send, save, record another -------------------------------------------
+  var shown = null, sendJob = null;
+  function showTake(t, blob) {
+    var v = $("takeVideo");
+    if (shown && shown.url) URL.revokeObjectURL(shown.url);
+    stopCamera();
+    shown = { t: t, blob: blob, url: URL.createObjectURL(blob) };
+    v.hidden = false; v.src = shown.url; $("meter").hidden = true;
+    var old = document.querySelector && document.querySelector("#takePanel .ok"); if (old) old.remove();
+    $("takePanel").classList.remove("sent");
+    takeText(T.done, (t.file ? T.picked : t.kept === false ? T.notKept : up ? T.kept : T.noUp) + " " + mb(blob.size));
+    takeButtons(); show("takePanel");
+    closing(t.kept === false);
+    var limit = +(up && up.m) || 0;
+    if (limit && blob.size > limit * 1048576) refuse(say("big", limit + " MB"));
+    v.onloadedmetadata = function () { if (up && isFinite(v.duration) && v.duration > maxSec + 2) refuse(say("long", fmt(maxSec))); };
+  }
+  // Known here already: no need to send it all to hear "no".
+  function refuse(why) { takeText(T.notSent, why); fill("takeRow", [[shown.t.file ? T.pick : T.again, shown.t.file ? pickFile : again, true], [[T.film, again], [T.save, saveFile]].slice(shown.t.file ? 0 : 1)]); }
+  // A ready video from the phone. It stays where it is, nothing is copied.
+  function pickFile() { $("file").value = ""; $("file").click(); }
+  function picked() {
+    var f = $("file").files && $("file").files[0];
+    if (!f) return;
+    closeMsg(); pause();
+    showTake({ id: rid(), at: f.lastModified || Date.now(), type: f.type || "video/mp4", size: f.size, sec: 0, state: "ready", file: true }, f);
+  }
+  function openPick() {
+    msg(T.pickTitle, T.pickText, [up ? [T.pick, pickFile, true] : null, [T.film, function () { closeMsg(); if (!state.body) openEdit(); else camera().catch(cameraFailed); }, !up],
+      [T.viaChat, function () { try { tg.close(); } catch (e) {} }]]);
+  }
+  function takeText(title, text) { $("takeTitle").textContent = title; $("takeText").textContent = text; }
+  function takeButtons(retry) {
+    if (shown && shown.t.file) return fill("takeRow", [[retry || T.send, sendTake, true, "up"], [[T.pick, pickFile], [T.film, again]]]);
+    fill("takeRow", up
+      ? [[retry || T.send, sendTake, true, "up"], [[T.again, again], [T.save, saveFile]]]
+      : [[T.save, saveFile, true], [T.again, again]]);
+  }
+  function again() {
+    var v = $("takeVideo"); v.pause(); v.removeAttribute("src"); if (v.load) v.load();
+    if (shown) URL.revokeObjectURL(shown.url);
+    shown = null; hide("takePanel"); closing(false); toTop();
+    if (!state.body) openEdit(); else if (state.cam !== false) camera().catch(cameraFailed);
+  }
+  function fileOf(s) {
+    var d = new Date(s.t.at), two = function (x) { return ("0" + x).slice(-2); };
+    var name = "video-" + d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + "-" + two(d.getHours()) + two(d.getMinutes());
+    return new File([s.blob], name + (/mp4/.test(s.t.type) ? ".mp4" : ".webm"), { type: s.blob.type });
   }
   function saveFile() {
-    if (!lastFile) return;
-    if (navigator.canShare && navigator.share && navigator.canShare({ files: [lastFile] })) {
-      navigator.share({ files: [lastFile] }).catch(download);
+    if (!shown) return;
+    var file = fileOf(shown);
+    if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file] }).catch(function (e) { if (!e || e.name !== "AbortError") { if (inTelegram) toast(T.noSave, 5000); else download(file); } });
       return;
     }
-    download();
+    if (inTelegram) return toast(T.noSave, 5000);
+    download(file);
   }
-  function download() {
+  function download(file) {
     var a = document.createElement("a");
-    a.href = URL.createObjectURL(lastFile); a.download = lastFile.name;
+    a.href = URL.createObjectURL(file); a.download = file.name;
     document.body.appendChild(a); a.click(); a.remove();
-    toast(T.saved);
   }
-  function browserUrl() {
+
+  // ---- Sending to the bot in pieces (app_upload.py). A broken connection goes on where it stopped. ----
+  function call(method, path, body, wait, onsent) {
+    return new Promise(function (ok, no) {
+      var x = new XMLHttpRequest();
+      x.open(method, up.u + path); x.timeout = wait;
+      x.setRequestHeader("X-App-Pass", up.k);
+      if (onsent && x.upload) x.upload.onprogress = function (e) { onsent(e.loaded); };
+      x.onload = function () {
+        var d = {}; try { d = JSON.parse(x.responseText) || {}; } catch (e) {}
+        if (x.status === 200 || x.status === 409) return ok(d);
+        var err = new Error(d.e || "http " + x.status); err.code = d.e || ""; err.status = x.status; no(err);
+      };
+      x.onerror = x.ontimeout = x.onabort = function () { no(new Error("network")); };
+      x.send(body);
+      if (sendJob) sendJob.x = x;
+    });
+  }
+  // Tries again while the reason may pass (no connection, a server hiccup); a clear "no" ends it.
+  function keepTrying(job, tries, work) {
+    var turn = 0;
+    function go() {
+      if (job.off) throw stopped();
+      return work().catch(function (e) {
+        if (job.off) throw stopped();
+        if ((e.status && e.status < 500 && e.status !== 429) || ++turn >= tries) throw e;
+        job.note = T.again2; progress(job);
+        return new Promise(function (ok) { job.wake = ok; setTimeout(ok, Math.min(12000, 900 * Math.pow(2, turn - 1))); }).then(go);
+      });
+    }
+    return Promise.resolve().then(go);
+  }
+  function stopped() { var e = new Error("stopped"); e.code = "stopped"; return e; }
+  function progress(job) {
+    if (job !== sendJob) return;
+    var part = clamp(job.at / job.size, 0, 1);
+    $("meterIn").style.width = (part * 100).toFixed(1) + "%";
+    takeText(T.sending + " " + Math.floor(part * 100) + "%", job.note || T.keepOpen);
+  }
+  function sendTake() {
+    if (!shown || sendJob) return;
+    var t = shown.t, blob = shown.blob, piece = 2097152, v = $("takeVideo");
+    var job = sendJob = { at: 0, size: blob.size, off: false, note: "", x: null };
+    if (v.pause) v.pause();
+    $("meter").hidden = false; progress(job); closing(true); keepAwake(true);
+    fill("takeRow", [[T.stopSend, function () { job.off = true; if (job.x) job.x.abort(); if (job.wake) job.wake(); }]]);
+    function next() {
+      if (job.at >= blob.size) return;
+      return keepTrying(job, 9, function () {
+        var from = job.at;
+        return call("PUT", "/up/" + t.id + "?o=" + from, blob.slice(from, from + piece), 120000, function (n) { job.at = from + n; job.note = ""; progress(job); })
+          .then(function (d) { job.at = +d.o; progress(job); }, function (e) { job.at = from; throw e; });
+      }).then(next);
+    }
+    keepTrying(job, 4, function () { return call("POST", "/up/new", JSON.stringify({ id: t.id, size: blob.size, type: blob.type }), 20000); })
+      .then(function (d) { job.at = +d.o || 0; piece = clamp(+d.piece || piece, 65536, 16777216); job.note = ""; progress(job); return next(); })
+      .then(function () { takeText(T.checking, T.keepOpen); return keepTrying(job, 4, function () { return call("POST", "/up/" + t.id + "/end", "", 180000); }); })
+      .then(function (d) { sendJob = null; keepAwake(false); closing(false); drop(t); sent(!!d.wait); }, function (e) { sendJob = null; keepAwake(false); notSent(t, e); });
+  }
+  function sent(wait) {
+    $("takePanel").classList.add("sent");
+    var ok = document.createElement("div"), v = $("takeVideo");
+    v.removeAttribute("src"); v.hidden = true; $("meter").hidden = true;
+    ok.className = "ok"; ok.innerHTML = ic("ok"); $("takePanel").insertBefore(ok, $("takePanel").firstChild);
+    takeText(T.sent, wait ? T.sentWait : T.sentText);
+    try { tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+    fill("takeRow", [[T.toChat, function () { try { tg.close(); } catch (e) {} }, true], [T.again, again]]);
+  }
+  function notSent(t, e) {
+    $("meter").hidden = true; closing(t.kept === false);
+    if (e.code === "stopped") { takeText(T.done, t.kept === false ? T.notKept : T.kept); return takeButtons(); }
+    var texts = { big: say("big", mb((up && up.m || 400) * 1048576)), long: say("long", fmt(maxSec)), bad: T.badVideo, busy: T.busy };
+    if (texts[e.code]) { takeText(T.notSent, texts[e.code]); return takeButtons(T.resend); }
+    if (navigator.onLine === false) { takeText(T.notSent, T.net); return takeButtons(T.resend); }
+    // The bot's address changes when it restarts, and the pass ends after a day.
+    takeText(T.notSent, fromKeyboard ? T.stale : T.staleOther);
+    fill("takeRow", [fromKeyboard ? [T.refresh, function () { closing(false); try { tg.sendData(JSON.stringify({ a: "camera" })); } catch (x) { toast(T.staleOther, 5000); } }, true] : null,
+      [T.resend, sendTake, !fromKeyboard], [[T.again, again], [T.save, saveFile]]]);
+  }
+
+  // ---- Telegram's own things ---------------------------------------------------------------------
+  function closing(on) { try { if (on) tg.enableClosingConfirmation(); else tg.disableClosingConfirmation(); } catch (e) {} }
+  function atLeast(v) { return !!(inTelegram && tg.isVersionAtLeast && tg.isVersionAtLeast(v)); }
+  function fullscreen() { try { if (atLeast("8.0") && /^(android|ios)/.test(tg.platform) && !tg.isFullscreen) tg.requestFullscreen(); } catch (e) {} }
+  function orient(lock) { try { if (atLeast("8.0")) { if (lock) tg.lockOrientation(); else tg.unlockOrientation(); } } catch (e) {} }
+  function openBrowser() {
     var data = { v: 1, l: state.lang, b: state.body };
     if (state.hooks.length) data.h = state.hooks;
     var json = new TextEncoder().encode(JSON.stringify(data)), bin = "";
     for (var i = 0; i < json.length; i++) bin += String.fromCharCode(json[i]);
     var b64 = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    return location.origin + location.pathname + "#tp=p" + b64;
+    closeMsg(); tg.openLink(location.origin + location.pathname + "#tp=p" + b64);
   }
 
   // ---- Panels -------------------------------------------------------------------------------
+  function show(id) { $(id).classList.add("show"); }
+  function hide(id) { $(id).classList.remove("show"); }
   function msg(title, text, buttons) {
     $("msgTitle").textContent = title; $("msgText").textContent = text;
-    var row = $("msgRow"); row.textContent = "";
-    buttons.forEach(function (b) {
-      var el = document.createElement("button"); el.className = "btn" + (b[2] ? " main" : "");
-      el.textContent = b[0]; el.onclick = b[1]; row.appendChild(el);
-    });
-    $("msgPanel").classList.add("show");
+    fill("msgRow", buttons); show("msgPanel");
   }
-  function closeMsg() {
-    $("msgPanel").classList.remove("show");
-    var v = $("msgVideo"); v.pause(); v.removeAttribute("src"); v.style.display = "none";
-  }
+  function closeMsg() { hide("msgPanel"); }
   function openEdit() {
     pause();
-    $("editArea").value = state.body;
-    $("editPanel").classList.add("show");
+    $("editArea").value = state.body; $("editCancel").style.display = state.body ? "" : "none";
+    show("editPanel");
     setTimeout(function () { $("editArea").focus(); }, 50);
   }
   function closeEdit(apply) {
     if (apply) { state.body = $("editArea").value.trim(); if (!state.body) state.hooks = []; render(); toTop(); }
-    $("editPanel").classList.remove("show");
+    hide("editPanel"); if ($("editArea").blur) $("editArea").blur();
+    if (state.body) autoCamera();
+  }
+  function openMore() {
+    var box = $("moreIn"); box.textContent = "";
+    function opt(title, sub, on, onclick) {
+      var b = document.createElement("button"), g = document.createElement("span"), s = document.createElement("strong"), sm = document.createElement("small");
+      b.className = "opt"; g.className = "g"; s.textContent = title; sm.textContent = sub || ""; g.appendChild(s); if (sub) g.appendChild(sm); b.appendChild(g);
+      if (on !== null) { b.setAttribute("role", "switch"); b.setAttribute("aria-checked", String(!!on)); b.appendChild(document.createElement("u")); }
+      b.onclick = onclick; box.appendChild(b); return b;
+    }
+    var size = document.createElement("div"), g = document.createElement("span"), st = document.createElement("strong"), grp = document.createElement("div"), val = document.createElement("span");
+    size.className = "opt"; g.className = "g"; st.textContent = T.size; g.appendChild(st); size.appendChild(g); grp.className = "grp"; val.className = "val"; val.textContent = state.size;
+    [["A−", -3], ["", 0], ["A+", 3]].forEach(function (x) {
+      if (!x[1]) return grp.appendChild(val);
+      var b = document.createElement("button"); b.className = "btn"; b.textContent = x[0];
+      b.onclick = function () { state.size = clamp(state.size + x[1], 18, 80); val.textContent = state.size; save(); setSize(); };
+      grp.appendChild(b);
+    });
+    size.appendChild(grp); box.appendChild(size);
+    opt(T.follow, T.followSub, state.follow, function () { state.follow = !state.follow; save(); if (state.follow) listen(); else deaf(); openMore(); });
+    opt(T.cam, T.camSub, !!stream, function () { hide("moreSheet"); if (stream) { stopCamera(); state.cam = false; save(); } else camera().catch(cameraFailed); });
+    opt(T.mirror, T.mirrorSub, state.mirror, function () { state.mirror = !state.mirror; save(); info(); openMore(); });
+    opt(T.top, "", null, function () { hide("moreSheet"); toTop(); });
+    show("moreSheet");
+  }
+  function autoCamera() {
+    if (stream || state.cam === false || (!inTelegram && state.cam !== true)) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    camera().catch(cameraFailed);
   }
 
   // ---- Controls -----------------------------------------------------------------------------
   function bind() {
     $("play").onclick = function () { if (state.playing) pause(); else countdown(play); };
-    $("restart").onclick = toTop;
-    $("slower").onclick = function () { state.wpm = clamp(state.wpm - 10, 60, 260); save(); info(); };
-    $("faster").onclick = function () { state.wpm = clamp(state.wpm + 10, 60, 260); save(); info(); };
-    $("smaller").onclick = function () { state.size = clamp(state.size - 4, 18, 80); save(); setSize(); };
-    $("bigger").onclick = function () { state.size = clamp(state.size + 4, 18, 80); save(); setSize(); };
-    $("mirror").onclick = function () { state.mirror = !state.mirror; save(); info(); };
-    $("camBtn").onclick = function () {
-      if (stream && !recorder) { stopCamera(); return; }
-      camera(false).catch(cameraFailed);
-    };
-    $("recBtn").onclick = function () {
-      if (recorder) { stopRecording(); return; }
-      if (inTelegram) {
-        msg(T.recTg, T.recTgText, [[T.openBrowser, function () { closeMsg(); tg.openLink(browserUrl()); }, true], [T.close, closeMsg]]);
-        return;
-      }
-      startRecording();
-    };
-    $("editBtn").onclick = openEdit;
+    $("slower").onclick = $("liveSlow").onclick = function () { speed(-10); };
+    $("faster").onclick = $("liveFast").onclick = function () { speed(10); };
+    $("camBtn").onclick = flip;
+    $("recBtn").onclick = function () { if (recorder) stopRecording(); else if (!counting) startRecording(); };
+    $("file").onchange = picked;
+    $("editBtn").onclick = openEdit; $("moreBtn").onclick = openMore;
+    $("moreSheet").onclick = function (e) { if (e.target === $("moreSheet")) hide("moreSheet"); };
     $("editOk").onclick = function () { closeEdit(true); };
     $("editCancel").onclick = function () { closeEdit(false); };
-    $("fullBtn").onclick = fullscreen;
-    // Tap the text while it runs: pause (the recording goes on until ⏹).
-    $("scroller").addEventListener("pointerdown", function () { if (state.playing) pause(); });
-    $("scroller").addEventListener("scroll", function () { if (!state.playing) { state.pos = $("scroller").scrollTop; info(); } }, { passive: true });
+    $("listClose").onclick = function () { hide("listPanel"); if (state.body) autoCamera(); };
+    // A finger on the text moves it and it goes on from there; a tap stops it and starts it again.
+    var sc = $("scroller"), touch = "ontouchstart" in window, y = 0, at = 0;
+    sc.addEventListener(touch ? "touchstart" : "mousedown", function (e) {
+      y = touch ? e.touches[0].clientY : e.clientY; at = Date.now(); held = true; lastTop = sc.scrollTop;
+    }, { passive: true });
+    window.addEventListener(touch ? "touchend" : "mouseup", function (e) {
+      if (!held) return;
+      held = false;
+      var end = touch ? (e.changedTouches[0] || {}).clientY : e.clientY;
+      if (Math.abs(end - y) < 9 && Date.now() - at < 400) {
+        if (counting && !recorder) { stopCount(); document.body.classList.remove("playing"); }
+        else if (state.playing) pause();
+        else if (recorder) play();
+      } else settle = (window.performance ? performance.now() : 0) + 200;
+    });
+    window.addEventListener("touchcancel", function () { held = false; });
+    sc.addEventListener("scroll", function () { if (!state.playing) { state.pos = sc.scrollTop; if (!recorder) info(); } }, { passive: true });
     document.addEventListener("keydown", function (e) {
       if ($("editPanel").classList.contains("show")) return;
       if (e.key === " ") { e.preventDefault(); $("play").onclick(); }
-      else if (e.key === "ArrowUp") $("faster").onclick();
-      else if (e.key === "ArrowDown") $("slower").onclick();
+      else if (e.key === "ArrowUp") speed(10);
+      else if (e.key === "ArrowDown") speed(-10);
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) { if (recorder) stopRecording(); else if (counting) { stopCount(); document.body.classList.remove("playing"); } return; }
+      if (sendJob) keepAwake(true);
+      if (stream && !live(stream)) { stopCamera(); camera().catch(cameraFailed); }
+      else if (stream && $("cam").play) $("cam").play().catch(function () {});
     });
     window.addEventListener("resize", info);
   }
-  function fullscreen() {
-    try {
-      if (inTelegram && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0") && tg.requestFullscreen) {
-        if (tg.isFullscreen) tg.exitFullscreen(); else tg.requestFullscreen();
-        return;
-      }
-      var d = document;
-      if (d.fullscreenElement) d.exitFullscreen(); else if (d.documentElement.requestFullscreen) d.documentElement.requestFullscreen();
-    } catch (e) {}
+  function back() {
+    if ($("moreSheet").classList.contains("show")) return hide("moreSheet");
+    if ($("editPanel").classList.contains("show") && state.body) return closeEdit(false);
+    if (recorder) return stopRecording();
+    if (sendJob) return;
+    stopCamera(); history.back();
   }
 
   function start() {
-    var user = inTelegram && tg.initDataUnsafe && tg.initDataUnsafe.user;
-    var data = null, err = null;
+    var data = null, err = null, list = hashPart("saved") !== null;
     try { data = load(); } catch (e) { err = e; }
-    state.lang = pickLang(data && data.l) || pickLang(user && user.language_code) || pickLang(navigator.language) || "uz";
+    state.lang = pickLang(data && data.l) || pickLang(navigator.language) || "uz";
     applyLang();
     if (data) {
       state.body = String(data.b || "").trim();
       state.hooks = (Array.isArray(data.h) ? data.h : []).map(String).filter(function (h) { return h.trim(); }).slice(0, 5);
     }
     setSize(); render();
-    if (err) msg(T.empty, T.bad + " (" + (err && err.message || err) + ")", [[T.ok, function () { closeMsg(); openEdit(); }, true]]);
-    else if (!state.body) openEdit();
+    // The words are on the screen now; the camera and sending wait for Telegram.
+    Promise.all([loadTakes(), telegram()]).then(function () { if (list && takes.length) openList(); else if (list) list = false; }).then(function () {
+      if (list) return;
+      if (err) msg(T.empty, T.bad + " (" + (err && err.message || err) + ")", [[T.ok, function () { closeMsg(); openEdit(); }, true]]);
+      else if (hashPart("pick") !== null) openPick();
+      else if (!state.body) openEdit();
+      else autoCamera();
+    });
   }
 
   // Any script error shows on the screen, so a screenshot says what went wrong.
+  window.tpTexts = L;  // for tests
   window.addEventListener("error", function (e) {
     try { toast("⚠️ " + (e.message || "error") + (e.lineno ? " (" + e.lineno + ")" : ""), 8000); } catch (x) {}
   });
-  if (tg) {
+  function connect() {
+    var t = window.Telegram && window.Telegram.WebApp;
+    if (inTelegram || !t || !((t.platform && t.platform !== "unknown") || t.initData)) return inTelegram;
+    tg = t; inTelegram = true; fromKeyboard = !tg.initData;
+    up = readUp(); maxSec = clamp(+(up && up.s) || 180, 10, 1800);
     try {
       tg.ready(); tg.expand();
       if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
-      if (tg.setHeaderColor) tg.setHeaderColor("#000000");
-      if (tg.setBackgroundColor) tg.setBackgroundColor("#000000");
-      if (tg.setBottomBarColor) tg.setBottomBarColor("#000000");
+      if (tg.setHeaderColor) tg.setHeaderColor("#0a0b09");
+      if (tg.setBackgroundColor) tg.setBackgroundColor("#0a0b09");
+      if (tg.setBottomBarColor) tg.setBottomBarColor("#0a0b09");
+      if (hashPart("back") !== null && tg.BackButton) { tg.BackButton.show(); tg.BackButton.onClick(back); }
     } catch (e) {}
+    return true;
+  }
+  // Done when Telegram's script is here, or when it is clear that it won't come.
+  function telegram() {
+    return new Promise(function (done) {
+      var js = $("tgjs"), tries = 0;
+      function retry() {
+        if (!opened || ++tries > 2) return done();
+        var again_ = document.createElement("script");
+        again_.onload = function () { connect(); done(); };
+        again_.onerror = function () { setTimeout(retry, 1200); };
+        again_.src = "https://telegram.org/js/telegram-web-app.js"; document.head.appendChild(again_);
+      }
+      if (window.Telegram || !js || !js.src) { connect(); return done(); }
+      js.addEventListener("load", function () { connect(); done(); });
+      js.addEventListener("error", retry);
+      setTimeout(function () { connect(); done(); }, opened ? 9000 : 2500);
+    });
   }
   try { applyLang(); setSize(); bind(); } catch (e) { toast("⚠️ " + e.message, 8000); }
   try { start(); } catch (e) { toast("⚠️ " + e.message, 8000); }

@@ -3,7 +3,7 @@
 "use strict";
 const fs = require("fs"), vm = require("vm");
 const page = fs.readFileSync(process.argv[2], "utf8").replace(/\r\n/g, "\n"); // git on Windows checks out CRLF
-const script = page.match(/<script>\n([\s\S]*?)<\/script>/)[1];
+const script = [...page.matchAll(/<script>\n([\s\S]*?)<\/script>/g)].map(m => m[1]).find(x => x.includes("use strict"));
 const data = page.match(/<script id="style-data" type="application\/json">([\s\S]*?)<\/script>/)[1];
 const el = id => new Proxy({ textContent: id === "style-data" ? data : "", dataset: {}, style: {}, children: [],
   classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, setAttribute() {}, addEventListener() {},
@@ -11,7 +11,7 @@ const el = id => new Proxy({ textContent: id === "style-data" ? data : "", datas
 const els = {};
 const document = { getElementById: i => els[i] || (els[i] = el(i)), querySelectorAll: () => [], addEventListener() {},
   body: el("body"), documentElement: el("html"), hidden: false, activeElement: null };
-const window = {};
+const window = { addEventListener() {} };
 vm.runInNewContext(script, { window, document, location: { hash: "" }, navigator: { language: "uz" }, localStorage: {},
   matchMedia: () => ({ matches: true }), scrollTo() {}, setTimeout() {}, clearTimeout() {}, setInterval() {}, console,
   TextDecoder, atob, btoa, Uint8Array });

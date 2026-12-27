@@ -10,7 +10,20 @@
 <!-- Editor bot's Mini App (miniapp.py). The bot writes the user's settings and balance into the
      address after "#app=" (it never goes to a server); what the user changes goes back to the bot
      with Telegram.WebApp.sendData, which closes this page. -->
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preload" as="font" type="font/woff2" href="fonts/onest-latin-wght-normal.woff2" crossorigin>
+<script>
+// Telegram's own script may take seconds on a slow connection, so nothing waits for it: the full
+// height and the dark background are asked for directly, and the page draws itself at once.
+try {
+  var P = window.TelegramWebviewProxy;
+  if (P) {
+    P.postEvent("web_app_expand", '""');
+    P.postEvent("web_app_set_background_color", '{"color":"#0a0b09"}');
+    P.postEvent("web_app_set_header_color", '{"color":"#0a0b09"}');
+  }
+} catch (e) { /* the script below does the same */ }
+</script>
+<script async id="tgjs" src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 @font-face{font-family:Onest;font-weight:100 900;src:url(fonts/onest-latin-ext-wght-normal.woff2) format("woff2");unicode-range:U+100-2BA,U+2BD-2C5,U+1E00-1EFF,U+20A0-20AB,U+20AD-20CF;font-display:swap}
 @font-face{font-family:Onest;font-weight:100 900;src:url(fonts/onest-cyrillic-ext-wght-normal.woff2) format("woff2");unicode-range:U+492-49D,U+4A0-4A5,U+4AE-4AF,U+4B2-4B3,U+4B6-4BB,U+4CF-4D9,U+4E2-4EB;font-display:swap}
@@ -196,6 +209,7 @@ body.typing nav,body.typing #save{display:none}
       <div class="stage"><div id="hCap"></div></div>
       <div class="tl"><div class="track" id="hTl"></div><div class="tlt" id="hTt"></div></div></div>
     <button class="cta gapv" id="send"></button>
+    <button class="row gapv" id="tSaved" hidden></button>
     <div class="tiles" id="tiles"><button class="tile" data-go="script" id="tScr"></button><button class="tile vio" id="tTp"></button></div>
     <button class="row gapv" id="tInv"></button>
   </section>
@@ -246,15 +260,18 @@ body.typing nav,body.typing #save{display:none}
 "use strict";
 const $ = i => document.getElementById(i);
 const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
-const tg = window.Telegram && window.Telegram.WebApp;
-const inTelegram = !!(tg && tg.platform && tg.platform !== "unknown");
+let tg = null, inTelegram = false; // set by connect(), when Telegram's script is here
+const opened = !!window.TelegramWebviewProxy || /[#&]tgWebApp/.test(location.hash || ""); // by Telegram, not a browser
+let lost = false; // Telegram's script could not be loaded
+// Why the page can't talk to the bot at this moment.
+const noTg = () => !opened ? T.onlyTg : lost ? T.tgLost : T.tgSoon;
 const FRESH = 600; // seconds: numbers older than this are shown as old
 
 const L = {
 uz: {
   home: "Bosh", style: "Uslub", script: "Ssenariy", set: "Sozlama", bal: "Balans", change: "Almashtirish",
   send: "Video yuborish", videos: "{n} ta video", endless: "Cheksiz", scTile: "Ssenariy yozdirish", scTileSub: "3 ta hook va matn",
-  tpTile: "Teleprompter", tpTileSub: "matnni o'qib suratga oling", invTile: "Do'st chaqiring, {n} ta video oling", invPlain: "Do'st chaqirish",
+  tpTile: "Suflyor va kamera", tpTileSub: "o'qib video oling", savedV: "Yuborilmagan video: {n}", savedSub: "Ko'rish va montajga yuborish", invTile: "Do'st chaqiring, {n} ta video oling", invPlain: "Do'st chaqirish",
   autoName: "Avto uslub", own: "O'zingizniki", cutN: "{n} ta pauza qisqardi", cutNo: "Pauzalar qoladi", stateAt: "{t} dagi holat",
   styleSub: "Subtitr va kesish birga tanlanadi.", classic: "Klassik", auto: "Avto", autoSub: "Bot mavzu va gapirish tezligiga qarab o'zi tanlaydi",
   sample: "Namuna: {n}", take: "Shu uslubni tanlash", close: "Yopish", save: "Saqlash", undo: "O'zgarishlarni qaytarish",
@@ -266,12 +283,12 @@ uz: {
   bonus: "taklif bonusi", paid: "sotib olingan", needSub: "Bepul va bonus videolar uchun {ch} kanaliga obuna kerak.",
   packs: "Video paketlar", each: "bittasi {n} Stars", pay: "{n} Stars to'lash", payOk: "To'lov o'tdi. Bot chatda tasdiqlaydi.", payBad: "To'lov o'tmadi. Qayta urinib ko'ring.",
   invH: "Do'st chaqiring, ikkovingizga {n} tadan video", invP: "Unga darrov, sizga uning birinchi videosi tayyor bo'lgach beriladi.", share: "Havolani ulashish",
-  onlyTg: "Bu sahifa Telegram'da, botdagi tugma orqali ochiladi.", sendBad: "Botga yuborib bo'lmadi. Ilovani botdagi tugmadan qayta oching."
+  onlyTg: "Bu sahifa Telegram'da, botdagi tugma orqali ochiladi.", tgSoon: "Telegram ulanmoqda, yana bir soniya.", tgLost: "Internet sust, Telegram ulanmadi. Ilovani yopib, qayta oching.", noSample: "Namuna yuklanmadi. Internetni tekshiring.", sendBad: "Botga yuborib bo'lmadi. Ilovani botdagi tugmadan qayta oching."
 },
 ru: {
   home: "Главная", style: "Стиль", script: "Сценарий", set: "Настройки", bal: "Баланс", change: "Сменить",
   send: "Отправить видео", videos: "{n} видео", endless: "Без лимита", scTile: "Написать сценарий", scTileSub: "3 хука и текст",
-  tpTile: "Телесуфлёр", tpTileSub: "читайте текст и снимайте", invTile: "Позовите друга, получите {n} видео", invPlain: "Позвать друга",
+  tpTile: "Суфлёр и камера", tpTileSub: "читайте и снимайте", savedV: "Не отправлено видео: {n}", savedSub: "Посмотреть и отправить на монтаж", invTile: "Позовите друга, получите {n} видео", invPlain: "Позвать друга",
   autoName: "Автостиль", own: "Свой стиль", cutN: "Сокращено пауз: {n}", cutNo: "Паузы остаются", stateAt: "Данные на {t}",
   styleSub: "Субтитры и монтаж выбираются вместе.", classic: "Классика", auto: "Авто", autoSub: "Бот выберет сам по теме и темпу речи",
   sample: "Пример: {n}", take: "Выбрать этот стиль", close: "Закрыть", save: "Сохранить", undo: "Отменить изменения",
@@ -283,12 +300,12 @@ ru: {
   bonus: "бонус за друзей", paid: "куплено", needSub: "Для бесплатных и бонусных видео нужна подписка на {ch}.",
   packs: "Пакеты видео", each: "{n} Stars за видео", pay: "Оплатить {n} Stars", payOk: "Оплата прошла. Бот подтвердит в чате.", payBad: "Оплата не прошла. Попробуйте ещё раз.",
   invH: "Позовите друга: по {n} видео каждому", invP: "Другу сразу, вам после его первого готового видео.", share: "Поделиться ссылкой",
-  onlyTg: "Эта страница открывается в Telegram кнопкой в боте.", sendBad: "Не удалось отправить боту. Откройте приложение снова кнопкой в боте."
+  onlyTg: "Эта страница открывается в Telegram кнопкой в боте.", tgSoon: "Подключаюсь к Telegram, ещё секунду.", tgLost: "Слабый интернет, Telegram не подключился. Закройте приложение и откройте снова.", noSample: "Пример не загрузился. Проверьте интернет.", sendBad: "Не удалось отправить боту. Откройте приложение снова кнопкой в боте."
 },
 kk: {
   home: "Басты", style: "Стиль", script: "Сценарий", set: "Баптау", bal: "Баланс", change: "Ауыстыру",
   send: "Бейне жіберу", videos: "{n} бейне", endless: "Шексіз", scTile: "Сценарий жаздыру", scTileSub: "3 хук және мәтін",
-  tpTile: "Телесуфлёр", tpTileSub: "мәтінді оқып түсіріңіз", invTile: "Дос шақырыңыз, {n} бейне алыңыз", invPlain: "Дос шақыру",
+  tpTile: "Суфлёр мен камера", tpTileSub: "оқып түсіріңіз", savedV: "Жіберілмеген бейне: {n}", savedSub: "Көру және монтажға жіберу", invTile: "Дос шақырыңыз, {n} бейне алыңыз", invPlain: "Дос шақыру",
   autoName: "Авто стиль", own: "Өз стиліңіз", cutN: "{n} кідіріс қысқарды", cutNo: "Кідірістер қалады", stateAt: "{t} кездегі күй",
   styleSub: "Субтитр мен монтаж бірге таңдалады.", classic: "Классика", auto: "Авто", autoSub: "Бот тақырып пен сөйлеу қарқынына қарай өзі таңдайды",
   sample: "Үлгі: {n}", take: "Осы стильді таңдау", close: "Жабу", save: "Сақтау", undo: "Өзгерістерді қайтару",
@@ -300,12 +317,12 @@ kk: {
   bonus: "шақыру бонусы", paid: "сатып алынған", needSub: "Тегін және бонус бейнелер үшін {ch} арнасына жазылу керек.",
   packs: "Бейне пакеттері", each: "біреуі {n} Stars", pay: "{n} Stars төлеу", payOk: "Төлем өтті. Бот чатта растайды.", payBad: "Төлем өтпеді. Қайталап көріңіз.",
   invH: "Дос шақырыңыз, екеуіңізге {n} бейнеден", invP: "Оған бірден, сізге оның бірінші бейнесі дайын болғанда беріледі.", share: "Сілтемені бөлісу",
-  onlyTg: "Бұл бет Telegram-да боттағы батырмамен ашылады.", sendBad: "Ботқа жіберілмеді. Қосымшаны боттағы батырмадан қайта ашыңыз."
+  onlyTg: "Бұл бет Telegram-да боттағы батырмамен ашылады.", tgSoon: "Telegram қосылып жатыр, тағы бір секунд.", tgLost: "Интернет нашар, Telegram қосылмады. Қосымшаны жауып, қайта ашыңыз.", noSample: "Үлгі жүктелмеді. Интернетті тексеріңіз.", sendBad: "Ботқа жіберілмеді. Қосымшаны боттағы батырмадан қайта ашыңыз."
 },
 en: {
   home: "Home", style: "Style", script: "Script", set: "Settings", bal: "Balance", change: "Change",
   send: "Send a video", videos: "{n} videos", endless: "Unlimited", scTile: "Write a script", scTileSub: "3 hooks and the text",
-  tpTile: "Teleprompter", tpTileSub: "read your text while filming", invTile: "Invite a friend, get {n} videos", invPlain: "Invite a friend",
+  tpTile: "Teleprompter and camera", tpTileSub: "read the text and film", savedV: "Videos not sent yet: {n}", savedSub: "Look and send to editing", invTile: "Invite a friend, get {n} videos", invPlain: "Invite a friend",
   autoName: "Auto style", own: "Your own style", cutN: "Pauses shortened: {n}", cutNo: "Pauses stay", stateAt: "As of {t}",
   styleSub: "Subtitles and cuts are picked together.", classic: "Classic", auto: "Auto", autoSub: "The bot picks by your topic and speaking pace",
   sample: "Sample: {n}", take: "Use this style", close: "Close", save: "Save", undo: "Undo changes",
@@ -317,7 +334,7 @@ en: {
   bonus: "invite bonus", paid: "bought", needSub: "Free and bonus videos need a subscription to {ch}.",
   packs: "Video packs", each: "{n} Stars each", pay: "Pay {n} Stars", payOk: "Payment done. The bot confirms in the chat.", payBad: "The payment didn't go through. Try again.",
   invH: "Invite a friend, you both get {n} videos", invP: "Your friend right away, you after their first finished video.", share: "Share the link",
-  onlyTg: "This page opens in Telegram with the button in the bot.", sendBad: "Couldn't send it to the bot. Open the app again with the button in the bot."
+  onlyTg: "This page opens in Telegram with the button in the bot.", tgSoon: "Connecting to Telegram, one more second.", tgLost: "Weak internet, Telegram did not connect. Close the app and open it again.", noSample: "The sample did not load. Check your internet.", sendBad: "Couldn't send it to the bot. Open the app again with the button in the bot."
 }
 };
 // Names of the choices: [uz, ru, kk, en]
@@ -460,7 +477,7 @@ function toast(text) {
   toastTimer = setTimeout(() => $("toast").classList.remove("on"), 3500);
 }
 function send(data) {
-  if (!inTelegram) { toast(T.onlyTg); return false; }
+  if (!inTelegram) { toast(noTg()); return false; }
   if (busy) return false;
   try {
     tg.disableClosingConfirmation && tg.disableClosingConfirmation();
@@ -558,6 +575,8 @@ function draw() {
   $("tScr").hidden = !st.sc; $("tTp").hidden = $("ownTp").hidden = !st.tp;
   $("tiles").hidden = !st.sc && !st.tp;
   $("tiles").style.gridTemplateColumns = st.sc && st.tp ? "" : "minmax(0,1fr)";
+  $("tSaved").hidden = !kept();
+  $("tSaved").innerHTML = ic("up") + `<span class="g"><strong>${esc(say("savedV", { n: kept() }))}</strong><br><small class="mute">${esc(T.savedSub)}</small></span>` + ic("go");
   $("tInv").innerHTML = ic("gift") + `<span class="g"><strong>${esc(st.rb ? say("invTile", { n: st.rb }) : T.invPlain)}</strong></span>` + ic("go");
 
   $("auto").innerHTML = ic("style") + `<span class="g"><strong style="font-size:18px;font-weight:650">${esc(T.auto)}</strong><small>${esc(T.autoSub)}</small></span>`;
@@ -599,11 +618,15 @@ function chrome() {
   } catch (e) { /* old Telegram */ }
 }
 function go(t) { tab = t; draw(); scrollTo(0, 0); }
+// A script error shows on the screen, so a screenshot says what went wrong.
+window.addEventListener("error", e => { if (e.message) toast("⚠️ " + e.message + (e.lineno ? " (" + e.lineno + ")" : "")); });
 let last;
 function sheet(html) { last = document.activeElement; $("sin").innerHTML = html; $("sheet").classList.add("on"); $("sin").focus({ preventScroll: true }); chrome(); }
 function shut() { $("sheet").classList.remove("on"); $("sin").innerHTML = ""; if (last && last.focus) last.focus({ preventScroll: true }); chrome(); }
 function demo(k) {
-  sheet(`<div class="sh"><div><h2>${esc(name(k))}</h2><small class="mute">${esc(about(k))}</small></div><button class="x" data-x aria-label="${esc(T.close)}">${ic("x")}</button></div><video src="previews/${k}.mp4" autoplay muted loop playsinline></video><button class="cta" data-take="${k}">${esc(T.take)}</button>`);
+  sheet(`<div class="sh"><div><h2>${esc(name(k))}</h2><small class="mute">${esc(about(k))}</small></div><button class="x" data-x aria-label="${esc(T.close)}">${ic("x")}</button></div><video src="previews/${k}.mp4" autoplay muted loop playsinline></video><p class="mute" hidden>${esc(T.noSample)}</p><button class="cta" data-take="${k}">${esc(T.take)}</button>`);
+  const v = $("sin").querySelector("video");
+  if (v) v.onerror = () => { v.hidden = true; v.nextSibling.hidden = false; };
 }
 function buy() {
   const chosen = packs.find(p => p[0] === pack);
@@ -623,10 +646,15 @@ function invite() {
   }
   send({ a: "invite" });
 }
-function prompter() {
-  if (!inTelegram) return toast(T.onlyTg);
-  const raw = btoa(JSON.stringify({ v: 1, l: ui, b: "" })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  location.href = "../teleprompter/#tp=p" + raw;
+// The teleprompter page keeps videos that weren't sent yet and counts them here.
+const kept = () => { try { return Math.max(0, parseInt(localStorage.getItem("tp.saved"), 10) || 0); } catch (e) { return 0; } };
+function prompter(extra) {
+  if (!inTelegram && !opened) return toast(T.onlyTg);
+  const b64 = x => btoa(JSON.stringify(x)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const raw = b64({ v: 1, l: ui, b: "" });
+  // "up": where a filmed video goes for editing (camera_bot.py), passed on as the bot wrote it.
+  const up = st.up && typeof st.up === "object" ? "&up=" + b64(st.up) : "";
+  location.href = "../teleprompter/#tp=p" + raw + up + "&back=1" + (extra ? "&" + extra + "=1" : "");
 }
 const draft = v => { try { v === undefined ? topic = localStorage.getItem("app.topic") || "" : v ? localStorage.setItem("app.topic", v) : localStorage.removeItem("app.topic"); } catch (e) { /* private mode */ } };
 
@@ -648,13 +676,14 @@ document.addEventListener("click", e => {
   switch (b.id) {
     case "undo": preset = null; fields = {}; ui = baseUi; return draw();
     case "saveB": return send(changes());
-    // Unsaved changes go to the bot first, so the video gets them; either way the chat opens.
-    case "send": return dirty() ? send(changes()) : inTelegram ? tg.close() : toast(T.onlyTg);
+    // Unsaved changes go to the bot first, so the video gets them. Then the gallery, or the chat.
+    case "send": return dirty() ? send(changes()) : st.up ? prompter("pick") : inTelegram ? tg.close() : toast(noTg());
     case "write": if (send({ a: "script", t: topic.trim(), l: scriptLang })) draft(""); return;
     case "ref": return send({ a: "state" });
     case "buy": return buy();
     case "tInv": case "share": return invite();
     case "tTp": case "ownTp": return prompter();
+    case "tSaved": return prompter("saved");
   }
 });
 $("topic").addEventListener("input", e => { topic = e.target.value; draft(topic); $("write").disabled = topic.trim().length < 4; });
@@ -665,7 +694,10 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) draw
 
 draft();
 $("topic").value = topic;
-if (inTelegram) {
+function connect() {
+  const t = window.Telegram && window.Telegram.WebApp;
+  if (inTelegram || !t || !t.platform || t.platform === "unknown") return;
+  tg = t; inTelegram = true; lost = false;
   try {
     tg.ready(); tg.expand();
     tg.setHeaderColor("#0a0b09"); tg.setBackgroundColor("#0a0b09");
@@ -673,9 +705,22 @@ if (inTelegram) {
     if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
     tg.BackButton.onClick(() => { if ($("sheet").classList.contains("on")) shut(); else go("home"); });
   } catch (e) { /* an older Telegram without some of these */ }
+  chrome();
 }
+// The script may be here already, still loading, or lost on a bad connection (then twice more).
+function fetchTg(left) {
+  const js = document.createElement("script");
+  js.onload = connect;
+  js.onerror = () => { if (left) setTimeout(fetchTg, 1500, left - 1); else { lost = true; if (opened) toast(noTg()); } };
+  js.src = "https://telegram.org/js/telegram-web-app.js";
+  document.head.appendChild(js);
+}
+window.addEventListener("load", () => { connect(); if (!window.Telegram && opened) fetchTg(1); });
 draw();
-if (!inTelegram) toast(T.onlyTg);
+connect();
+$("tgjs").addEventListener("load", connect);
+try { if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent("web_app_ready", '""'); } catch (e) { /* tg.ready() says it later */ }
+if (!opened) setTimeout(() => { if (!inTelegram) toast(T.onlyTg); }, 1200);
 if (!matchMedia("(prefers-reduced-motion:reduce)").matches) setInterval(() => { if (!document.hidden) { tick++; captions(); } }, 520);
 window.EditorApp = { applyChanges, matching, texts: L, strings: { N, HINT, TOGGLE, P, DAILY, TOPICS } }; // for the tests
 })();

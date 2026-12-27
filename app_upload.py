@@ -1,0 +1,361 @@
+"""Takes videos filmed in the Mini App (docs/teleprompter) straight to this PC, for editing.
+
+Telegram has no way to hand a video from a Mini App to a bot (sendData carries 4096 bytes), so the
+page sends it here itself, over https. This receiver listens on 127.0.0.1 only; the internet
+reaches it through a tunnel (tunnel.py) or the owner's own address (APP_UPLOAD_URL).
+
+- Who: every request carries a pass in the X-App-Pass header: user id, expiry and a signature
+  made from the bot token. The bot writes it into that user's own Mini App button, after "#", a
+  part browsers never send to a web server. A pass is good for a day, and only to send a video
+  that its owner gets back in their own chat, within their own limits.
+- How: POST /up/new, then PUT /up/<id>?o=<offset> piece by piece, then POST /up/<id>/end. A piece
+  that got lost is sent again from the size already here, so a bad connection only costs time.
+- Checks: size, number and disk space here; type and length with ffprobe at the end. The file is
+  copied into a clean container (no re-encoding) before the editor sees it. Free videos, the
+  channel, bonuses and bought videos are counted by the bot like for any other video.
+
+Nothing here logs the pass or the address.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import hmac
+import json
+import logging
+import re
+import secrets
+import shutil
+import time
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_MAX_MB = 400  # two minutes of 1080p from the page are about 125 MB
+DEFAULT_PORT = 8787  # only for APP_UPLOAD_URL; the tunnel gets any free port
+PASS_SECONDS = 24 * 3600
+PIECE = 2 * 1024 * 1024
+MAX_PIECE = 16 * 1024 * 1024
+STALE_SECONDS = 24 * 3600  # an unfinished video is dropped after this
+MAX_OPEN_PER_USER = 3
+MAX_NEW_PER_DAY = 30
+FREE_DISK = 2 * 1024**3
+FOLDER = "app_uploads"
+APP_VIDEO = "app:"  # starts the file id of a video that only this PC has (Telegram has no copy)
+APP_KEEP_HOURS = 24.0
+_ID = re.compile(r"[a-z0-9]{8,40}")
+_OFF = {"0", "off", "no", "false", "none", "-"}
+
+
+def app_video_id(user_id: int, token: str) -> str:
+    return f"{APP_VIDEO}{user_id}:{token}"
+
+
+@dataclass
+class AppUploadSettings:
+    enabled: bool = True  # APP_UPLOAD
+    url: str = ""  # APP_UPLOAD_URL: the owner's own https address for this receiver; "" = the tunnel
+    port: int = DEFAULT_PORT  # APP_UPLOAD_PORT, with APP_UPLOAD_URL
+    max_mb: int = DEFAULT_MAX_MB  # APP_UPLOAD_MAX_MB
+
+
+def parse_app_upload_settings(env: Mapping[str, str]) -> AppUploadSettings:
+    def number(name: str, default: int, low: int, high: int) -> int:
+        try:
+            return max(low, min(high, int((env.get(name) or "").strip() or default)))
+        except ValueError:
+            return default
+
+    url = (env.get("APP_UPLOAD_URL") or "").strip().rstrip("/")
+    if url and not url.lower().startswith("https://"):
+        logger.warning("APP_UPLOAD_URL must start with https:// (the page can't send to anything else); ignored.")
+        url = ""
+    return AppUploadSettings(
+        enabled=(env.get("APP_UPLOAD") or "1").strip().lower() not in _OFF,
+        url=url,
+        port=number("APP_UPLOAD_PORT", DEFAULT_PORT, 1, 65535),
+        max_mb=number("APP_UPLOAD_MAX_MB", DEFAULT_MAX_MB, 10, 4000),
+    )
+
+
+class Refused(Exception):
+    """Answered to the page as {"e": code}; the page has a sentence for each code."""
+
+    def __init__(self, status: int, code: str) -> None:
+        super().__init__(code)
+        self.status, self.code = status, code
+
+
+@dataclass
+class Upload:
+    user_id: int
+    size: int
+    path: Path
+    at: float
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    result: dict | None = None  # answer to "end", kept in case the page asks again
+
+
+# (user_id, file, seconds) -> what the page is told: {"ok": 1}, plus {"wait": 1} when the bot's
+# answer in the chat needs the person (limit reached, channel...).
+OnVideo = Callable[[int, Path, float], Awaitable[dict]]
+# file -> seconds, or Refused
+Clean = Callable[[Path, Path], Awaitable[float]]
+
+
+class AppUploads:
+    def __init__(self, *, secret: str, tmp_dir: Path, max_mb: int, on_video: OnVideo, clean: Clean,
+                 origins: Iterable[str] = (), clock: Callable[[], float] = time.time,
+                 free_disk: Callable[[Path], int] | None = None) -> None:
+        self._key = hashlib.sha256(b"editorbot app upload\0" + secret.encode()).digest()
+        self.folder = tmp_dir / FOLDER
+        self.max_bytes = max_mb * 1024 * 1024
+        self.on_video, self.clean = on_video, clean
+        self.origins = frozenset(origins)
+        self._clock = clock
+        self._free = free_disk or (lambda p: shutil.disk_usage(p).free)
+        self.uploads: dict[tuple[int, str], Upload] = {}
+        self._new: dict[int, list[float]] = {}
+        self._pieces = asyncio.Semaphore(8)  # at most 8 pieces in memory at once
+        self._ends = asyncio.Semaphore(1)
+        self.instance = secrets.token_hex(8)  # /up/ping answers it: is this address really ours?
+
+    # --- The pass -------------------------------------------------------------------------
+    def _sign(self, text: str) -> str:
+        return hmac.new(self._key, text.encode(), hashlib.sha256).hexdigest()[:32]
+
+    def make_pass(self, user_id: int) -> str:
+        text = f"{user_id}.{int(self._clock()) + PASS_SECONDS}"
+        return f"{text}.{self._sign(text)}"
+
+    def read_pass(self, value: str | None) -> int:
+        text, _, sign = (value or "").rpartition(".")
+        if not text or not sign.isascii() or not hmac.compare_digest(self._sign(text), sign):
+            raise Refused(401, "pass")
+        user, _, until = text.partition(".")
+        if int(until) < self._clock():
+            raise Refused(401, "pass")
+        return int(user)
+
+    # --- Requests -------------------------------------------------------------------------
+    def cors(self, origin: str | None) -> dict[str, str]:
+        headers = {"Cache-Control": "no-store", "Vary": "Origin", "X-Content-Type-Options": "nosniff"}
+        if origin and origin in self.origins:
+            headers |= {
+                "Access-Control-Allow-Origin": origin,
+                "Access-Control-Allow-Methods": "GET, POST, PUT",
+                "Access-Control-Allow-Headers": "X-App-Pass, Content-Type",
+                "Access-Control-Max-Age": "7200",
+            }
+        return headers
+
+    async def handle(self, method: str, path: str, *, upload_pass: str | None = None, offset: str = "",
+                     length: int | None = None, read: Callable[[int], Awaitable[bytes]]) -> tuple[int, dict]:
+        """One request. `read(limit)` gives the body, or raises Refused(413) when it is longer."""
+        try:
+            if method == "OPTIONS":
+                return 200, {}
+            if method == "GET" and path == "/up/ping":
+                return 200, {"id": self.instance}
+            user_id = self.read_pass(upload_pass)
+            if method == "POST" and path == "/up/new":
+                return 200, await self._start(user_id, await read(2000))
+            m = re.fullmatch(r"/up/([a-z0-9]{8,40})(/end)?", path)
+            if m and method == ("POST" if m[2] else "PUT"):
+                up = self.uploads.get((user_id, m[1]))
+                if up is None:
+                    raise Refused(404, "gone")
+                if m[2]:
+                    return 200, await self._finish(up)
+                if length is not None and length > MAX_PIECE:
+                    raise Refused(413, "big")
+                async with self._pieces:
+                    return await self._piece(up, offset, await read(MAX_PIECE))
+            raise Refused(404, "path")
+        except Refused as exc:
+            return exc.status, {"e": exc.code}
+        except Exception:
+            logger.exception("App upload failed (%s).", method)
+            return 500, {"e": "error"}
+
+    def _drop(self, key: tuple[int, str]) -> None:
+        up = self.uploads.pop(key, None)
+        if up is not None:
+            with contextlib.suppress(OSError):
+                up.path.unlink(missing_ok=True)
+
+    def prune(self) -> None:
+        old = self._clock() - STALE_SECONDS
+        for key in [k for k, u in self.uploads.items() if u.at < old and not u.lock.locked()]:
+            self._drop(key)
+
+    def clear_leftovers(self) -> None:
+        """At startup: unfinished videos of the last run (their pages start again)."""
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    async def _start(self, user_id: int, body: bytes) -> dict:
+        try:
+            data = json.loads(body)
+            name, size = data["id"], data["size"]
+        except (ValueError, KeyError, TypeError, RecursionError):
+            raise Refused(400, "request") from None
+        if not isinstance(name, str) or not _ID.fullmatch(name) or type(size) is not int or size <= 0:
+            raise Refused(400, "request")
+        self.prune()
+        key = (user_id, name)
+        up = self.uploads.get(key)
+        if up is not None and up.size == size:
+            up.at = self._clock()
+            return {"o": size if up.result else _size(up.path), "piece": PIECE}
+        if size > self.max_bytes:
+            raise Refused(413, "big")
+        now = self._clock()
+        recent = [at for at in self._new.get(user_id, []) if at > now - 86400]
+        if len(recent) >= MAX_NEW_PER_DAY:
+            raise Refused(429, "busy")
+        mine = sorted((u.at, k) for k, u in self.uploads.items() if k[0] == user_id and not u.lock.locked())
+        for _at, old in mine[: max(0, len(mine) - MAX_OPEN_PER_USER + 1)]:
+            self._drop(old)  # someone starting a fourth video has given up on the first
+        self.folder.mkdir(parents=True, exist_ok=True)
+        # Room for the videos on their way here, this one and its clean copy.
+        waiting = sum(u.size for u in self.uploads.values() if u.result is None)
+        if self._free(self.folder) < FREE_DISK + waiting + 2 * size:
+            logger.warning("App upload refused: the disk is almost full.")
+            raise Refused(507, "busy")
+        path = self.folder / f"{user_id}_{secrets.token_hex(8)}.part"
+        path.touch()
+        self._new[user_id] = [*recent, now]
+        self.uploads[key] = Upload(user_id=user_id, size=size, path=path, at=now)
+        return {"o": 0, "piece": PIECE}
+
+    async def _piece(self, up: Upload, offset: str, body: bytes) -> tuple[int, dict]:
+        async with up.lock:
+            if up.result is not None:
+                return 200, {"o": up.size}
+            have = _size(up.path)
+            if not offset.isdecimal() or len(offset) > 15 or int(offset) != have:
+                return 409, {"o": have}  # the page goes on from what is here
+            if not body or have + len(body) > up.size:
+                raise Refused(400, "request")
+
+            def write() -> None:
+                with up.path.open("r+b") as f:
+                    f.seek(have)
+                    f.write(body)
+
+            await asyncio.to_thread(write)
+            up.at = self._clock()
+            return 200, {"o": have + len(body)}
+
+    async def _finish(self, up: Upload) -> dict:
+        async with up.lock:
+            if up.result is not None:
+                return up.result
+            if _size(up.path) != up.size:
+                raise Refused(400, "request")
+            clean = up.path.with_suffix(".clean")
+            try:
+                async with self._ends:
+                    seconds = await self.clean(up.path, clean)
+                    up.result = await self.on_video(up.user_id, clean, seconds)
+            finally:
+                with contextlib.suppress(OSError):
+                    clean.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                up.path.unlink(missing_ok=True)
+            up.at = self._clock()
+            return up.result
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def container_of(head: bytes) -> str | None:
+    """The FFmpeg reader for what phones record, by the file's first bytes. Anything else (a
+    playlist that names other files, an image...) is refused before FFmpeg opens it."""
+    if head[4:8] == b"ftyp":
+        return "mov"
+    if head[:4] == b"\x1a\x45\xdf\xa3":
+        return "matroska"
+    return None
+
+
+async def clean_video(src: Path, dst: Path, *, ffmpeg: str, ffprobe: str, max_seconds: float) -> float:
+    """Copies the picture and sound (no re-encoding) into a plain file: browsers write theirs without
+    a length or an index. .mp4 and .mov stay in their family, which keeps the "turned" mark of
+    phone videos. Returns the length in seconds."""
+    with src.open("rb") as f:
+        kind = container_of(f.read(12))
+    if kind is None:
+        raise Refused(415, "bad")
+    code, _out = await _run([ffmpeg, "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file", "-fflags", "+genpts",
+                             "-f", kind, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+                             "-f", kind, str(dst)], 240)
+    if code != 0 or not dst.is_file():
+        raise Refused(415, "bad")
+    code, out = await _run([ffprobe, "-v", "error", "-protocol_whitelist", "file", "-f", kind,
+                            "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(dst)], 60)
+    try:
+        seconds = float(out.strip().splitlines()[0])
+    except (ValueError, IndexError):
+        raise Refused(415, "bad") from None
+    if code != 0 or not 0.3 < seconds < 86400:
+        raise Refused(415, "bad")
+    if seconds > max_seconds:
+        raise Refused(422, "long")
+    return seconds
+
+
+async def _run(args: list[str], timeout: float) -> tuple[int, str]:
+    proc = await asyncio.create_subprocess_exec(
+        *args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout)
+    except (TimeoutError, asyncio.TimeoutError, asyncio.CancelledError):
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        await proc.wait()
+        raise
+    if proc.returncode:
+        logger.info("App video: %s", err.decode("utf-8", "replace").strip()[-300:])
+    return proc.returncode or 0, out.decode("utf-8", "replace")
+
+
+async def serve(uploads: AppUploads, port: int = 0) -> tuple[Any, int]:
+    """Starts the receiver on 127.0.0.1 (aiohttp comes with aiogram). Returns (runner, port);
+    `await runner.cleanup()` stops it."""
+    from aiohttp import web
+
+    async def answer(request: web.Request) -> web.Response:
+        async def read(limit: int) -> bytes:
+            data = bytearray()
+            async for chunk in request.content.iter_chunked(65536):
+                data += chunk
+                if len(data) > limit:
+                    raise Refused(413, "big")
+            return bytes(data)
+
+        status, body = await uploads.handle(
+            request.method, request.path, upload_pass=request.headers.get("X-App-Pass"),
+            offset=request.query.get("o", ""), length=request.content_length, read=read)
+        return web.json_response(body, status=status, headers=uploads.cors(request.headers.get("Origin")))
+
+    app = web.Application()
+    app.router.add_route("*", "/{path:.*}", answer)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", port).start()
+    except OSError:
+        await runner.cleanup()
+        raise
+    return runner, runner.addresses[0][1]

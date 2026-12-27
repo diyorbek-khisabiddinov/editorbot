@@ -231,6 +231,9 @@ editorbot/
 ├── teleprompter.py   # Teleprompter: Mini App address with the text, page check, .html file
 ├── docs/teleprompter/ # The teleprompter page (GitHub Pages serves docs/)
 ├── miniapp.py        # Mini App: the button with the user's state, and what the page sends back
+├── camera_bot.py     # /camera: videos from the Mini App, on and off
+├── app_upload.py     # The receiver for those videos (signed pass, pieces, checks)
+├── tunnel.py         # Its free https address (Cloudflare Quick Tunnel)
 ├── docs/app/         # The Mini App page (styles, settings, scripts, balance)
 ├── stats.py          # /stats, /fails, /users and /invites text for admins
 ├── admins.py         # ADMIN_IDS + ADMIN_USERNAMES (pinned to the first account)
@@ -438,9 +441,12 @@ matnni buyruq bilan birga, keyingi xabarda yoki biror xabarga javob qilib yubors
 AI ishlatilmaydi, limit yo'q.
 
 - Sahifa: `docs/teleprompter/index.html`, Telegram Mini App bo'lib ochiladi. Boshlash/pauza (3-2-1 bilan),
-  tezlik (so'z/daqiqa), harf o'lchami, oyna (ko'zgu) rejimi, old kamera, 3 ta hookdan birini tanlash,
-  matnni o'zgartirish, qolgan vaqt. Brauzerda ochilganda video ham yozadi va saqlaydi/ulashadi
-  (Telegram ichida yozilgan videoni saqlab bo'lmaydi, shuning uchun «⏺» brauzerda ochadi).
+  tezlik (so'z/daqiqa), harf o'lchami, oyna (ko'zgu) rejimi, 3 ta hookdan birini tanlash,
+  matnni o'zgartirish, qolgan vaqt, «Ovozga qarab yurish» (odam jim tursa matn ham kutadi).
+- **Kamera bilan video olish** shu sahifaning o'zida, Telegram ichida ham: matn linzaga yaqin, ekranning
+  yuqori yarmida yuradi. 1080p so'raladi, telefon bergani yoziladi (4K va telefonning o'z stabilizatsiyasi
+  veb-sahifaga berilmaydi). Yozuv har soniyada telefon xotirasiga (IndexedDB) tushadi: qo'ng'iroq kelsa
+  yoki ilova yopilsa ham video qoladi, yuborilmaganlari 7 kun turadi.
 - Matn havolaning `#tp=` qismida boradi (siqilgan), serverga yuborilmaydi.
 - **Bir marta yoqish kerak:** GitHub'da repo → Settings → Pages → Source: «Deploy from a branch»,
   Branch: `main`, papka `/docs` → Save. Sahifa `https://diyorbek-khisabiddinov.github.io/editorbot/teleprompter/`
@@ -466,6 +472,24 @@ Server kerak emas, hamma buyruqlar avvalgidek ishlayveradi.
 - Tugma `/start`, `/app`, til tanlash, `/settings` saqlash va to'lovdan keyin yangilanadi.
 - `styles.py` o'zgarsa: `python miniapp.py` sahifadagi uslub jadvallarini yangilaydi (test eslatadi).
 - `.env`: `MINI_APP=0` o'chiradi, `MINI_APP_URL=https://...` boshqa manzildagi nusxa.
+
+## Ilovadan montajga yuborish (/camera)
+
+Ilovada olingan yoki galereyadan tanlangan video «Montajga yuborish» bosilganda to'g'ri shu kompyuterga
+keladi, saqlangan uslub bilan navbatga tushadi va tayyor bo'lgach chatga yuboriladi. Kunlik limit, kanal
+obunasi, bonus va Stars krediti chatdagi video bilan bir xil hisoblanadi. Limit tugagan bo'lsa, video 24 soat
+kutadi, chatda «▶️ Montajni boshlash» tugmasi turadi.
+
+- **Bir marta yoqish kerak:** admin botga `/camera` yozadi va Cloudflare shartlarini o'qib, «Roziman, yoqish»ni
+  bosadi. Shundan keyingina `cloudflared` yuklanadi (GitHub'dagi rasmiy relizdan, SHA-256 tekshiriladi) va
+  bepul Quick Tunnel ochiladi. Hisob, karta, domen kerak emas. `/camera` holatni ko'rsatadi va o'chiradi.
+- Cloudflare Quick Tunnel'ni sinov uchun deb aytadi, uzluksizlikka kafolat bermaydi. Manzil bot har qayta
+  yonganda o'zgaradi: eski tugmadan yuborilsa, sahifa «Yangilash»ni taklif qiladi, video telefonda qoladi.
+  Doimiy manzil kerak bo'lsa: `APP_UPLOAD_URL`.
+- Qabul qilgich (`app_upload.py`) faqat `127.0.0.1` da turadi. Har so'rovda foydalanuvchining bir kunlik imzoli
+  ruxsati tekshiriladi, video bo'laklab keladi (aloqa uzilsa, qolgan joyidan davom etadi), turi va uzunligi FFmpeg
+  bilan tekshiriladi. Ruxsat va manzil logga yozilmaydi.
+- `.env`: `APP_UPLOAD=0`, `APP_UPLOAD_URL`, `APP_UPLOAD_PORT`, `APP_UPLOAD_MAX_MB` (standart 400).
 
 ## Required channel subscription
 

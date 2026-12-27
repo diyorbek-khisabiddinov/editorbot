@@ -20,6 +20,7 @@ from retention import RetentionSettings, parse_retention_settings
 from script_bot import ScriptSettings, parse_script_settings
 from teleprompter import TeleprompterSettings, parse_teleprompter_settings
 from miniapp import MiniAppSettings, parse_miniapp_settings
+from app_upload import AppUploadSettings, parse_app_upload_settings
 
 try:
     from dotenv import load_dotenv
@@ -178,6 +179,8 @@ class Settings:
     teleprompter: TeleprompterSettings = field(default_factory=TeleprompterSettings)
     # The bot's Mini App (docs/app on GitHub Pages): MINI_APP, MINI_APP_URL, MINI_APP_CHECK.
     miniapp: MiniAppSettings = field(default_factory=MiniAppSettings)
+    # Videos filmed in the Mini App (app_upload.py): APP_UPLOAD, APP_UPLOAD_URL, APP_UPLOAD_PORT, APP_UPLOAD_MAX_MB.
+    app_upload: AppUploadSettings = field(default_factory=AppUploadSettings)
 
     def is_unlimited(self, user_id: int, username: str | None) -> bool:
         """True for users exempt from link download limits (matched by username or numeric ID)."""
@@ -464,6 +467,7 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         scripts=parse_script_settings(os.environ, _utc_offset(os.getenv("FREE_DAY_UTC_OFFSET"), 5.0)),
         teleprompter=parse_teleprompter_settings(os.environ),
         miniapp=parse_miniapp_settings(os.environ),
+        app_upload=parse_app_upload_settings(os.environ),
     )
 
 
