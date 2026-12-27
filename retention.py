@@ -31,6 +31,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import quote
 
 from aiogram import F, Router
@@ -395,7 +396,7 @@ async def run_broadcast(db: JobDatabase, bot, item: PendingBroadcast, *, sleep=a
 
 
 def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids: set[int],
-                            ai: AiRouter | None = None) -> Router:
+                            ai: AiRouter | None = None, app: Any = None) -> Router:
     """/invite, /notify, the "turn off reminders" button and the admin /broadcast."""
     router = Router()
     me: dict[str, str] = {}
@@ -423,7 +424,8 @@ def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids
         await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup,
                                disable_web_page_preview=True)
 
-    router.send_invite = send_invite  # type: ignore[attr-defined]  # the Mini App's invite button
+    if app is not None:
+        app.send_invite = send_invite  # the Mini App's invite button
 
     @router.message(Command("invite", "referral", "ref"))
     async def cmd_invite(message: Message) -> None:

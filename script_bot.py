@@ -254,6 +254,7 @@ def create_script_router(
     prompter: Teleprompter | None = None,
     ffmpeg_bin: str = "ffmpeg",
     convert_audio: Any = None,  # async (bytes) -> bytes | None: tests replace the FFmpeg step
+    app: Any = None,  # miniapp.MiniApp: topics typed there are written here
 ) -> Router:
     router = Router()
     asking: dict[int, float] = {}  # user id -> monotonic time /script asked for a topic
@@ -441,7 +442,8 @@ def create_script_router(
             return
         await _start(message, topic)
 
-    router.start_topic = start_topic  # type: ignore[attr-defined]
+    if app is not None:
+        app.start_script = start_topic
 
     @router.message(Command("script", "ssenariy", "scenario", "hook", "hooks"))
     async def cmd_script(message: Message, command: CommandObject) -> None:

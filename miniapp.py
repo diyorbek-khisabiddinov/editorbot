@@ -227,6 +227,9 @@ class MiniApp:
         self.db = db
         self.has_ai = has_ai
         self._clock = clock
+        # Set by the routers that own these: script_bot.py and retention.py.
+        self.start_script: Callable[[Message, str], Awaitable[None]] | None = None
+        self.send_invite: Callable[[Any, int, User], Awaitable[None]] | None = None
         self._invoices: dict[tuple[str, int, int], str] = {}
         self._invoice_retry_at = 0.0
         get = fetch or _http_get
@@ -340,17 +343,8 @@ async def answer_with_app(app: MiniApp | None, message: Any, user: Any, lang: st
 
 # --- Router ---------------------------------------------------------------------------------
 
-StartScript = Callable[[Message, str], Awaitable[None]]
-SendInvite = Callable[[Any, int, User], Awaitable[None]]
-
-
-def create_miniapp_router(
-    *,
-    app: MiniApp,
-    start_script: StartScript | None = None,  # script_bot: write a script on this topic
-    send_invite: SendInvite | None = None,  # retention: the /invite message
-    menu: Any = None,  # CommandMenu: follows the bot language
-) -> Router:
+def create_miniapp_router(*, app: MiniApp, menu: Any = None) -> Router:
+    """menu: the CommandMenu, which follows the bot language picked in the app."""
     router = Router()
     db, cfg = app.db, app.cfg
     labels = {t(code, "app.btn") for code in LANGS}
@@ -408,10 +402,10 @@ def create_miniapp_router(
         await _log(user.id, req.action)
         if req.action == "set":
             await _save(message, user, req, lang)
-        elif req.action == "script" and start_script is not None:
+        elif req.action == "script" and app.start_script is not None:
             if req.script_lang:
                 await db.set_script_lang(user.id, None if req.script_lang == AUTO else req.script_lang)
-            await start_script(message, req.topic)
+            await app.start_script(message, req.topic)
         elif req.action == "buy":
             pack = cfg.payments.find(req.videos) if cfg.payments.enabled else None
             if pack is None:  # packs changed since this button was made
@@ -420,8 +414,8 @@ def create_miniapp_router(
             await send_pack_invoice(message.bot, message.chat.id, pack, lang)
             with contextlib.suppress(Exception):
                 await db.log_event(user.id, "pay_invoice", str(pack.videos))
-        elif req.action == "invite" and send_invite is not None:
-            await send_invite(message.bot, message.chat.id, user)
+        elif req.action == "invite" and app.send_invite is not None:
+            await app.send_invite(message.bot, message.chat.id, user)
         else:  # "state": just a new button with today's numbers
             await answer_with_app(app, message, user, lang, t(
                 lang, "app.state", bonus=await db.get_bonus_videos(user.id), paid=await db.get_paid_videos(user.id)))

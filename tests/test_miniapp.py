@@ -316,6 +316,7 @@ class ButtonTests(Base):
 class RouterTests(Base):
     def _go(self, db, data, bot=None, **kw):  # type: ignore[no-untyped-def]
         app = MiniApp(config(**kw.pop("cfg", {})), db, has_ai=True, fetch=live)
+        app.start_script, app.send_invite = kw.pop("start_script", None), kw.pop("send_invite", None)
         msg = message(bot or FakeBot(), data if isinstance(data, str) else json.dumps(data))
         return msg, handler(create_miniapp_router(app=app, **kw).message, "on_app_data")(msg)
 
@@ -431,13 +432,14 @@ class WholeBotTests(Base):
     def test_topic_from_the_app_keeps_the_daily_limit(self) -> None:
         async def body(db) -> None:  # type: ignore[no-untyped-def]
             ai, bot = FakeAI([good_answer(), good_answer()]), ScriptBot()
-            router = create_script_router(db=db, ai=ai, ss=ScriptSettings(per_day=1), admin_ids=set())
-            await router.start_topic(message(bot), "kafe ochish xatolari")
-            await router.start_topic(message(bot), "kafe ochish xatolari")
+            app = MiniApp(config(), db, has_ai=True, fetch=live)
+            create_script_router(db=db, ai=ai, ss=ScriptSettings(per_day=1), admin_ids=set(), app=app)
+            await app.start_script(message(bot), "kafe ochish xatolari")
+            await app.start_script(message(bot), "kafe ochish xatolari")
             self.assertEqual(len(ai.calls), 1)
-            off = create_script_router(db=db, ai=ai, ss=ScriptSettings(per_day=0), admin_ids=set())
+            create_script_router(db=db, ai=ai, ss=ScriptSettings(per_day=0), admin_ids=set(), app=app)
             msg = message(bot)
-            await off.start_topic(msg, "kafe ochish xatolari")
+            await app.start_script(msg, "kafe ochish xatolari")
             self.assertEqual(msg.replies[0][0], t("uz", "scr.off"))
 
         self.with_db(body)

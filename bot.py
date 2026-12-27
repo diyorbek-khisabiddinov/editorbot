@@ -1623,9 +1623,15 @@ async def _run(early_logs: list[str]) -> int:
             admin_ids=settings.admin_ids, worker=worker, request_exit=request_exit, lock=updater.lock,
         )
     )
-    retention_router = create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids, ai=ai)
-    dp.include_router(retention_router)
     app = MiniApp(settings, db, has_ai=ai.has_any)
+    if app.settings.enabled and app.settings.check:
+        app_task = asyncio.ensure_future(app.check.live(wait=0.0))  # so the first /start has the button
+        app_task.add_done_callback(lambda task: task.cancelled() or task.exception())
+    dp.include_router(
+        create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids, ai=ai, app=app)
+    )
+    # Before /script's router: the button's own text must not be taken for a topic.
+    dp.include_router(create_miniapp_router(app=app, menu=menu))
 
     async def reply_with_app(message: Message, user: User, lang: str, text: str) -> None:
         await answer_with_app(app, message, user, lang, text)
@@ -1645,20 +1651,13 @@ async def _run(early_logs: list[str]) -> int:
     # After the main router (commands, videos, subtitle fixes), before links: right after /script
     # the next text or voice message is the topic.
     prompter = Teleprompter(settings.teleprompter)
-    script_router = create_script_router(
-        db=db, ai=ai, ss=settings.scripts, admin_ids=settings.admin_ids, is_unlimited=settings.is_unlimited,
-        subscription=checker, bot_api_url=settings.bot_api_url, bot_api_files_dir=settings.bot_api_files_dir,
-        prompter=prompter, ffmpeg_bin=settings.ffmpeg_bin,
-    )
-    # Before /script's router: the button's own text must not be taken for a topic.
     dp.include_router(
-        create_miniapp_router(app=app, start_script=script_router.start_topic,
-                              send_invite=retention_router.send_invite, menu=menu)
+        create_script_router(
+            db=db, ai=ai, ss=settings.scripts, admin_ids=settings.admin_ids, is_unlimited=settings.is_unlimited,
+            subscription=checker, bot_api_url=settings.bot_api_url, bot_api_files_dir=settings.bot_api_files_dir,
+            prompter=prompter, ffmpeg_bin=settings.ffmpeg_bin, app=app,
+        )
     )
-    dp.include_router(script_router)
-    if app.settings.enabled and app.settings.check:
-        app_task = asyncio.ensure_future(app.check.live(wait=0.0))
-        app_task.add_done_callback(lambda task: task.cancelled() or task.exception())
     if prompter.enabled and prompter.check is not None:
         # Look once now, so the first script after a start already gets the Mini App button.
         prompter_task = asyncio.ensure_future(prompter.check.live(wait=0.0))
