@@ -1025,6 +1025,7 @@ try {
         waiting = setTimeout(m.wake, pauseFor(turn));
       }).then(function () { delete left[k]; live.splice(live.indexOf(x), 1); count(); m.pump(); });
     }
+    m.done = done;
     m.wake = function () { clearTimeout(waiting); waiting = 0; m.pump(); };
     m.pump = function () {
       if (m.off || !m.ready || waiting) return;
@@ -1072,9 +1073,9 @@ try {
   function shipShown() {
     var on = ship && !ship.off && ship.ready && ship.whole && !sendJob && shown && shown.calm && shown.t.id === ship.id;
     if (!on) return;
-    var part = ship.at / ship.size;
-    $("meter").hidden = part >= 1; $("meterIn").style.width = (part * 100).toFixed(1) + "%";
-    takeText(T.done, shown.text + " " + (part >= 1 ? T.aheadDone : say("aheadOn", Math.floor(part * 100) + "%")));
+    var here = ship.done(), part = Math.min(0.99, ship.at / ship.size);  // what left the phone is not there yet
+    $("meter").hidden = here; $("meterIn").style.width = (part * 100).toFixed(1) + "%";
+    takeText(T.done, shown.text + " " + (here ? T.aheadDone : say("aheadOn", Math.floor(part * 100) + "%")));
   }
 
   window.addEventListener("online", function () {
@@ -1106,7 +1107,7 @@ try {
   }
   function progress(job) {
     if (job !== sendJob) return;
-    var part = clamp(job.at / job.size, 0, 1), left = howLong(job.log, job.at, job.size);
+    var part = clamp(job.at / job.size, 0, 0.99), left = howLong(job.log, job.at, job.size);
     $("meter").hidden = false; $("meterIn").style.width = (part * 100).toFixed(1) + "%";
     takeText(T.sending + " " + Math.floor(part * 100) + "%",
       job.note || (left ? say("left", Math.round(job.at / 1048576) + " / " + mb(job.size)) + left + " " : "") + T.keepOpen);
