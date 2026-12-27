@@ -100,6 +100,7 @@ from retention import (
 from updater import EXIT_RESTART, Updater, is_supervised
 from setkey_bot import create_setkey_router
 from script_bot import create_script_router
+from teleprompter import Teleprompter
 from payments import BUY_PREFIX, PaymentSettings, create_payments_router, limit_hint, pack_button_text
 
 logger = logging.getLogger(__name__)
@@ -718,6 +719,8 @@ def create_router(
             text += "\n\n" + t(lang, "bonus.start_left", left=bonus)
         if settings.scripts.enabled and has_ai:
             text += "\n\n" + t(lang, "scr.start_note", n=settings.scripts.per_day)
+        if settings.teleprompter.enabled:
+            text += ("\n" if settings.scripts.enabled and has_ai else "\n\n") + t(lang, "tp.start_note")
         if settings.payments.enabled:
             left = await db.get_paid_videos(user.id)
             text += "\n\n" + (t(lang, "pay.start_left", left=left) if left else t(lang, "pay.start"))
@@ -1630,12 +1633,18 @@ async def _run(early_logs: list[str]) -> int:
     )
     # After the main router (commands, videos, subtitle fixes), before links: right after /script
     # the next text or voice message is the topic.
+    prompter = Teleprompter(settings.teleprompter)
     dp.include_router(
         create_script_router(
             db=db, ai=ai, ss=settings.scripts, admin_ids=settings.admin_ids, is_unlimited=settings.is_unlimited,
             subscription=checker, bot_api_url=settings.bot_api_url, bot_api_files_dir=settings.bot_api_files_dir,
+            prompter=prompter,
         )
     )
+    if prompter.enabled and prompter.check is not None:
+        # Look once now, so the first script after a start already gets the Mini App button.
+        prompter_task = asyncio.ensure_future(prompter.check.live(wait=0.0))
+        prompter_task.add_done_callback(lambda task: task.cancelled() or task.exception())
     if settings.links.enabled:
         # After the main router: commands and videos go there first; a link is never an edit job.
         dp.include_router(create_link_router(db=db, settings=settings, downloader=links))

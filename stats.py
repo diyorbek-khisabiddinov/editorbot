@@ -138,6 +138,8 @@ class StatsReport:
     script_fails: int = 0
     script_limit: int = 0  # times someone hit the daily script limit
     script_sub: int = 0  # asked for a script without the channel subscription
+    prompter_own: int = 0  # /teleprompter with the user's own text
+    prompter_files: int = 0  # teleprompter sent as an .html file (opening the Mini App isn't seen)
     notify_off: int = 0
     blocked: int = 0
 
@@ -230,6 +232,11 @@ async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> S
             r.script_limit += 1
         elif kind == "script_sub":
             r.script_sub += 1
+        elif kind == "teleprompter":
+            if str(detail or "").startswith("own"):
+                r.prompter_own += 1
+            if str(detail or "").endswith("file"):
+                r.prompter_files += 1
     rows = await db.fetch_all(
         "SELECT COUNT(DISTINCT user_id) AS n FROM events WHERE kind = 'script' AND ts >= ?;", (since,)
     )
@@ -439,6 +446,8 @@ def format_report(r: StatsReport, now: float | None = None) -> str:
     if r.scripts or r.script_fails or r.script_limit or r.script_sub:
         lines.append(f"• 📝 Ssenariy: {r.scripts} ta ({r.script_users} kishi, boshqa variant {r.script_again})"
                      f" · xato {r.script_fails} · limitga yetdi {r.script_limit} · obunasiz so'radi {r.script_sub}")
+    if r.prompter_own or r.prompter_files:
+        lines.append(f"• 📜 Teleprompter: o'z matni bilan {r.prompter_own} · fayl qilib {r.prompter_files}")
     lines.append(f"• Eslatmani o'chirgan: {r.notify_off} · botni bloklagan: {r.blocked}")
 
     lines += ["", "⚠️ <b>Xato sabablari</b>"]

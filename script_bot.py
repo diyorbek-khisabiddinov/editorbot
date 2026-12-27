@@ -10,6 +10,10 @@ Free, no video credits: SCRIPTS_PER_DAY scripts per person per day (default 3, e
 version counts; a failed try does not), on the FREE_DAY_UTC_OFFSET clock, for subscribers of
 REQUIRED_CHANNEL only (checked fresh each time, like free videos). Admins and UNLIMITED_USERS
 have no limit. Every script is an event "script" for /stats.
+
+"📜 Teleprompter" under each script opens the words scrolling on the screen (teleprompter.py):
+a Telegram Mini App when its page is live, otherwise the page as an .html file. /teleprompter
+does the same for any text the user sends (free, no limit, no AI).
 """
 
 from __future__ import annotations
@@ -28,18 +32,28 @@ from typing import Any
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandObject
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, User
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    User,
+    WebAppInfo,
+)
 
 from ai_router import AiRouter
 from ai_tasks import Script, write_script
 from db import JobDatabase, local_day_start
 from i18n import guess_lang, norm_lang, t
 from subscription import SubscriptionChecker
+from teleprompter import Teleprompter, make_payload
 
 logger = logging.getLogger(__name__)
 
 PREFIX = "scr:"
 AGAIN, NEW, GO = "a", "n", "g"  # scr:a:<token> another version, scr:n new topic, scr:g:<token> after subscribing
+PROMPT = "p"  # scr:p:<token>:<version> the teleprompter as an .html file
 ASK_TTL_SEC = 15 * 60  # after /script, the next text or voice is the topic for this long
 TOPIC_TTL_SEC = 2 * 86400  # "Another version" works this long (and until a restart)
 MIN_TOPIC_CHARS = 4
@@ -75,6 +89,7 @@ class ScriptJob:
     lang: str
     hooks: list[str] = field(default_factory=list)  # every hook shown so far, so a new version differs
     versions: int = 0
+    scripts: list[Script] = field(default_factory=list)  # every version, for its teleprompter button
     created: float = field(default_factory=time.monotonic)
 
 
@@ -84,7 +99,7 @@ def utc_label(offset: float) -> str:
     return f"UTC{sign}{int(hours)}" + (f":{round(rest * 60):02d}" if rest else "")
 
 
-def render_script(script: Script, lang: str, *, left: int | None = None) -> str:
+def render_script(script: Script, lang: str, *, left: int | None = None, teleprompter: bool = False) -> str:
     """The answer as Telegram HTML. The script and the post text are <pre> blocks (a Copy button)."""
     esc = lambda s: html.escape(s, quote=False)  # noqa: E731
     parts = [t(lang, "scr.title", sec=script.seconds)]
@@ -95,16 +110,28 @@ def render_script(script: Script, lang: str, *, left: int | None = None) -> str:
     if post:
         parts.append(t(lang, "scr.post") + "\n<pre>" + esc(post) + "</pre>")
     parts.append(t(lang, "scr.film"))
+    if teleprompter:
+        parts.append(t(lang, "tp.hint"))
     if left is not None:
         parts.append(t(lang, "scr.left", left=left))
     return "\n\n".join(parts)
 
 
-def result_keyboard(token: str, lang: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
+def result_keyboard(token: str, lang: str, prompter: InlineKeyboardButton | None = None) -> InlineKeyboardMarkup:
+    rows = [[
         InlineKeyboardButton(text=t(lang, "scr.btn_again"), callback_data=f"{PREFIX}{AGAIN}:{token}"),
         InlineKeyboardButton(text=t(lang, "scr.btn_new"), callback_data=f"{PREFIX}{NEW}"),
-    ]])
+    ]]
+    if prompter is not None:
+        rows.append([prompter])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def prompter_button(lang: str, *, url: str | None = None, callback: str | None = None) -> InlineKeyboardButton:
+    """The Mini App button when there is an address, else a button that sends the .html file."""
+    if url:
+        return InlineKeyboardButton(text=t(lang, "tp.btn"), web_app=WebAppInfo(url=url))
+    return InlineKeyboardButton(text=t(lang, "tp.btn"), callback_data=callback)
 
 
 def retry_keyboard(token: str, lang: str) -> InlineKeyboardMarkup:
@@ -137,9 +164,12 @@ def create_script_router(
     bot_api_url: str = "",
     bot_api_files_dir: Path | None = None,
     clock: Any = time.time,
+    prompter: Teleprompter | None = None,
 ) -> Router:
     router = Router()
     asking: dict[int, float] = {}  # user id -> monotonic time /script asked for a topic
+    prompting: dict[int, float] = {}  # user id -> monotonic time /teleprompter asked for a text
+    use_prompter = prompter is not None and prompter.enabled
     jobs: dict[str, ScriptJob] = {}
     busy: set[int] = set()
 
@@ -159,8 +189,9 @@ def create_script_router(
 
     def _prune() -> None:
         now = time.monotonic()
-        for uid in [u for u, at in asking.items() if now - at > ASK_TTL_SEC]:
-            asking.pop(uid, None)
+        for waits in (asking, prompting):
+            for uid in [u for u, at in waits.items() if now - at > ASK_TTL_SEC]:
+                waits.pop(uid, None)
         old = [k for k, j in jobs.items() if now - j.created > TOPIC_TTL_SEC]
         if len(jobs) - len(old) > _MAX_TOPICS:
             old += sorted((k for k in jobs if k not in old), key=lambda k: jobs[k].created)[: len(jobs) - _MAX_TOPICS]
@@ -175,15 +206,43 @@ def create_script_router(
         return at is not None and time.monotonic() - at <= ASK_TTL_SEC
 
     async def _send(bot: Any, chat_id: int, text: str, *, edit: Message | None = None,
-                    markup: InlineKeyboardMarkup | None = None) -> None:
-        """Edit the "Writing..." message in place; send a new one when that is not possible."""
+                    markup: InlineKeyboardMarkup | None = None,
+                    fallback: InlineKeyboardMarkup | None = None) -> None:
+        """Edit the "Writing..." message in place; send a new one when that is not possible.
+        `fallback`: the same buttons without the Mini App one, for when Telegram refuses it."""
         if edit is not None:
             try:
                 await edit.edit_text(text, parse_mode="HTML", reply_markup=markup, disable_web_page_preview=True)
                 return
             except Exception:  # noqa: BLE001 - deleted, too old, or the same text
                 logger.debug("Could not edit the script message; sending a new one.", exc_info=True)
-        await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup, disable_web_page_preview=True)
+        try:
+            await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup, disable_web_page_preview=True)
+        except Exception:
+            if fallback is None:
+                raise
+            logger.warning("Telegram refused the teleprompter button; sending without it.", exc_info=True)
+            await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=fallback,
+                                   disable_web_page_preview=True)
+
+    async def _prompter_buttons(job: ScriptJob, token: str, index: int, lang: str
+                                ) -> tuple[InlineKeyboardButton | None, InlineKeyboardButton | None]:
+        """(button to show, file button to fall back on) for one version of a script."""
+        if not use_prompter:
+            return None, None
+        assert prompter is not None
+        file_btn = prompter_button(lang, callback=f"{PREFIX}{PROMPT}:{token}:{index}")
+        if job.chat_id != job.user_id:  # Mini App buttons work only in a private chat
+            return file_btn, None
+        script = job.scripts[index]
+        try:
+            url = await prompter.url_for(make_payload(script.body, lang, script.hooks))
+        except Exception:  # noqa: BLE001 - the file always works
+            logger.warning("Teleprompter address failed.", exc_info=True)
+            url = None
+        if not url:
+            return file_btn, None
+        return prompter_button(lang, url=url), file_btn
 
     async def _gate(user: User, lang: str, token: str) -> tuple[str, InlineKeyboardMarkup | None] | None:
         """Why this user can't get a script now (text and buttons), or None when they can."""
@@ -245,12 +304,15 @@ def create_script_router(
             logger.info("Script %s for user %s written in %.1fs.", token, user.id, time.monotonic() - started)
             job.versions += 1
             job.hooks += script.hooks
+            job.scripts.append(script)
             left = None
             if not _unlimited(user):
                 used = await db.count_events(user.id, "script", local_day_start(clock(), ss.utc_offset))
                 left = max(0, ss.per_day - used)
-            await _send(bot, job.chat_id, render_script(script, lang, left=left), edit=placeholder,
-                        markup=result_keyboard(token, lang))
+            shown, file_btn = await _prompter_buttons(job, token, len(job.scripts) - 1, lang)
+            await _send(bot, job.chat_id, render_script(script, lang, left=left, teleprompter=shown is not None),
+                        edit=placeholder, markup=result_keyboard(token, lang, shown),
+                        fallback=result_keyboard(token, lang, file_btn) if file_btn is not None else None)
         finally:
             busy.discard(user.id)
 
@@ -259,6 +321,7 @@ def create_script_router(
         assert user is not None
         lang = await _lang(user)
         asking.pop(user.id, None)
+        prompting.pop(user.id, None)
         topic = " ".join(topic.split())
         if len(topic) < MIN_TOPIC_CHARS:
             asking[user.id] = time.monotonic()
@@ -284,6 +347,7 @@ def create_script_router(
             await _start(message, topic)
             return
         _prune()
+        prompting.pop(user.id, None)
         asking[user.id] = time.monotonic()
         await message.answer(t(lang, "scr.ask"), parse_mode="HTML")
 
@@ -371,12 +435,103 @@ def create_script_router(
             await callback.answer(t(lang, "scr.busy"))
             return
         await callback.answer()
+        if action == PROMPT:
+            await _send_file(callback.bot, job.chat_id, user.id, job, parts[3] if len(parts) > 3 else "", lang)
+            return
         if action == AGAIN and message is not None and job.versions:
-            # Keep the shown script; the new version comes as a new message under it.
+            # Keep the shown script (with its own teleprompter button); the new version comes under it.
+            keep = None
+            if job.scripts:
+                shown, _ = await _prompter_buttons(job, token, len(job.scripts) - 1, lang)
+                keep = InlineKeyboardMarkup(inline_keyboard=[[shown]]) if shown is not None else None
             with contextlib.suppress(Exception):
-                await message.edit_reply_markup(reply_markup=None)
+                await message.edit_reply_markup(reply_markup=keep)
             await _write(callback.bot, user, token)
             return
         await _write(callback.bot, user, token, edit=message)
+
+    # --- Teleprompter as a file, and /teleprompter for the user's own text ------------------
+
+    async def _send_html(bot: Any, chat_id: int, user_id: int, data: dict, lang: str, how: str) -> None:
+        assert prompter is not None
+        page = prompter.html(data)
+        if page is None:
+            await bot.send_message(chat_id, t(lang, "tp.no_page"))
+            return
+        await bot.send_document(chat_id, BufferedInputFile(page, filename="teleprompter.html"),
+                                caption=t(lang, "tp.file"))
+        await _log(user_id, "teleprompter", how)
+
+    async def _send_file(bot: Any, chat_id: int, user_id: int, job: ScriptJob, raw_index: str, lang: str) -> None:
+        if not use_prompter:
+            return
+        try:
+            script = job.scripts[int(raw_index)]
+        except (ValueError, IndexError):
+            script = job.scripts[-1] if job.scripts else None
+        if script is None:
+            return
+        await _send_html(bot, chat_id, user_id, make_payload(script.body, lang, script.hooks), lang, "file")
+
+    async def _prompt_text(message: Message, text: str) -> None:
+        user = message.from_user
+        assert user is not None
+        lang = await _lang(user)
+        prompting.pop(user.id, None)
+        asking.pop(user.id, None)
+        text = text.strip()
+        if len(text) < MIN_TOPIC_CHARS:
+            prompting[user.id] = time.monotonic()
+            await message.answer(t(lang, "tp.ask"), parse_mode="HTML")
+            return
+        assert prompter is not None
+        data = make_payload(text, lang)
+        url = None
+        if message.chat.type == "private":
+            try:
+                url = await prompter.url_for(data)
+            except Exception:  # noqa: BLE001 - the file always works
+                logger.warning("Teleprompter address failed.", exc_info=True)
+        if url:
+            markup = InlineKeyboardMarkup(inline_keyboard=[[prompter_button(lang, url=url)]])
+            try:
+                await message.answer(t(lang, "tp.ready"), parse_mode="HTML", reply_markup=markup)
+                await _log(user.id, "teleprompter", "own")
+                return
+            except Exception:  # noqa: BLE001 - Telegram refused the button: the file instead
+                logger.warning("Telegram refused the teleprompter button; sending the file.", exc_info=True)
+        await _send_html(message.bot, message.chat.id, user.id, data, lang, "own_file")
+
+    def _waiting_text(message: Message) -> bool:
+        user = message.from_user
+        if user is None or message.chat.type != "private":
+            return False
+        at = prompting.get(user.id)
+        return at is not None and time.monotonic() - at <= ASK_TTL_SEC
+
+    @router.message(Command("teleprompter", "prompter", "suflyor", "suflor"))
+    async def cmd_teleprompter(message: Message, command: CommandObject) -> None:
+        user = message.from_user
+        if user is None or user.is_bot:
+            return
+        lang = await _lang(user)
+        if not use_prompter:
+            await message.answer(t(lang, "tp.off"))
+            return
+        text = (command.args or "").strip()
+        reply = getattr(message, "reply_to_message", None)
+        if not text and reply is not None:
+            text = (getattr(reply, "text", None) or getattr(reply, "caption", None) or "").strip()
+        if text:
+            await _prompt_text(message, text)
+            return
+        _prune()
+        asking.pop(user.id, None)
+        prompting[user.id] = time.monotonic()
+        await message.answer(t(lang, "tp.ask"), parse_mode="HTML")
+
+    @router.message(_waiting_text, F.text, ~F.text.startswith("/"))
+    async def prompter_text(message: Message) -> None:
+        await _prompt_text(message, message.text or "")
 
     return router

@@ -1435,6 +1435,77 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Бұл батырма ескірген. /script басып, тақырыпты қайта жіберіңіз.",
         "This button has expired. Tap /script and send the topic again.",
     ),
+    # --- Teleprompter (teleprompter.py, script_bot.py) ------------------------
+    "cmd.teleprompter": (
+        "Matnni ekranda aylantirib o'qish",
+        "Телесуфлёр: текст на экране",
+        "Телесуфлёр: мәтін экранда",
+        "Teleprompter: scroll your text",
+    ),
+    "tp.start_note": (
+        "📜 /teleprompter — matningiz ekranda aylanib turadi, kameraga qarab o'qiysiz.",
+        "📜 /teleprompter — ваш текст прокручивается на экране, вы читаете, глядя в камеру.",
+        "📜 /teleprompter — мәтініңіз экранда жылжиды, камераға қарап оқисыз.",
+        "📜 /teleprompter — your text scrolls on the screen while you read to the camera.",
+    ),
+    "tp.btn": ("📜 Teleprompter", "📜 Суфлёр", "📜 Суфлёр", "📜 Teleprompter"),
+    "tp.hint": (
+        "📜 <b>Teleprompter</b> tugmasini bosing: matn ekranda o'zi aylanib turadi, siz kameraga qarab "
+        "o'qiysiz. Tezlik va harf o'lchamini o'zingiz tanlaysiz.",
+        "📜 Нажмите <b>Суфлёр</b>: текст сам прокручивается на экране, а вы читаете, глядя в камеру. "
+        "Скорость и размер шрифта настраиваются.",
+        "📜 <b>Суфлёр</b> батырмасын басыңыз: мәтін экранда өзі жылжиды, сіз камераға қарап оқисыз. "
+        "Жылдамдық пен әріп өлшемін өзіңіз таңдайсыз.",
+        "📜 Tap <b>Teleprompter</b>: the words scroll on the screen while you look at the camera and read. "
+        "You set the speed and the text size.",
+    ),
+    "tp.file": (
+        "📜 Teleprompter. Faylni oching va brauzerni tanlang (Chrome yoki Safari): matn ekranda aylanib "
+        "turadi, kamerani yoqib video ham yozsa bo'ladi. Tayyor videoni menga yuboring.",
+        "📜 Суфлёр. Откройте файл в браузере (Chrome или Safari): текст прокручивается на экране, можно "
+        "включить камеру и записать видео. Готовое видео пришлите мне.",
+        "📜 Суфлёр. Файлды браузерде ашыңыз (Chrome не Safari): мәтін экранда жылжиды, камераны қосып "
+        "бейне де жазуға болады. Дайын бейнені маған жіберіңіз.",
+        "📜 Teleprompter. Open the file in a browser (Chrome or Safari): the words scroll on the screen, "
+        "and you can turn on the camera and record. Send me the finished video.",
+    ),
+    "tp.ask": (
+        "📜 <b>Teleprompterda o'qiladigan matnni yuboring.</b>\n\n"
+        "Matn ekranda o'zi aylanib turadi, siz kameraga qarab o'qiysiz. Matn yo'qmi? /script mavzudan "
+        "yozib beradi.",
+        "📜 <b>Пришлите текст для суфлёра.</b>\n\n"
+        "Он будет сам прокручиваться на экране, а вы читаете, глядя в камеру. Нет текста? /script напишет "
+        "его по теме.",
+        "📜 <b>Суфлёрде оқылатын мәтінді жіберіңіз.</b>\n\n"
+        "Мәтін экранда өзі жылжиды, сіз камераға қарап оқисыз. Мәтін жоқ па? /script тақырыптан жазып "
+        "береді.",
+        "📜 <b>Send the text for the teleprompter.</b>\n\n"
+        "It scrolls on the screen by itself while you read to the camera. No text yet? /script writes "
+        "one from a topic.",
+    ),
+    "tp.ready": (
+        "📜 <b>Teleprompter tayyor.</b> Tugmani bosing: matn ekranda aylanadi, tezlik va harf o'lchamini "
+        "o'zgartirsa bo'ladi. Videoni yozib, menga yuboring: pauza va takrorlarni kesib, subtitr qo'yaman.",
+        "📜 <b>Суфлёр готов.</b> Нажмите кнопку: текст прокручивается, скорость и размер шрифта можно "
+        "менять. Запишите видео и пришлите мне: вырежу паузы и повторы, добавлю субтитры.",
+        "📜 <b>Суфлёр дайын.</b> Батырманы басыңыз: мәтін жылжиды, жылдамдық пен әріп өлшемін өзгертуге "
+        "болады. Бейнені жазып, маған жіберіңіз: үзіліс пен қайталауды кесіп, субтитр қоямын.",
+        "📜 <b>Your teleprompter is ready.</b> Tap the button: the text scrolls, and you can change the "
+        "speed and text size. Record the video and send it to me: I'll cut pauses and repeats and add "
+        "subtitles.",
+    ),
+    "tp.off": (
+        "Teleprompter hozircha o'chirilgan.",
+        "Суфлёр сейчас отключён.",
+        "Суфлёр әзірге өшірулі.",
+        "The teleprompter is turned off for now.",
+    ),
+    "tp.no_page": (
+        "⚠️ Teleprompter sahifasi topilmadi. Admin /update qilsin.",
+        "⚠️ Страница суфлёра не найдена. Админу нужно сделать /update.",
+        "⚠️ Суфлёр беті табылмады. Әкімші /update жасасын.",
+        "⚠️ The teleprompter page is missing. The admin needs to run /update.",
+    ),
 }
 
 for _key, _font in FONT_CHOICES.items():

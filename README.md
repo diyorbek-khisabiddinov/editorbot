@@ -228,6 +228,8 @@ editorbot/
 ├── db.py             # Async SQLite queue, rate-limiting, usage events, crash recovery
 ├── retention.py      # reminders, /invite, /notify, /broadcast
 ├── script_bot.py     # /script: Reels script + 3 hooks from a topic (text or voice)
+├── teleprompter.py   # Teleprompter: Mini App address with the text, page check, .html file
+├── docs/teleprompter/ # The teleprompter page (GitHub Pages serves docs/)
 ├── stats.py          # /stats, /fails, /users and /invites text for admins
 ├── admins.py         # ADMIN_IDS + ADMIN_USERNAMES (pinned to the first account)
 ├── menu.py           # "/" command menu in each user's /language choice; admin commands for admins
@@ -417,6 +419,26 @@ yoki keyingi xabarda matn yoki ovozli xabar qilib yuborsa bo'ladi.
 - Model: `AI_SCRIPT` zanjiri (standart Gemini Flash, keyin Flash-Lite, GPT-OSS 120B...). Bitta ssenariy
   taxminan 1 500 token. Model yaroqsiz javob bersa, bir marta qayta so'raladi.
 - `/stats`: ssenariylar soni, necha kishi, boshqa variant, xatolar, limitga yetganlar, obunasiz so'raganlar.
+
+## Teleprompter (/teleprompter)
+
+Har ssenariy ostida «📜 Teleprompter» tugmasi bor: matn telefon ekranida o'zi aylanib turadi, odam
+kameraga qarab o'qiydi. `/teleprompter` (yoki `/prompter`) xuddi shuni istalgan matn bilan qiladi:
+matnni buyruq bilan birga, keyingi xabarda yoki biror xabarga javob qilib yuborsa bo'ladi. Bepul,
+AI ishlatilmaydi, limit yo'q.
+
+- Sahifa: `docs/teleprompter/index.html`, Telegram Mini App bo'lib ochiladi. Boshlash/pauza (3-2-1 bilan),
+  tezlik (so'z/daqiqa), harf o'lchami, oyna (ko'zgu) rejimi, old kamera, 3 ta hookdan birini tanlash,
+  matnni o'zgartirish, qolgan vaqt. Brauzerda ochilganda video ham yozadi va saqlaydi/ulashadi
+  (Telegram ichida yozilgan videoni saqlab bo'lmaydi, shuning uchun «⏺» brauzerda ochadi).
+- Matn havolaning `#tp=` qismida boradi (siqilgan), serverga yuborilmaydi.
+- **Bir marta yoqish kerak:** GitHub'da repo → Settings → Pages → Source: «Deploy from a branch»,
+  Branch: `main`, papka `/docs` → Save. Sahifa `https://diyorbek-khisabiddinov.github.io/editorbot/teleprompter/`
+  da ochiladi. BotFather'da hech narsa sozlash shart emas.
+- Bot sahifa ishlayotganini o'zi tekshiradi (30 daqiqada bir). Sahifa hali yo'q bo'lsa, guruhda yoki
+  matn juda uzun bo'lsa, tugma sahifani `.html` fayl qilib yuboradi (Chrome/Safari'da ochiladi).
+- `.env`: `TELEPROMPTER=0` o'chiradi, `TELEPROMPTER_URL=https://...` boshqa manzildagi nusxani ishlatadi.
+- `/stats`: o'z matni bilan ochilgan va fayl qilib yuborilgan teleprompterlar soni.
 
 ## Required channel subscription
 
