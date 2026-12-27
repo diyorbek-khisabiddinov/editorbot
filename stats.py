@@ -139,6 +139,7 @@ class StatsReport:
     script_limit: int = 0  # times someone hit the daily script limit
     script_sub: int = 0  # asked for a script without the channel subscription
     script_voice: int = 0  # topics sent as voice messages and understood
+    app_uses: Counter = field(default_factory=Counter)  # what people sent from the Mini App
     prompter_own: int = 0  # /teleprompter with the user's own text
     prompter_files: int = 0  # teleprompter sent as an .html file (opening the Mini App isn't seen)
     notify_off: int = 0
@@ -235,6 +236,8 @@ async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> S
             r.script_sub += 1
         elif kind == "script_voice":
             r.script_voice += 1
+        elif kind == "app":
+            r.app_uses[detail or "?"] += 1
         elif kind == "teleprompter":
             if str(detail or "").startswith("own"):
                 r.prompter_own += 1
@@ -450,6 +453,9 @@ def format_report(r: StatsReport, now: float | None = None) -> str:
         lines.append(f"• 📝 Ssenariy: {r.scripts} ta ({r.script_users} kishi, boshqa variant {r.script_again})"
                      f" · ovozdan {r.script_voice} · xato {r.script_fails} · limitga yetdi {r.script_limit}"
                      f" · obunasiz so'radi {r.script_sub}")
+    if r.app_uses:
+        lines.append(f"• 📱 Mini App: sozlama {r.app_uses['set']} · ssenariy {r.app_uses['script']}"
+                     f" · paket {r.app_uses['buy']} · yangilash {r.app_uses['state']}")
     if r.prompter_own or r.prompter_files:
         lines.append(f"• 📜 Teleprompter: o'z matni bilan {r.prompter_own} · fayl qilib {r.prompter_files}")
     lines.append(f"• Eslatmani o'chirgan: {r.notify_off} · botni bloklagan: {r.blocked}")

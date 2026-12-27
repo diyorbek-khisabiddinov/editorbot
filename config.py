@@ -19,6 +19,7 @@ from payments import PaymentSettings, parse_payment_settings
 from retention import RetentionSettings, parse_retention_settings
 from script_bot import ScriptSettings, parse_script_settings
 from teleprompter import TeleprompterSettings, parse_teleprompter_settings
+from miniapp import MiniAppSettings, parse_miniapp_settings
 
 try:
     from dotenv import load_dotenv
@@ -175,6 +176,8 @@ class Settings:
     scripts: ScriptSettings = field(default_factory=ScriptSettings)
     # Teleprompter (Mini App page on GitHub Pages, or an .html file): TELEPROMPTER, TELEPROMPTER_URL.
     teleprompter: TeleprompterSettings = field(default_factory=TeleprompterSettings)
+    # The bot's Mini App (docs/app on GitHub Pages): MINI_APP, MINI_APP_URL, MINI_APP_CHECK.
+    miniapp: MiniAppSettings = field(default_factory=MiniAppSettings)
 
     def is_unlimited(self, user_id: int, username: str | None) -> bool:
         """True for users exempt from link download limits (matched by username or numeric ID)."""
@@ -460,6 +463,7 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         free_day_utc_offset=_utc_offset(os.getenv("FREE_DAY_UTC_OFFSET"), 5.0),
         scripts=parse_script_settings(os.environ, _utc_offset(os.getenv("FREE_DAY_UTC_OFFSET"), 5.0)),
         teleprompter=parse_teleprompter_settings(os.environ),
+        miniapp=parse_miniapp_settings(os.environ),
     )
 
 

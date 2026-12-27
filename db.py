@@ -596,6 +596,17 @@ class JobDatabase:
             total_queued=total_queued,
         )
 
+    async def count_free_videos(self, user_id: int, since: float) -> int:
+        """Free videos used since `since` (00:00 today), counted like check_enqueue_allowed does."""
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT COUNT(*) AS n FROM jobs WHERE user_id = ? AND created_at >= ? AND status != 'failed' "
+            "AND paid = 0 AND bonus = 0 AND style != 'preview';",
+            (user_id, since),
+        ) as cur:
+            row = await cur.fetchone()
+        return int(row["n"]) if row else 0
+
     async def enqueue_job(
         self,
         *,

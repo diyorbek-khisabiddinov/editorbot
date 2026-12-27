@@ -254,6 +254,7 @@ def create_script_router(
     prompter: Teleprompter | None = None,
     ffmpeg_bin: str = "ffmpeg",
     convert_audio: Any = None,  # async (bytes) -> bytes | None: tests replace the FFmpeg step
+    app: Any = None,  # miniapp.MiniApp: topics typed there are written here
 ) -> Router:
     router = Router()
     asking: dict[int, float] = {}  # user id -> monotonic time /script asked for a topic
@@ -430,6 +431,19 @@ def create_script_router(
         jobs[token] = ScriptJob(user_id=user.id, chat_id=message.chat.id, topic=topic, lang=spoken or lang,
                                 target=target if target in LANGS else None, heard=heard)
         await _write(message.bot, user, token, note=note)
+
+    async def start_topic(message: Message, topic: str) -> None:
+        """A topic typed in the Mini App (miniapp.py): the same checks and limits as /script."""
+        user = message.from_user
+        if user is None or user.is_bot:
+            return
+        if not ss.enabled:
+            await message.answer(t(await _lang(user), "scr.off"))
+            return
+        await _start(message, topic)
+
+    if app is not None:
+        app.start_script = start_topic
 
     @router.message(Command("script", "ssenariy", "scenario", "hook", "hooks"))
     async def cmd_script(message: Message, command: CommandObject) -> None:

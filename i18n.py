@@ -1468,6 +1468,53 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Телесуфлёр: мәтін экранда",
         "Teleprompter: scroll your text",
     ),
+    # --- Mini App (miniapp.py); the page's own texts are in docs/app/index.html ---
+    "cmd.app": ("Ilovani ochish", "Открыть приложение", "Қосымшаны ашу", "Open the app"),
+    "app.btn": ("📱 Ilova", "📱 Приложение", "📱 Қосымша", "📱 App"),
+    "app.field": ("Video yoki link yuboring", "Отправьте видео или ссылку", "Бейне не сілтеме жіберіңіз",
+                  "Send a video or a link"),
+    "app.open": (
+        "📱 Ilova pastdagi «📱 Ilova» tugmasida: uslub, sozlama, ssenariy va balans.",
+        "📱 Приложение открывается кнопкой «📱 Приложение» внизу: стиль, настройки, сценарий и баланс.",
+        "📱 Қосымша төмендегі «📱 Қосымша» батырмасымен ашылады: стиль, баптау, сценарий және баланс.",
+        "📱 Open the app with the “📱 App” button below: styles, settings, scripts and balance.",
+    ),
+    "app.state": (
+        "🔄 Yangilandi. Bonus: {bonus} ta video, sotib olingan: {paid} ta video.\nIlovani pastdagi tugmadan qayta oching.",
+        "🔄 Обновлено. Бонусных видео: {bonus}, купленных: {paid}.\nОткройте приложение снова кнопкой внизу.",
+        "🔄 Жаңартылды. Бонус бейне: {bonus}, сатып алынған бейне: {paid}.\nҚосымшаны төмендегі батырмадан қайта ашыңыз.",
+        "🔄 Updated. Bonus videos: {bonus}, bought videos: {paid}.\nOpen the app again with the button below.",
+    ),
+    "app.next": (
+        "Endi videoni shu chatga yuboring.",
+        "Теперь отправьте видео в этот чат.",
+        "Енді бейнені осы чатқа жіберіңіз.",
+        "Now send your video to this chat.",
+    ),
+    "app.bad": (
+        "Ilovadan kelgan so'rovni tushunmadim. Ilovani qayta ochib, yana urinib ko'ring.",
+        "Не удалось прочитать запрос из приложения. Откройте его снова и повторите.",
+        "Қосымшадан келген сұрауды түсінбедім. Қосымшаны қайта ашып, тағы көріңіз.",
+        "I couldn't read that request from the app. Open the app again and retry.",
+    ),
+    "app.private": (
+        "Ilova faqat bot bilan shaxsiy chatda ochiladi.",
+        "Приложение открывается только в личном чате с ботом.",
+        "Қосымша тек ботпен жеке чатта ашылады.",
+        "The app opens only in a private chat with the bot.",
+    ),
+    "app.off": (
+        "Ilova hozir ochilmayapti. Hammasi buyruqlar bilan ham ishlaydi: /settings, /script, /buy, /invite.",
+        "Приложение сейчас недоступно. Всё работает и командами: /settings, /script, /buy, /invite.",
+        "Қосымша қазір ашылмай тұр. Бәрі командалармен де жұмыс істейді: /settings, /script, /buy, /invite.",
+        "The app isn't available right now. Everything also works with commands: /settings, /script, /buy, /invite.",
+    ),
+    "app.admin_pages": (
+        "Admin uchun: {url} ochilmayapti. GitHub'da repo → Settings → Pages → «Deploy from a branch», main, /docs → Save.",
+        "Для админа: {url} не открывается. GitHub: repo → Settings → Pages → «Deploy from a branch», main, /docs → Save.",
+        "Админ үшін: {url} ашылмайды. GitHub: repo → Settings → Pages → «Deploy from a branch», main, /docs → Save.",
+        "For the admin: {url} doesn't open. GitHub: repo → Settings → Pages → “Deploy from a branch”, main, /docs → Save.",
+    ),
     "tp.start_note": (
         "📜 /teleprompter — matningiz ekranda aylanib turadi, kameraga qarab o'qiysiz.",
         "📜 /teleprompter — ваш текст прокручивается на экране, вы читаете, глядя в камеру.",

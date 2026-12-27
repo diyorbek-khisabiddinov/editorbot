@@ -46,8 +46,9 @@ from i18n import (
     summary,
     t,
 )
-from admins import AdminRegistry, normalize_username
+from admins import AdminRegistry, has_unlimited_edits
 from menu import ADMIN_COMMANDS, CommandMenu, menu_commands
+from miniapp import MiniApp, answer_with_app, create_miniapp_router
 from ai_router import AiRouter
 from net_tls import setup_tls
 import bot_api_server
@@ -543,6 +544,7 @@ def create_router(
     ai: AiRouter | None = None,
     menu: CommandMenu | None = None,
     subscription: SubscriptionChecker | None = None,
+    app: MiniApp | None = None,
 ) -> Router:
     """Create the main aiogram Router with command, video, and callback handlers.
 
@@ -570,12 +572,7 @@ def create_router(
         return EditOptions.from_json(raw) if raw else get_preset("auto").options
 
     async def _unlimited_edits(user: User) -> bool:
-        # Use the existing account binding if the Telegram username has changed hands.
-        matches_name = normalize_username(getattr(user, "username", None)) == "khissab"
-        if not matches_name and user.id not in settings.admin_ids:
-            return False
-        owner = (await db.get_pinned_admins()).get("khissab")
-        return user.id == owner if owner is not None else matches_name
+        return await has_unlimited_edits(db, settings.admin_ids, user)
 
     async def _subscribed(user: User) -> bool:
         """In REQUIRED_CHANNEL right now (no cache: someone who left gets no more free videos).
@@ -752,7 +749,7 @@ def create_router(
             await _ask_language(message)
             return
         lang = await _lang(message.from_user)
-        await message.answer(await _welcome(message.from_user, lang), parse_mode="HTML")
+        await answer_with_app(app, message, message.from_user, lang, await _welcome(message.from_user, lang))
 
     @router.message(Command("language", "lang"))
     async def cmd_language(message: Message) -> None:
@@ -774,7 +771,7 @@ def create_router(
             with contextlib.suppress(Exception):
                 await callback.message.edit_text(t(code, "lang.saved"))  # type: ignore[union-attr]
             welcome = await _welcome(callback.from_user, code)
-            await callback.message.answer(welcome, parse_mode="HTML")  # type: ignore[union-attr]
+            await answer_with_app(app, callback.message, callback.from_user, code, welcome)
 
     @router.message(Command("settings"))
     async def cmd_settings(message: Message) -> None:
@@ -1158,10 +1155,17 @@ def create_router(
         if item.file_id is None:
             pending.pop(token, None)
             await callback.answer(t(lang, "saved"))
+            text = f"{t(lang, 'saved')}\n\n{settings_block(item.options, lang, has_ai=has_ai)}"
+            private = getattr(callback.message.chat, "type", None) == "private"
+            if app is not None and private and await app.available():
+                # An edited message can't bring a new Mini App button, and the old one shows the
+                # settings from before: the panel makes way for a new message.
+                with contextlib.suppress(Exception):
+                    await answer_with_app(app, callback.message, callback.from_user, lang, text)
+                    await callback.message.delete()  # type: ignore[union-attr]
+                return
             with contextlib.suppress(Exception):
-                await callback.message.edit_text(  # type: ignore[union-attr]
-                    f"{t(lang, 'saved')}\n\n{settings_block(item.options, lang, has_ai=has_ai)}", parse_mode="HTML"
-                )
+                await callback.message.edit_text(text, parse_mode="HTML")  # type: ignore[union-attr]
             return
 
         await _queue_panel(callback, item, token=token)
@@ -1619,16 +1623,29 @@ async def _run(early_logs: list[str]) -> int:
             admin_ids=settings.admin_ids, worker=worker, request_exit=request_exit, lock=updater.lock,
         )
     )
+    app = MiniApp(settings, db, has_ai=ai.has_any)
+    if app.settings.enabled and app.settings.check:
+        app_task = asyncio.ensure_future(app.check.live(wait=0.0))  # so the first /start has the button
+        app_task.add_done_callback(lambda task: task.cancelled() or task.exception())
     dp.include_router(
-        create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids, ai=ai)
+        create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids, ai=ai, app=app)
     )
+    # Before /script's router: the button's own text must not be taken for a topic.
+    dp.include_router(create_miniapp_router(app=app, menu=menu))
+
+    async def reply_with_app(message: Message, user: User, lang: str, text: str) -> None:
+        await answer_with_app(app, message, user, lang, text)
+
     # Before the main router, so a finished payment is never taken for an ordinary message.
-    dp.include_router(create_payments_router(db=db, ps=settings.payments, admin_ids=settings.admin_ids))
+    dp.include_router(
+        create_payments_router(db=db, ps=settings.payments, admin_ids=settings.admin_ids, reply=reply_with_app)
+    )
     sync = DashboardSync(db, settings.admin_ids, lambda: worker.busy or worker.paused)
     dp.include_router(dashboard_router(db, settings.admin_ids, sync))
     dp.include_router(
         create_router(
             db=db, settings=settings, pending=pending, has_ai=ai.has_any, ai=ai, menu=menu, subscription=checker,
+            app=app,
         )
     )
     # After the main router (commands, videos, subtitle fixes), before links: right after /script
@@ -1641,7 +1658,7 @@ async def _run(early_logs: list[str]) -> int:
         create_script_router(
             db=db, ai=ai, ss=settings.scripts, admin_ids=settings.admin_ids, is_unlimited=settings.is_unlimited,
             subscription=checker, bot_api_url=settings.bot_api_url, bot_api_files_dir=settings.bot_api_files_dir,
-            prompter=prompter, ffmpeg_bin=settings.ffmpeg_bin,
+            prompter=prompter, ffmpeg_bin=settings.ffmpeg_bin, app=app,
         )
     )
     if prompter.enabled and prompter.check is not None:
