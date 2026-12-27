@@ -1061,21 +1061,45 @@ def create_router(
             else:  # refused by a limit: the button may be pressed again
                 app_video_busy.discard(token)
 
-    async def start_waiting(bot: Bot, user: User, token: str) -> bool:
+    def _app_reply(bot: Bot, user: User, lang: str, said: list[str]):  # type: ignore[no-untyped-def]
+        """For a press inside the app: why not is shown there (`said`), not written to the chat.
+        A video that goes into the queue has its message in the chat, as always."""
+        async def reply(text: str, **kw):  # type: ignore[no-untyped-def]
+            if text != t(lang, "queuing"):
+                said.append(text)
+                return None
+            sent = await bot.send_message(user.id, text, **kw)
+
+            async def edit_text(text: str, **kw):  # type: ignore[no-untyped-def]
+                said.append(text)
+                return await sent.edit_text(text, **kw)
+
+            return SimpleNamespace(message_id=sent.message_id, edit_text=edit_text)
+
+        return reply
+
+    async def start_waiting(bot: Bot, user: User, token: str) -> str | None:
+        """None: it is in the queue. Otherwise why not ("" = nothing to say)."""
         found = app.waiting.get(token) if app is not None else None
         if found is None or found[0] != user.id:
-            return False
-        return await _start_app_video(user, token, found[1], partial(bot.send_message, user.id))
+            return ""
+        said: list[str] = []
+        if await _start_app_video(user, token, found[1], _app_reply(bot, user, await _lang(user), said)):
+            return None
+        return said[-1] if said else ""
 
-    async def edit_again(bot: Bot, user: User, job_id: int) -> bool:
-        """The app's "edit again": the same upload in the style that is saved now."""
+    async def edit_again(bot: Bot, user: User, job_id: int) -> str | None:
+        """The app's "edit again": the same upload in the style that is saved now. Answers like start_waiting."""
         job = await db.get_job_for_user(job_id, user.id)
         if job is None:
-            return False
+            return ""
+        said: list[str] = []
         await _log(user.id, "reedit")
         await _log(user.id, "video_in", "reedit")
-        return await _offer_edit(user=user, chat_id=user.id, media=media_of(job), media_kind=job["media_kind"] or "video",
-                                 caption=None, reply=partial(bot.send_message, user.id), direct=True)
+        if await _offer_edit(user=user, chat_id=user.id, media=media_of(job), media_kind=job["media_kind"] or "video",
+                             caption=None, reply=_app_reply(bot, user, await _lang(user), said), direct=True):
+            return None
+        return said[-1] if said else ""
 
     if app is not None:
         app.receive_video, app.start_waiting = receive_app_video, start_waiting
@@ -1744,7 +1768,8 @@ async def _run(early_logs: list[str]) -> int:
         return await app.receive_video(bot, user_id, path, seconds)
 
     camera = AppCamera(settings, data_dir=settings.db_path.parent, on_video=app_video)
-    camera.live(LiveApi(app=app, bot=bot, secret=settings.bot_token, menu=menu, progress=lambda: worker.progress))
+    camera.live(LiveApi(app=app, bot=bot, secret=settings.bot_token, menu=menu, progress=lambda: worker.progress,
+                        reasons=lambda: worker.reasons))
 
     async def menu_button(address: str) -> None:
         """The button left of the text field opens the app, always with the address of this moment.

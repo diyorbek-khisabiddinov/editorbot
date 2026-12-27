@@ -289,8 +289,9 @@ const FRESH = 600; // seconds: numbers older than this are shown as old
 
 const L = {
 uz: {
-  saved2: "Saqlandi", offline: "Bot bilan aloqa yo'q. Bot ishlayotgan kompyuter o'chiq bo'lishi mumkin.", retry: "Qayta ulanish", myVideos: "Videolarim", allV: "Hammasi: {n} ta", jWait: "Navbatda, o'rni: {n}", jDone: "Tayyor", jFail: "Montaj bo'lmadi, sababi chatda", jNeed: "Boshlash uchun video krediti kerak", videoOf: "{n} soniyalik video",
-  saveV: "Telefonga saqlash", againV: "Hozirgi uslubda qayta montaj", againOk: "Navbatga qo'yildi", cancelQ: "Navbatdan olish", startV: "Montajni boshlash", toPacks: "Paketlarni ko'rish", stillNo: "Hozircha boshlab bo'lmadi. Sababi chatda yozilgan.", gone: "Bu video ilovada 24 soat turadi, keyin faqat chatda qoladi.",
+  saved2: "Saqlandi", offline: "Bot bilan aloqa yo'q. Bot ishlayotgan kompyuter o'chiq bo'lishi mumkin. Yoniq bo'lsa, ilovani yopib, qayta oching.", retry: "Qayta ulanish", noLink: "Bot bilan aloqa yo'q", linkOff: "Ilova botga hali to'g'ridan to'g'ri ulanmagan, shuning uchun bu ish ilova ichida bajarilmaydi.", linkAd: "Buni siz yoqasiz: botga /camera yozing, shartlarni o'qib rozi bo'ling, keyin ilovani qayta oching.", chatB: "Chat orqali yuborish", chatV: "Videoni chatga yuborish", chatS: "Bunda ilova yopiladi, javob chatga keladi.", failQ: "Sababi saqlanmagan. Videoni yana bir marta yuborib ko'ring.", subOk: "Obuna bo'ldim, davom etish", toFriend: "Do'stga yuborish", copyL: "Havolani nusxalash", oldTg: "Saqlash uchun Telegram'ni yangilang.",
+  myVideos: "Videolarim", allV: "Hammasi: {n} ta", jWait: "Navbatda, o'rni: {n}", jDone: "Tayyor", jFail: "Montaj bo'lmadi", jNeed: "Boshlash uchun video krediti kerak", videoOf: "{n} soniyalik video",
+  saveV: "Telefonga saqlash", againV: "Hozirgi uslubda qayta montaj", againOk: "Navbatga qo'yildi", cancelQ: "Navbatdan olish", startV: "Montajni boshlash", toPacks: "Paketlarni ko'rish", stillNo: "Hozircha boshlab bo'lmadi.", gone: "Bu video ilovada 24 soat turadi, keyin faqat chatda qoladi.",
   writing: "Ssenariy yozilyapti…", hooksT: "Boshlanishi, birini tanlang", bodyT: "Matn, {n} soniya", postT: "Post matni", copy: "Nusxa olish", copied: "Nusxa olindi", filmIt: "Suflyor bilan olish", another: "Boshqa variant", newTopic: "Yangi mavzu", inLang: "Boshqa tilda", leftN: "Bugun yana {n} ta ssenariy", join: "Kanalga o'tish", subT: "Ssenariy yozish {ch} kanaliga obuna bo'lganlarga bepul. Obuna bo'lib, shu yerga qayting.", failT: "Hozir ssenariy yozib bo'lmadi, AI xizmatlari band. Bir daqiqadan keyin qayta urinib ko'ring, bu limitdan ketmadi.",
   home: "Bosh", style: "Uslub", script: "Ssenariy", set: "Sozlama", bal: "Balans", change: "Almashtirish",
   send: "Video yuborish", videos: "{n} ta video", endless: "Cheksiz", scTile: "Ssenariy yozdirish", scTileSub: "3 ta hook va matn",
@@ -309,8 +310,9 @@ uz: {
   onlyTg: "Bu sahifa Telegram'da, botdagi tugma orqali ochiladi.", tgSoon: "Telegram ulanmoqda, yana bir soniya.", tgLost: "Internet sust, Telegram ulanmadi. Ilovani yopib, qayta oching.", noSample: "Namuna yuklanmadi. Internetni tekshiring.", sendBad: "Botga yuborib bo'lmadi. Ilovani botdagi tugmadan qayta oching."
 },
 ru: {
-  saved2: "Сохранено", offline: "Нет связи с ботом. Возможно, компьютер с ботом выключен.", retry: "Подключиться снова", myVideos: "Мои видео", allV: "Все: {n}", jWait: "В очереди, место: {n}", jDone: "Готово", jFail: "Монтаж не удался, причина в чате", jNeed: "Чтобы начать, нужен кредит на видео", videoOf: "Видео на {n} сек",
-  saveV: "Сохранить в телефон", againV: "Смонтировать снова в этом стиле", againOk: "В очереди на монтаж", cancelQ: "Убрать из очереди", startV: "Начать монтаж", toPacks: "Посмотреть пакеты", stillNo: "Пока начать не удалось. Причина в чате.", gone: "Видео хранится в приложении 24 часа, потом остаётся только в чате.",
+  saved2: "Сохранено", offline: "Нет связи с ботом. Возможно, компьютер с ботом выключен. Если он включён, закройте приложение и откройте снова.", retry: "Подключиться снова", noLink: "Нет связи с ботом", linkOff: "Приложение ещё не подключено к боту напрямую, поэтому здесь это пока не работает.", linkAd: "Включаете это вы: напишите боту /camera, прочитайте условия и согласитесь, потом откройте приложение снова.", chatB: "Отправить через чат", chatV: "Отправить видео в чат", chatS: "Приложение закроется, ответ придёт в чат.", failQ: "Причина не сохранилась. Попробуйте отправить видео ещё раз.", subOk: "Я подписался, продолжить", toFriend: "Отправить другу", copyL: "Скопировать ссылку", oldTg: "Чтобы сохранить, обновите Telegram.",
+  myVideos: "Мои видео", allV: "Все: {n}", jWait: "В очереди, место: {n}", jDone: "Готово", jFail: "Монтаж не удался", jNeed: "Чтобы начать, нужен кредит на видео", videoOf: "Видео на {n} сек",
+  saveV: "Сохранить в телефон", againV: "Смонтировать снова в этом стиле", againOk: "В очереди на монтаж", cancelQ: "Убрать из очереди", startV: "Начать монтаж", toPacks: "Посмотреть пакеты", stillNo: "Пока начать не удалось.", gone: "Видео хранится в приложении 24 часа, потом остаётся только в чате.",
   writing: "Пишу сценарий…", hooksT: "Начало, выберите одно", bodyT: "Текст, {n} сек", postT: "Текст поста", copy: "Скопировать", copied: "Скопировано", filmIt: "Снять с суфлёром", another: "Другой вариант", newTopic: "Новая тема", inLang: "На другом языке", leftN: "Сегодня осталось сценариев: {n}", join: "Открыть канал", subT: "Сценарии бесплатны для подписчиков {ch}. Подпишитесь и вернитесь сюда.", failT: "Сейчас не получилось написать сценарий, AI-сервисы заняты. Попробуйте через минуту, лимит не потрачен.",
   home: "Главная", style: "Стиль", script: "Сценарий", set: "Настройки", bal: "Баланс", change: "Сменить",
   send: "Отправить видео", videos: "{n} видео", endless: "Без лимита", scTile: "Написать сценарий", scTileSub: "3 хука и текст",
@@ -329,8 +331,9 @@ ru: {
   onlyTg: "Эта страница открывается в Telegram кнопкой в боте.", tgSoon: "Подключаюсь к Telegram, ещё секунду.", tgLost: "Слабый интернет, Telegram не подключился. Закройте приложение и откройте снова.", noSample: "Пример не загрузился. Проверьте интернет.", sendBad: "Не удалось отправить боту. Откройте приложение снова кнопкой в боте."
 },
 kk: {
-  saved2: "Сақталды", offline: "Ботпен байланыс жоқ. Бот істеп тұрған компьютер өшірулі болуы мүмкін.", retry: "Қайта қосылу", myVideos: "Бейнелерім", allV: "Барлығы: {n}", jWait: "Кезекте, орны: {n}", jDone: "Дайын", jFail: "Монтаж болмады, себебі чатта", jNeed: "Бастау үшін бейне кредиті керек", videoOf: "{n} секундтық бейне",
-  saveV: "Телефонға сақтау", againV: "Қазіргі стильде қайта монтаж", againOk: "Кезекке қойылды", cancelQ: "Кезектен алу", startV: "Монтажды бастау", toPacks: "Пакеттерді көру", stillNo: "Әзірге бастау мүмкін болмады. Себебі чатта.", gone: "Бейне қосымшада 24 сағат тұрады, сосын тек чатта қалады.",
+  saved2: "Сақталды", offline: "Ботпен байланыс жоқ. Бот істеп тұрған компьютер өшірулі болуы мүмкін. Қосулы болса, қосымшаны жауып, қайта ашыңыз.", retry: "Қайта қосылу", noLink: "Ботпен байланыс жоқ", linkOff: "Қосымша ботқа әлі тікелей қосылмаған, сондықтан бұл іс қосымша ішінде орындалмайды.", linkAd: "Мұны сіз қосасыз: ботқа /camera жазыңыз, шарттарын оқып келісіңіз, сосын қосымшаны қайта ашыңыз.", chatB: "Чат арқылы жіберу", chatV: "Бейнені чатқа жіберу", chatS: "Бұл жағдайда қосымша жабылады, жауап чатқа келеді.", failQ: "Себебі сақталмаған. Бейнені тағы бір рет жіберіп көріңіз.", subOk: "Жазылдым, жалғастыру", toFriend: "Досқа жіберу", copyL: "Сілтемені көшіру", oldTg: "Сақтау үшін Telegram-ды жаңартыңыз.",
+  myVideos: "Бейнелерім", allV: "Барлығы: {n}", jWait: "Кезекте, орны: {n}", jDone: "Дайын", jFail: "Монтаж болмады", jNeed: "Бастау үшін бейне кредиті керек", videoOf: "{n} секундтық бейне",
+  saveV: "Телефонға сақтау", againV: "Қазіргі стильде қайта монтаж", againOk: "Кезекке қойылды", cancelQ: "Кезектен алу", startV: "Монтажды бастау", toPacks: "Пакеттерді көру", stillNo: "Әзірге бастау мүмкін болмады.", gone: "Бейне қосымшада 24 сағат тұрады, сосын тек чатта қалады.",
   writing: "Сценарий жазылып жатыр…", hooksT: "Басталуы, біреуін таңдаңыз", bodyT: "Мәтін, {n} секунд", postT: "Пост мәтіні", copy: "Көшіру", copied: "Көшірілді", filmIt: "Суфлёрмен түсіру", another: "Басқа нұсқа", newTopic: "Жаңа тақырып", inLang: "Басқа тілде", leftN: "Бүгін тағы {n} сценарий", join: "Арнаға өту", subT: "Сценарий {ch} арнасына жазылғандарға тегін. Жазылып, осында оралыңыз.", failT: "Қазір сценарий жазу мүмкін болмады, AI қызметтері бос емес. Бір минуттан кейін қайталап көріңіз, лимит жұмсалған жоқ.",
   home: "Басты", style: "Стиль", script: "Сценарий", set: "Баптау", bal: "Баланс", change: "Ауыстыру",
   send: "Бейне жіберу", videos: "{n} бейне", endless: "Шексіз", scTile: "Сценарий жаздыру", scTileSub: "3 хук және мәтін",
@@ -349,8 +352,9 @@ kk: {
   onlyTg: "Бұл бет Telegram-да боттағы батырмамен ашылады.", tgSoon: "Telegram қосылып жатыр, тағы бір секунд.", tgLost: "Интернет нашар, Telegram қосылмады. Қосымшаны жауып, қайта ашыңыз.", noSample: "Үлгі жүктелмеді. Интернетті тексеріңіз.", sendBad: "Ботқа жіберілмеді. Қосымшаны боттағы батырмадан қайта ашыңыз."
 },
 en: {
-  saved2: "Saved", offline: "No connection to the bot. The computer it runs on may be off.", retry: "Connect again", myVideos: "My videos", allV: "All {n}", jWait: "In line, place {n}", jDone: "Ready", jFail: "Editing failed, the reason is in the chat", jNeed: "A video credit is needed to start", videoOf: "{n} second video",
-  saveV: "Save to phone", againV: "Edit again in the current style", againOk: "In line for editing", cancelQ: "Take out of the line", startV: "Start editing", toPacks: "See the packs", stillNo: "It couldn't start yet. The reason is in the chat.", gone: "A video stays in the app for 24 hours, then only in the chat.",
+  saved2: "Saved", offline: "No connection to the bot. The computer it runs on may be off. If it is on, close the app and open it again.", retry: "Connect again", noLink: "No connection to the bot", linkOff: "The app isn't connected to the bot directly yet, so this can't be done inside it.", linkAd: "You switch this on: send /camera to the bot, read the terms and agree, then open the app again.", chatB: "Send through the chat", chatV: "Send the video to the chat", chatS: "The app will close and the answer comes to the chat.", failQ: "The reason was not kept. Try sending the video once more.", subOk: "I subscribed, go on", toFriend: "Send to a friend", copyL: "Copy the link", oldTg: "Update Telegram to save the video.",
+  myVideos: "My videos", allV: "All {n}", jWait: "In line, place {n}", jDone: "Ready", jFail: "Editing failed", jNeed: "A video credit is needed to start", videoOf: "{n} second video",
+  saveV: "Save to phone", againV: "Edit again in the current style", againOk: "In line for editing", cancelQ: "Take out of the line", startV: "Start editing", toPacks: "See the packs", stillNo: "It couldn't start yet.", gone: "A video stays in the app for 24 hours, then only in the chat.",
   writing: "Writing the script…", hooksT: "The opening, pick one", bodyT: "Text, {n} seconds", postT: "Post text", copy: "Copy", copied: "Copied", filmIt: "Film with the teleprompter", another: "Another version", newTopic: "New topic", inLang: "In another language", leftN: "Scripts left today: {n}", join: "Open the channel", subT: "Scripts are free for subscribers of {ch}. Subscribe and come back here.", failT: "The script could not be written now, the AI services are busy. Try again in a minute, it did not use your limit.",
   home: "Home", style: "Style", script: "Script", set: "Settings", bal: "Balance", change: "Change",
   send: "Send a video", videos: "{n} videos", endless: "Unlimited", scTile: "Write a script", scTileSub: "3 hooks and the text",
@@ -509,7 +513,7 @@ function pick(k) {
 // --- Talking to the bot -------------------------------------------------------------------
 // The live side (app_api.py): the bot answers here, inside the page. "link" is where: written by
 // the bot beside the state, or after "up=" when Telegram's menu button opened the page. While it
-// is silent, the page works the old way: sendData through the chat (only from the keyboard button).
+// is silent, the page says so and offers the old way, sendData through the chat (noBot below).
 const hashJson = name => {
   const part = location.hash.slice(1).split("&").find(x => x.indexOf(name + "=") === 0);
   try { return part ? JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(part.slice(name.length + 1).replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)))) : null; } catch (e) { return null; }
@@ -584,52 +588,66 @@ function drawJobs() {
   drawJobs.shape = shape;
   $("jobs").innerHTML = list.map((j, i) => {
     const d = new Date(j.t * 1000), two = x => String(x).padStart(2, "0"), at = two(d.getHours()) + ":" + two(d.getMinutes());
-    return `<button class="job ${j.st === "done" ? "done" : ""}" data-j="${i}"><span class="l"><span class="g"><b>${esc(jobTitle(j))}</b><small>${esc(at + " · " + say("videoOf", { n: j.d }) + (j.s ? " · " + j.s : ""))}</small></span>${j.st === "done" || j.st === "need" || j.st === "wait" ? ic("go") : ""}</span>${j.st === "run" ? `<span class="bar2" style="display:block"><i style="width:${Number(j.p) || 0}%"></i></span>` : ""}</button>`;
+    return `<button class="job ${j.st === "done" ? "done" : ""}" data-j="${i}"><span class="l"><span class="g"><b>${esc(jobTitle(j))}</b><small>${esc(at + " · " + say("videoOf", { n: j.d }) + (j.s ? " · " + j.s : ""))}</small></span>${j.st !== "run" ? ic("go") : ""}</span>${j.st === "run" ? `<span class="bar2" style="display:block"><i style="width:${Number(j.p) || 0}%"></i></span>` : ""}</button>`;
   }).join("");
 }
 function openJob(i) {
   const j = jobs[i];
-  if (!j || j.st === "run" || j.st === "fail") return;
+  if (!j || j.st === "run") return;
   const b = balance(), empty = b.known && !b.unlimited && b.free + b.bonus + b.paid <= 0;
   const url = j.v && j.st === "done" ? link.u + "/app/video/" + j.v : "";
   const head = t => `<div class="sh"><h2>${esc(t)}</h2><button class="x" data-x aria-label="${esc(T.close)}">${ic("x")}</button></div>`;
+  if (j.st === "fail") return sheet(head(T.jFail) + `<p class="bub">${esc(j.y || T.failQ)}</p><button class="cta" data-do="packed">${esc(T.send)}</button>`);
   if (j.st === "wait") return sheet(head(say("jWait", { n: j.n })) + `<button class="cta ghost" style="margin-top:16px" data-do="cancel">${esc(T.cancelQ)}</button>`);
   if (j.st === "need") return sheet(head(T.jNeed) + (st.ch && !(D.p > 0) ? `<p class="mute" style="margin:10px 0 0">${esc(say("needSub", { ch: st.ch }))}</p>` : "") + (empty ? `<button class="cta" style="margin-top:16px" data-do="packs">${esc(T.toPacks)}</button>` : "") + `<button class="cta${empty ? " ghost gapv" : ""}" style="${empty ? "" : "margin-top:16px"}" data-do="start" data-v="${esc(j.v)}">${esc(T.startV)}</button>`);
   sheet(head(T.jDone) + (url ? `<video src="${esc(url)}" controls playsinline preload="metadata"></video><button class="cta" data-do="save" data-u="${esc(url)}" data-n="video-${Number(j.id)}.mp4">${esc(T.saveV)}</button>` : `<p class="mute" style="margin:14px 0">${esc(T.gone)}</p>`) +
     `<button class="cta ghost gapv" data-do="again" data-id="${Number(j.id)}">${esc(T.againV)}</button>`);
 }
+// Why the bot didn't start it, and what can be done about it, both here.
+function refused(why, d) {
+  const sub = st.ch && !(D.p > 0);
+  sheet(`<div class="sh"><h2>${esc(T.stillNo)}</h2><button class="x" data-x aria-label="${esc(T.close)}">${ic("x")}</button></div>${why ? `<p class="bub">${esc(why)}</p>` : `<div style="height:16px"></div>`}<button class="cta" data-do="packs">${esc(T.toPacks)}</button>` +
+    (sub ? `<button class="cta ghost gapv" data-do="join">${esc(T.join)}</button><button class="cta ghost gapv" data-do="${esc(d.do)}" data-v="${esc(d.v || "")}" data-id="${esc(d.id || "")}">${esc(T.subOk)}</button>` : ""));
+}
 async function act(d) {
   if (d.do === "packs") { shut(); return go("bal"); }
   if (d.do === "save") {
-    try { if (tg.isVersionAtLeast("8.0")) return tg.downloadFile({ url: d.u + "?save", file_name: d.n }); } catch (e) { /* older Telegram: its browser saves */ }
-    try { return tg.openLink(d.u + "?save"); } catch (e) { return void (location.href = d.u + "?save"); }
+    try { if (tg.isVersionAtLeast("8.0")) return tg.downloadFile({ url: d.u + "?save", file_name: d.n }); } catch (e) { /* an older Telegram */ }
+    return toast(T.oldTg);
   }
+  if (d.do === "chat") return throughChat();
+  if (d.do === "retry") { await sync(); if (!live) return toast(T.noLink); shut(); return pressed.again && pressed.again(); }
+  if (d.do === "rewrite") { shut(); return write(lastAsk); }
+  if (d.do === "friend") return toFriend();
+  if (d.do === "copyL") return copyText(inviteLink());
   if (busy) return;
   busy = true;
   try {
     const r = d.do === "cancel" ? await api("POST", "/app/cancel", {}) : d.do === "start" ? await api("POST", "/app/start", { v: d.v }, 30000) : await api("POST", "/app/again", { job: Number(d.id) }, 30000);
     jobs = r.jobs || jobs; shut(); drawJobs();
-    if (d.do !== "cancel") toast(r.ok ? T.againOk : T.stillNo);
+    if (d.do !== "cancel" && r.ok) toast(T.againOk);
     haptic(r.ok ? "success" : "error"); busy = false; await sync();
+    if (d.do !== "cancel" && !r.ok) refused(r.text, d);
   } catch (e) { toast(T.offline); } finally { busy = false; }
 }
-// Saved here when the bot answers, through the chat when it doesn't.
 async function saveAll() {
   if (busy) return;
-  if (!live && !(await ready())) return send(changes());
+  if (!live && !(await ready())) return noBot(changes(), saveAll);
   if (busy || !dirty()) return;
   busy = true;
   try {
     const d = await api("POST", "/app/set", changes());
     preset = null; fields = {}; ui = LANGS.includes(d.l) ? d.l : ui; baseUi = ui; adopt(d); draw(); haptic("success"); toast(T.saved2);
-  } catch (e) { live = false; busy = false; send(changes()); } finally { if (live) busy = false; }
+  } catch (e) { live = false; noBot(changes(), saveAll); } finally { busy = false; }
 }
 // The bot writes on while the phone sleeps or Telegram is closed: "app.writing" remembers to ask.
 const mark = v => { try { v ? localStorage.setItem("app.writing", v) : localStorage.removeItem("app.writing"); } catch (e) { /* private mode */ } };
 const writing = () => { try { return Date.now() - Number(localStorage.getItem("app.writing")) < 180000; } catch (e) { return false; } };
+let lastAsk = null;
 async function write(more) {
   if (busy) return;
-  if (!live && !(await ready())) { if (more) toast(T.offline); else if (send({ a: "script", t: topic.trim(), l: scriptLang })) draft(""); return; }
+  lastAsk = more;
+  if (!live && !(await ready())) return noBot({ a: "script", t: more ? more.t : topic.trim(), l: more && more.l || scriptLang }, () => write(more));
   const r = Math.random().toString(36).slice(2, 14);
   if (!busy) await waitScript(more ? result : null, () => api("POST", "/app/script", { r, ...(more || { t: topic.trim(), l: scriptLang }) }, 95000));
 }
@@ -645,7 +663,7 @@ async function waitScript(old, ask) {
   }
   mark(""); busy = false; result = old;
   if (d && d.ok) { result = { ...d, h: 0 }; draft(""); $("topic").value = topic = ""; haptic("success"); }
-  else if (d && d.text) sheet(`<p class="bub">${esc(d.e === "fail" ? T.failT : d.e === "sub" && st.ch ? say("subT", { ch: st.ch }) : d.text)}</p>` + (d.e === "sub" && st.ch ? `<button class="cta" data-do="join">${esc(T.join)}</button>` : "") + `<button class="cta ghost gapv" data-x>${esc(T.close)}</button>`);
+  else if (d && d.text) sheet(`<p class="bub">${esc(d.e === "fail" ? T.failT : d.e === "sub" && st.ch ? say("subT", { ch: st.ch }) : d.text)}</p>` + (d.e === "sub" && st.ch ? `<button class="cta" data-do="join">${esc(T.join)}</button><button class="cta ghost gapv" data-do="rewrite">${esc(T.subOk)}</button>` : `<button class="cta ghost gapv" data-x>${esc(T.close)}</button>`));
   else if (ask) toast(T.offline);
   keepResult(); draw();
 }
@@ -681,18 +699,26 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $("toast").classList.remove("on"), 3500);
 }
-function send(data) {
-  if (!inTelegram) { toast(noTg()); return false; }
-  if (busy) return false;
-  if (viaMenu) { toast(T.offline); return false; } // sendData works only from the keyboard button
+// The way through the chat closes the page, so it is never taken by itself: the sheet says what is
+// wrong and tries again here; the chat is a button of its own. "data" is what the chat would get
+// (null: only the page closes, for a video), "again" goes on with what was pressed.
+let pressed = null;
+function noBot(data, again) {
+  if (!inTelegram) return toast(noTg());
+  haptic("error"); pressed = { data, again };
+  sheet(`<div class="sh"><h2>${esc(T.noLink)}</h2><button class="x" data-x aria-label="${esc(T.close)}">${ic("x")}</button></div><p class="mute" style="margin:12px 0 18px">${esc(link ? T.offline : T.linkOff + (st.ad ? " " + T.linkAd : ""))}</p>` +
+    (link ? `<button class="cta" data-do="retry">${esc(T.retry)}</button>` : "") +
+    (viaMenu && data ? "" : `<button class="cta ghost gapv" data-do="chat">${esc(data ? T.chatB : T.chatV)}</button><small class="mute why">${esc(T.chatS)}</small>`));
+}
+function throughChat() {
+  const { data } = pressed;
   try {
     tg.disableClosingConfirmation && tg.disableClosingConfirmation();
+    if (!data) return tg.close();
+    if (data.a === "script") draft("");
     tg.sendData(JSON.stringify(data)); // Telegram closes the page now
-  } catch (e) { toast(T.sendBad); return false; }
-  busy = true;
-  // Still here: this page wasn't opened from the bot's own button, so nothing was sent.
-  setTimeout(() => { busy = false; toast(T.sendBad); }, 2500);
-  return true;
+  } catch (e) { return toast(T.sendBad); }
+  setTimeout(() => toast(T.sendBad), 2500); // still here: nothing was sent
 }
 const haptic = kind => { try { kind === "pick" ? tg.HapticFeedback.selectionChanged() : tg.HapticFeedback.notificationOccurred(kind); } catch (e) { /* old Telegram */ } };
 
@@ -802,7 +828,7 @@ function draw() {
   $("free").textContent = b.unlimited ? "∞" : show(b.free);
   $("bonus").textContent = show(b.bonus); $("paid").textContent = show(b.paid);
   for (const i of ["free", "bonus", "paid"]) $(i).classList.toggle("old", !b.fresh);
-  $("fresh").textContent = !b.known ? (link ? "" : T.noState) : b.fresh ? T.freshNow : say("freshOld", { t: b.when });
+  $("fresh").textContent = !b.known ? (link && !down ? "" : T.noState) : b.fresh ? T.freshNow : say("freshOld", { t: b.when });
   $("ref").innerHTML = ic("re"); $("ref").setAttribute("aria-label", T.refresh);
   $("sub").textContent = st.ch ? say("needSub", { ch: st.ch }) : "";
   $("sub").hidden = !st.ch;
@@ -835,11 +861,13 @@ function demo(k) {
   const v = $("sin").querySelector("video");
   if (v) v.onerror = () => { v.hidden = true; v.nextSibling.hidden = false; };
 }
-function buy() {
+function buy(asked) {
   const chosen = packs.find(p => p[0] === pack);
   if (!chosen) return;
-  const inChat = () => send({ a: "buy", n: chosen[0] }); // the bot sends the invoice to the chat
-  if (!inTelegram || !/^https:\/\/t\.me\//.test(chosen[2] || "") || !tg.openInvoice) return inChat();
+  if (!inTelegram) return toast(noTg());
+  // Telegram's own payment window opens over the page. No link for it: the bot is asked once more.
+  const inChat = () => noBot({ a: "buy", n: chosen[0] }, () => buy(true));
+  if (!/^https:\/\/t\.me\//.test(chosen[2] || "") || !tg.openInvoice) return link && !asked && tg.openInvoice ? void sync().then(() => buy(true)) : inChat();
   try {
     tg.openInvoice(chosen[2], status => {
       if (status === "paid") { if (live) setTimeout(sync, 1500); bought += chosen[0]; haptic("success"); draw(); toast(T.payOk); }
@@ -848,11 +876,21 @@ function buy() {
   } catch (e) { inChat(); }
 }
 function openChannel() { try { tg.openTelegramLink("https://t.me/" + String(st.ch).replace(/^@/, "")); } catch (e) { /* the name is on the screen */ } }
-function invite() {
-  if (inTelegram && /^https:\/\/t\.me\/share\//.test(st.iv || "")) {
-    try { return tg.openTelegramLink(st.iv); } catch (e) { /* the bot sends the link instead */ }
-  }
-  send({ a: "invite" });
+// A window of Telegram's own over the page ("choose a chat") when the bot can prepare the message;
+// the link itself can always be copied.
+let inviteId = "";
+async function invite() {
+  if (!inTelegram) return toast(noTg());
+  if (!live && !st.iv && !(await ready())) return noBot({ a: "invite" }, invite);
+  inviteId = "";
+  sheet(`<div class="sh"><h2>${esc(st.rb ? say("invH", { n: st.rb }) : T.invPlain)}</h2><button class="x" data-x aria-label="${esc(T.close)}">${ic("x")}</button></div>${st.rb ? `<p class="mute" style="margin:10px 0 0">${esc(T.invP)}</p>` : ""}<button class="cta" style="margin-top:16px" data-do="friend">${esc(T.toFriend)}</button><button class="cta ghost gapv" data-do="copyL">${esc(T.copyL)}</button>`);
+  try { if (live && tg.shareMessage && tg.isVersionAtLeast("8.0")) inviteId = (await api("POST", "/app/invite", {})).id || ""; } catch (e) { /* the link then */ }
+}
+const inviteLink = () => { try { return new URL(st.iv).searchParams.get("url") || ""; } catch (e) { return ""; } };
+function toFriend() {
+  if (inviteId) try { return tg.shareMessage(inviteId, done => { if (done) { shut(); haptic("success"); } }); } catch (e) { /* the link then */ }
+  if (/^https:\/\/t\.me\/share\//.test(st.iv || "")) try { return tg.openTelegramLink(st.iv); } catch (e) { /* copying is left */ }
+  if (inviteLink()) copyText(inviteLink());
 }
 // The teleprompter page keeps videos that weren't sent yet and counts them here.
 const kept = () => { try { return Math.max(0, parseInt(localStorage.getItem("tp.saved"), 10) || 0); } catch (e) { return 0; } };
@@ -873,7 +911,9 @@ document.addEventListener("click", e => {
   if (!b) { if (e.target === $("sheet")) shut(); return; }
   const d = b.dataset, keepFocus = q => { const x = $("set").querySelector(q); if (x) x.focus({ preventScroll: true }); };
   if ("x" in d) return shut();
-  if ("do" in d) return d.do === "join" ? (shut(), openChannel()) : void act(d);
+  if (d.do === "join") return openChannel(); // the sheet stays: the person comes back to it
+  if (d.do === "packed") { shut(); return prompter("pick"); }
+  if ("do" in d) return void act({ ...d });
   if (d.j) return openJob(Number(d.j));
   if (d.hk) { haptic("pick"); result.h = Number(d.hk); keepResult(); return drawResult(); }
   if (d.copy) return void copyText(result[d.copy]);
@@ -896,9 +936,13 @@ document.addEventListener("click", e => {
     case "film": return prompter("", result);
     case "newT": result = null; keepResult(); draw(); return scrollTo(0, 0);
     // Unsaved changes go to the bot first, so the video gets them. Then the gallery, or the chat.
-    case "send": if (dirty()) return void saveAll().then(() => { if (live && !dirty()) prompter("pick"); }); return link && !down ? prompter("pick") : inTelegram ? tg.close() : toast(noTg());
+    case "send": return void (async () => {
+      if (dirty()) { await saveAll(); if (dirty()) return; }
+      if (!live) await ready();
+      link && !down ? prompter("pick") : noBot(null, () => prompter("pick"));
+    })();
     case "write": return void write();
-    case "ref": return link ? void sync().then(() => { if (live) toast(T.freshNow); else send({ a: "state" }); }) : send({ a: "state" });
+    case "ref": return void sync().then(() => { if (live) toast(T.freshNow); else noBot({ a: "state" }, () => toast(T.freshNow)); });
     case "buy": return buy();
     case "tInv": case "share": return invite();
     case "tTp": case "ownTp": return prompter();

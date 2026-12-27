@@ -13,6 +13,7 @@ page goes back to Telegram's own way (miniapp.py), so nothing depends on this.
     POST /app/start             {"v": video}: a video that waited for a credit
     POST /app/again             {"job": number}: the same video in the style that is saved now
     POST /app/cancel            videos still in the queue
+    POST /app/invite            an invitation Telegram's own "choose a chat" window can send
     GET  /app/video/<signed>    a finished video, to watch or save (works for 6 hours)
 """
 
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html
 import json
 import logging
 import re
@@ -28,12 +30,13 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from aiogram.types import User
+from aiogram.types import InlineQueryResultArticle, InputTextMessageContent, User
 
 from app_upload import APP_KEEP_HOURS, Refused, app_video_id
 from downloader import find_kept
 from i18n import LANGS, guess_lang, norm_lang, summary, t
 from miniapp import AUTO, MiniApp, parse_app_data, save_changes
+from retention import invite_link, share_text
 from styles import EditOptions
 from worker import STAGES
 
@@ -44,6 +47,11 @@ MAX_JOBS = 12
 LINK_SECONDS = 6 * 3600
 
 
+def plain(text: str) -> str:
+    """A chat message as plain text for the page."""
+    return html.unescape(re.sub(r"<[^>]+>", "", text))
+
+
 def out_video_id(job_id: int) -> str:
     """The name a finished video is kept under (downloader.keep_for_edit)."""
     return f"out:{job_id}"
@@ -52,16 +60,18 @@ def out_video_id(job_id: int) -> str:
 class LiveApi:
     def __init__(self, *, app: MiniApp, bot: Any, secret: str, menu: Any = None,
                  progress: Callable[[], dict[int, tuple[str, float]]] = dict,
+                 reasons: Callable[[], dict[int, str]] = dict,
                  clock: Callable[[], float] = time.time) -> None:
         self.app, self.db, self.cfg, self.bot, self.menu = app, app.db, app.cfg, bot, menu
         self._progress = progress  # worker.JobWorker.progress: job -> (step, percent)
+        self._reasons = reasons  # worker.JobWorker.reasons: failed job -> what the user was told
         self._clock = clock
         self._key = hashlib.sha256(b"editorbot app video\0" + secret.encode()).digest()
         self._scripts: dict[int, dict] = {}  # user -> the last answer, or {"busy": 1}
         self._calls: dict[str, Callable[[User, str, dict], Awaitable[dict]]] = {
             "GET /app/script": self._last_script, "GET /app/state": self._state, "GET /app/jobs": self._jobs_only, "POST /app/set": self._set,
             "POST /app/script": self._script, "POST /app/start": self._start, "POST /app/again": self._again,
-            "POST /app/cancel": self._cancel,
+            "POST /app/cancel": self._cancel, "POST /app/invite": self._invite,
         }
 
     async def _user(self, user_id: int) -> tuple[User, str]:
@@ -151,15 +161,36 @@ class LiveApi:
         token = data.get("v")
         if self.app.start_waiting is None or not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{16}", token):
             raise Refused(400, "request")
-        ok = await self.app.start_waiting(self.bot, user, token)
-        return {"ok": int(ok), "jobs": await self.jobs(user.id, lang)}
+        return await self._started(user, lang, await self.app.start_waiting(self.bot, user, token))
 
     async def _again(self, user: User, lang: str, data: dict) -> dict:
         job_id = data.get("job")
         if self.app.edit_again is None or type(job_id) is not int:
             raise Refused(400, "request")
-        ok = await self.app.edit_again(self.bot, user, job_id)
-        return {"ok": int(ok), "jobs": await self.jobs(user.id, lang)}
+        return await self._started(user, lang, await self.app.edit_again(self.bot, user, job_id))
+
+    async def _started(self, user: User, lang: str, refused: str | None) -> dict:
+        answer = {"ok": int(refused is None), "jobs": await self.jobs(user.id, lang)}
+        # Only the reason: the lines after it name commands for the chat (/buy, /invite), and the page has buttons.
+        return {**answer, "text": plain(refused).split("\n\n")[0]} if refused else answer
+
+    async def _invite(self, user: User, lang: str, _data: dict) -> dict:
+        """WebApp.shareMessage sends it from a window over the app, so nobody is taken to another chat.
+        {} when Telegram or this aiogram can't: the page offers the link then."""
+        save = getattr(self.bot, "save_prepared_inline_message", None)
+        if save is None:
+            return {}
+        try:
+            link = invite_link((await self.bot.me()).username, user.id)
+            text = share_text(self.cfg.retention, lang)
+            ready = await save(
+                user_id=user.id, allow_user_chats=True, allow_group_chats=True, allow_channel_chats=True,
+                result=InlineQueryResultArticle(
+                    id="invite", title="Editor", input_message_content=InputTextMessageContent(message_text=f"{text}\n{link}")))
+            return {"id": str(ready.id)}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Telegram did not prepare an invitation: %s", exc)
+            return {}
 
     async def _cancel(self, user: User, lang: str, _data: dict) -> dict:
         n = await self.app.cancel_queued(self.bot, user) if self.app.cancel_queued is not None else 0
@@ -194,7 +225,9 @@ class LiveApi:
             elif row["error_message"] == "cancelled by user":
                 continue
             else:
-                job["st"] = "fail"  # the reason is in the chat
+                job["st"] = "fail"
+                if reason := self._reasons().get(job["id"]):
+                    job["y"] = plain(reason)
             out.append(job)
         return out
 

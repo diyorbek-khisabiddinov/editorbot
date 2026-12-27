@@ -239,8 +239,8 @@ class MiniApp:
         self.upload_for: Callable[[int], dict | None] | None = None
         # The live side of the app (app_api.py): scripts and edits without leaving it.
         self.script_in_app: Callable[..., Awaitable[dict]] | None = None  # script_bot.py
-        self.edit_again: Callable[[Any, User, int], Awaitable[bool]] | None = None  # bot.py
-        self.start_waiting: Callable[[Any, User, str], Awaitable[bool]] | None = None
+        self.edit_again: Callable[[Any, User, int], Awaitable[str | None]] | None = None  # bot.py
+        self.start_waiting: Callable[[Any, User, str], Awaitable[str | None]] | None = None
         self.cancel_queued: Callable[[Any, User], Awaitable[int]] | None = None
         # Videos from the app that wait for a credit: token -> (user id, seconds, when).
         self.waiting: dict[str, tuple[int, float, float]] = {}
@@ -295,6 +295,8 @@ class MiniApp:
             data["f"] = max(0, cfg.user_daily_limit - used)
             if cfg.subscription.enabled:
                 data["ch"] = str(cfg.subscription.channel)
+        if user.id in cfg.admin_ids:
+            data["ad"] = 1  # the page tells an admin how to switch its live side on
         data["b"] = await db.get_bonus_videos(user.id)
         data["p"] = await db.get_paid_videos(user.id)
         if cfg.scripts.enabled and self.has_ai:

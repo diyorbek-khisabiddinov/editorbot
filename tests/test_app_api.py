@@ -72,7 +72,8 @@ class Base(unittest.TestCase):
             create_router(db=db, settings=settings, pending={}, app=app)
             await db.set_ui_lang(5, "uz")
             progress: dict[int, tuple[str, float]] = {}
-            api = LiveApi(app=app, bot=bot, secret=TOKEN, progress=lambda: progress, clock=clock)
+            reasons: dict[int, str] = {}
+            api = LiveApi(app=app, bot=bot, secret=TOKEN, progress=lambda: progress, reasons=lambda: reasons, clock=clock)
 
             async def nothing(*a):  # type: ignore[no-untyped-def]
                 raise AssertionError("no video here")
@@ -91,7 +92,7 @@ class Base(unittest.TestCase):
 
             try:
                 await body(SimpleNamespace(db=db, app=app, api=api, up=up, ask=ask, bot=bot, sent=sent, edited=edited, ai=ai,
-                                           tmp=tmp, progress=progress))
+                                           tmp=tmp, progress=progress, reasons=reasons))
             finally:
                 await db.close()
 
@@ -233,7 +234,10 @@ class JobTests(Base):
             self.assertEqual((jobs[done]["st"], jobs[done]["d"], "v" in jobs[done]), ("done", 21, False))
             self.assertEqual((jobs[running]["st"], jobs[running]["p"], jobs[running]["w"]), ("run", 32, t("uz", "st.transcribe")))
             self.assertEqual((jobs[waiting]["st"], jobs[waiting]["n"]), ("wait", 2))  # one is being edited
-            self.assertEqual(jobs[failed]["st"], "fail")
+            self.assertEqual((jobs[failed]["st"], "y" in jobs[failed]), ("fail", False))
+            env.reasons[failed] = "❌ Videoda <b>ovoz</b> yo&#x27;q"
+            _, answer = await env.ask("GET", "/app/jobs")
+            self.assertEqual([j["y"] for j in answer["jobs"] if j["id"] == failed], ["❌ Videoda ovoz yo'q"])
 
         self.go(body)
 
@@ -276,7 +280,12 @@ class JobTests(Base):
             other = env.up.make_pass(6)
             self.assertEqual((await env.ask("GET", "/app/jobs", who=other))[1], {"jobs": []})
             self.assertEqual((await env.ask("POST", "/app/start", {"v": need["v"]}, who=other))[1]["ok"], 0)
-            self.assertEqual((await env.ask("POST", "/app/start", {"v": need["v"]}))[1]["ok"], 0)  # still no credit
+            before = len(env.sent)
+            _, no = await env.ask("POST", "/app/start", {"v": need["v"]})  # still no credit
+            self.assertEqual((no["ok"], len(env.sent)), (0, before))  # why is said in the app, not in the chat
+            self.assertTrue(no["text"])
+            self.assertNotIn("<", no["text"])
+            self.assertNotIn("/", no["text"].replace("UTC", ""))  # no commands: the page has buttons
             await env.db.add_payment(user_id=5, charge_id="c", videos=4, stars=100, payload="p")
             both = await asyncio.gather(*(env.ask("POST", "/app/start", {"v": need["v"]}) for _ in range(2)))
             self.assertEqual(sorted(a[1]["ok"] for a in both), [0, 1])  # a double tap takes one credit
@@ -308,6 +317,30 @@ class JobTests(Base):
             env.app.waiting["ab" * 8] = (5, 5.0, time.time())
             self.assertEqual((await env.ask("GET", "/app/jobs"))[1], {"jobs": []})
             self.assertIsNone(find_kept(env.tmp, out_video_id(1)))
+
+        self.go(body)
+
+
+class InviteTests(Base):
+    def test_prepared_for_telegrams_own_window(self) -> None:
+        async def body(env) -> None:  # type: ignore[no-untyped-def]
+            self.assertEqual((await env.ask("POST", "/app/invite", {}))[1], {})  # an older aiogram: the link is offered
+            asked: list[dict] = []
+
+            async def save(**kw):  # type: ignore[no-untyped-def]
+                asked.append(kw)
+                return SimpleNamespace(id="ready-1")
+
+            env.bot.save_prepared_inline_message = save
+            self.assertEqual((await env.ask("POST", "/app/invite", {}))[1], {"id": "ready-1"})
+            self.assertEqual(asked[0]["user_id"], 5)
+            self.assertIn("https://t.me/editor_test_bot?start=r5", asked[0]["result"].input_message_content.message_text)
+
+            async def down(**kw):  # type: ignore[no-untyped-def]
+                raise RuntimeError("Bad Request")
+
+            env.bot.save_prepared_inline_message = down
+            self.assertEqual(await env.ask("POST", "/app/invite", {}), (200, {}))
 
         self.go(body)
 
@@ -411,6 +444,23 @@ class PageTests(unittest.TestCase):
         self.assertEqual(asked, set(api._calls))
         self.assertIn('"tma " + tg.initData', page)
         self.assertIn('"/app/video/"', page)
+
+    def test_nothing_leaves_the_app_by_itself(self) -> None:
+        """sendData and close() shut the page and openLink opens a browser: only where the button says so."""
+        page = PAGE_FILE.read_text(encoding="utf-8")
+        script = page.split('"use strict";', 1)[1]
+        start = script.index("function throughChat()")
+        chat = script[start:script.index("\n}\n", start)]
+        prompter = (PAGE_FILE.parent.parent / "teleprompter" / "index.html").read_text(encoding="utf-8")
+        for call in ("tg.sendData(", "tg.close("):
+            self.assertEqual((script.count(call), chat.count(call)), (1, 1), call)
+        for text in (page, prompter):
+            for call in ("openLink(", "window.open("):
+                self.assertNotIn(call, text)
+        self.assertNotIn("tg.close(", prompter)
+        self.assertEqual(prompter.count("tg.sendData("), 1)
+        line = next(x for x in prompter.splitlines() if "tg.sendData(" in x)
+        self.assertIn("T.viaChatS", line)  # "Refresh through the chat (closes the app)"
 
 
 if __name__ == "__main__":

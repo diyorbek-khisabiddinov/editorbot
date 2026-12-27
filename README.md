@@ -467,7 +467,7 @@ Server kerak emas, hamma buyruqlar avvalgidek ishlayveradi.
   Sahifa ochilmayotgan bo'lsa tugma chiqmaydi; admin `/app` yozsa, sababi aytiladi.
 - Botdan sahifaga: sozlama va balans tugma havolasining `#app=` qismida boradi (serverga yuborilmaydi).
   Tugma yasalgan payt ham yoziladi: 10 daqiqadan eski raqamlar «... dagi holat» deb xira ko'rsatiladi.
-- Sahifadan botga: `Telegram.WebApp.sendData` (faqat shu turdagi tugmada ishlaydi, 4096 baytgacha, oynani yopadi).
+- Sahifadan botga chat orqali: `Telegram.WebApp.sendData` (faqat shu turdagi tugmada ishlaydi, 4096 baytgacha, oynani yopadi).
   Bot har bir qiymatni tekshiradi; limit, kanal obunasi va narxlar faqat botda hal bo'ladi.
 - Faqat o'zgargan sozlama yuboriladi, shuning uchun eski tugma yangi sozlamani bosib ketmaydi.
 - Tugma `/start`, `/app`, til tanlash, `/settings` saqlash va to'lovdan keyin yangilanadi.
@@ -485,8 +485,11 @@ Server kerak emas, hamma buyruqlar avvalgidek ishlayveradi.
 - Matn maydonining chap tomonidagi tugma («Editor») ham ilovani ochadi. Tunnel manzili o'zgarganda bot uni o'zi yangilaydi.
 - Kimligi har so'rovda tekshiriladi: `/app` tugmasida botning bir kunlik imzoli ruxsati, chap tugmada Telegram'ning
   o'zi imzolagan `initData`. Tayyor video havolasi ham imzoli va 6 soat ishlaydi. Bir odamga daqiqasiga 90 so'rov.
-- Kompyuter o'chiq yoki ulanish yo'q bo'lsa, «📱 Ilova» tugmasidan ochilgan sahifa eski yo'lga (`sendData`) qaytadi,
-  chap tugmadan ochilgani esa aloqa yo'qligini aytadi.
+- **Hech bir tugma ilovadan o'zi chiqarmaydi.** Kompyuter o'chiq yoki `/camera` yoqilmagan bo'lsa, sababi ilovada
+  aytiladi va qayta ulanish taklif qilinadi. «Chat orqali yuborish» (`sendData`, ilova yopiladi) alohida tugma,
+  faqat odam o'zi bossa ishlaydi. Rad etish va xato sabablari ham ilovada chiqadi.
+- Telegram'ning o'zi ilova ustida ochadigan oynalar qoladi: Stars to'lovi, kamera ruxsati, taklif uchun chat tanlash,
+  videoni saqlash. Kanalga obuna bo'lish uchun kanal ochiladi, ilova yopilmaydi.
 - Odamlarning buyruqlar menyusida faqat `/start` va `/app` qoladi. Qolgan buyruqlar yozilsa ishlayveradi, adminlar
   o'z buyruqlarini ko'radi. Sahifa ochilmayotgan bo'lsa (bot yonganda tekshiriladi), menyu to'liq chiqadi.
 

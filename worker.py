@@ -118,8 +118,15 @@ class JobWorker:
         self._idle = asyncio.Event()  # set while no job is being claimed or edited
         self._idle.set()
         self.current_job_id: int | None = None
+        self.reasons: dict[int, str] = {}  # failed job -> what the user was told, for the Mini App
         self.keep_output: Callable[[], bool] = lambda: False  # bot.py: can the Mini App show videos now?
         self.progress: dict[int, tuple[str, float]] = {}  # running job -> (step, percent), for the Mini App
+
+    def _tell_app(self, job_id: int, text: str) -> str:
+        self.reasons[job_id] = text
+        for old in list(self.reasons)[:-200]:
+            del self.reasons[old]
+        return text
 
     def _keep_for_app(self, job_id: int, path: Path) -> None:
         with contextlib.suppress(OSError):
@@ -391,21 +398,20 @@ class JobWorker:
             logger.error("Job #%d timed out.", job.id)
             limit = self.settings.timeout_for(job.duration_sec)
             await self.db.mark_failed(job.id, f"Job timed out after {limit}s.", current_stage[0])
-            await self._safe_edit_status(job, t(lang, "timeout", job_id=job.id, limit=limit))
+            await self._safe_edit_status(job, self._tell_app(job.id, t(lang, "timeout", job_id=job.id, limit=limit)))
             await self._notify_admins(job, f"timed out after {limit}s", current_stage[0])
         except FileTooBig as exc:
             # Telegram's limit, not a fault of the bot: the user gets a way around it.
             logger.warning("Job #%d: %s", job.id, exc)
             await self.db.mark_failed(job.id, short_error(exc, 1000), "download")
             await self._safe_edit_status(
-                job, "❌ " + t(lang, "e.too_big", max_mb=exc.max_mb,
-                                                   size=exc.size_bytes / 1048576)
+                job, self._tell_app(job.id, "❌ " + t(lang, "e.too_big", max_mb=exc.max_mb, size=exc.size_bytes / 1048576))
             )
         except Exception as exc:
             logger.exception("Job #%d failed at stage %s: %s", job.id, current_stage[0], exc)
             await self.db.mark_failed(job.id, short_error(exc, 1000), current_stage[0])
             detail = short_error(exc)
-            text = f"❌ {html.escape(format_error(exc, self.settings, lang))}"
+            text = self._tell_app(job.id, f"❌ {html.escape(format_error(exc, self.settings, lang))}")
             if job.user_id in self.settings.admin_ids:
                 # The admin sent it: show the real reason right here, no need to open bot.log.
                 text += f"\n\n<code>#{job.id} {html.escape(current_stage[0])}: {html.escape(detail)}</code>"
