@@ -14,6 +14,28 @@
 <script>
 // Telegram's own script may take seconds on a slow connection, so nothing waits for it: the full
 // height and the dark background are asked for directly, and the page draws itself at once.
+// Telegram answers by calling the page (Telegram.WebView.receiveEvent), often before its script is
+// here to be called. What comes early is kept in order and handed over by tgReplay.
+var tgEarly = [];
+function tgReplay() {
+  var view = window.Telegram && window.Telegram.WebView;
+  if (!view || view.receiveEvent === tgKeep) return;
+  tgEarly.splice(0).forEach(function (x) { try { view.receiveEvent(x[0], x[1]); } catch (e) { /* one bad event */ } });
+}
+function tgKeep(type, data) { if (tgEarly.length < 50) tgEarly.push([type, data]); }
+if (!window.Telegram) {
+  window.Telegram = { WebView: { receiveEvent: tgKeep } };
+  window.TelegramGameProxy = { receiveEvent: tgKeep };
+  window.TelegramGameProxy_receiveEvent = tgKeep;
+}
+// Errors are for the admins (/fails), not for the person: the Mini App sends them on when it opens.
+window.addEventListener("error", function (e) {
+  if (!e.message) return;
+  try {
+    var all = JSON.parse(localStorage.getItem("app.errors") || "[]"), one = "tele:" + (e.lineno || 0) + " " + String(e.message).slice(0, 200);
+    if (all.length < 5 && all.indexOf(one) < 0) localStorage.setItem("app.errors", JSON.stringify(all.concat(one)));
+  } catch (x) { /* private mode */ }
+});
 try {
   var P = window.TelegramWebviewProxy;
   if (P) {
@@ -23,7 +45,7 @@ try {
   }
 } catch (e) { /* the script below does the same */ }
 </script>
-<script async id="tgjs" src="https://telegram.org/js/telegram-web-app.js"></script>
+<script async id="tgjs" onload="tgReplay()" src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   @font-face { font-family: Onest; font-weight: 100 900; src: url(../app/fonts/onest-latin-ext-wght-normal.woff2) format("woff2"); unicode-range: U+100-2BA,U+2BD-2C5,U+1E00-1EFF,U+20A0-20AB,U+20AD-20CF; font-display: swap; }
   @font-face { font-family: Onest; font-weight: 100 900; src: url(../app/fonts/onest-cyrillic-ext-wght-normal.woff2) format("woff2"); unicode-range: U+492-49D,U+4A0-4A5,U+4AE-4AF,U+4B2-4B3,U+4B6-4BB,U+4CF-4D9,U+4E2-4EB; font-display: swap; }
@@ -201,7 +223,8 @@ try {
   "use strict";
   document.documentElement.classList.remove("nojs");
   var L = {
-    uz: { play: "Boshlash", wpm: "so'z/daq", left: "qoldi", words: "so'z", edit: "Matn", editTitle: "Matningiz", ok: "Tayyor", cancel: "Bekor qilish", close: "Yopish",
+    uz: { w_off: "Montajga yuborish yoqilmagan edi, endi yuborib ko'ring", w_sending: "Yuborish uzilib qolgan, ochib davom ettiring", w_stopped: "Yuborish to'xtatilgan, ochib davom ettiring", w_net: "Bot javob bermagan, ochib qayta yuboring", w_busy: "Bot band edi, ochib qayta yuboring", w_big: "Yuborilmadi: video juda katta", w_long: "Yuborilmadi: video juda uzun", w_bad: "Yuborilmadi: bot videoni ocha olmadi",
+      play: "Boshlash", wpm: "so'z/daq", left: "qoldi", words: "so'z", edit: "Matn", editTitle: "Matningiz", ok: "Tayyor", cancel: "Bekor qilish", close: "Yopish",
       emptyText: "Gapiradigan matningizni shu yerga yozing yoki qo'ying.", hook: "Hook", noHook: "Hooksiz", end: "Matn tugadi", rec: "Yozish", stop: "To'xtatish", flip: "Kamerani almashtirish", camOn: "Kamerani yoqish",
       size: "Matn o'lchami", mirror: "Matnni ko'zguda ko'rsatish", mirrorSub: "Teleprompter oynasi uchun", follow: "Ovozga qarab yurish", followSub: "Jim tursangiz, matn ham to'xtaydi", cam: "Kamera", camSub: "O'chirsangiz, faqat matn qoladi", top: "Boshiga qaytish",
       camTitle: "Kamera ochilmadi", camDenied: "Kamera va mikrofonga ruxsat bering: telefon sozlamalari → Telegram → Kamera, Mikrofon. Keyin qayta urinib ko'ring. Matn kamerasiz ham yuradi.", camErr: "Bu telefonda kamera ochilmadi. Matn kamerasiz ham yuradi. Telefonning o'z kamerasi bilan olib, shu yerdan yuborsangiz ham bo'ladi.",
@@ -214,7 +237,8 @@ try {
       big: "Video juda katta. Eng ko'pi {n}.", long: "Video juda uzun. Eng ko'pi {n}.", badVideo: "Bot bu videoni ocha olmadi. Yana bir bor olib ko'ring yoki boshqa videoni tanlang.", busy: "Bot hozir band. Birozdan keyin qayta yuboring.", resend: "Qayta yuborish",
       noSave: "Telegram bu telefonda saqlashga ruxsat bermadi. Montajga yuborsangiz, video chatga keladi.", saved: "Saqlangan videolar", savedSub: "Hali yuborilmagan videolar. Telefonda 7 kun turadi.", savedN: "Saqlangan: {n}", del: "O'chirish", sure: "O'chiraymi?", none: "Saqlangan video yo'q.",
       bad: "Havola buzilgan. Botdan teleprompterni qayta oching.", empty: "Teleprompter" },
-    ru: { play: "Старт", wpm: "сл/мин", left: "осталось", words: "слов", edit: "Текст", editTitle: "Ваш текст", ok: "Готово", cancel: "Отмена", close: "Закрыть",
+    ru: { w_off: "Отправка была выключена, попробуйте сейчас", w_sending: "Отправка прервалась, откройте и продолжите", w_stopped: "Отправка остановлена, откройте и продолжите", w_net: "Бот не ответил, откройте и отправьте снова", w_busy: "Бот был занят, откройте и отправьте снова", w_big: "Не отправлено: видео слишком большое", w_long: "Не отправлено: видео слишком длинное", w_bad: "Не отправлено: бот не смог открыть видео",
+      play: "Старт", wpm: "сл/мин", left: "осталось", words: "слов", edit: "Текст", editTitle: "Ваш текст", ok: "Готово", cancel: "Отмена", close: "Закрыть",
       emptyText: "Напишите или вставьте сюда текст, который будете говорить.", hook: "Хук", noHook: "Без хука", end: "Текст закончился", rec: "Снимать", stop: "Остановить", flip: "Сменить камеру", camOn: "Включить камеру",
       size: "Размер текста", mirror: "Отразить текст", mirrorSub: "Для стекла телесуфлёра", follow: "Следовать за голосом", followSub: "Молчите, и текст ждёт", cam: "Камера", camSub: "Без неё остаётся только текст", top: "В начало",
       camTitle: "Камера не открылась", camDenied: "Разрешите камеру и микрофон: настройки телефона → Telegram → Камера, Микрофон. Потом попробуйте снова. Текст работает и без камеры.", camErr: "На этом телефоне камера не открылась. Текст работает и без неё. Можно снять обычной камерой телефона и отправить отсюда.",
@@ -227,7 +251,8 @@ try {
       big: "Видео слишком большое. Максимум {n}.", long: "Видео слишком длинное. Максимум {n}.", badVideo: "Бот не смог открыть это видео. Снимите ещё раз или выберите другое видео.", busy: "Бот сейчас занят. Отправьте чуть позже.", resend: "Отправить снова",
       noSave: "Telegram на этом телефоне не дал сохранить. Отправьте на монтаж, и видео придёт в чат.", saved: "Сохранённые видео", savedSub: "Ещё не отправленные видео. Хранятся в телефоне 7 дней.", savedN: "Сохранено: {n}", del: "Удалить", sure: "Удалить?", none: "Сохранённых видео нет.",
       bad: "Ссылка повреждена. Откройте суфлёр из бота ещё раз.", empty: "Телесуфлёр" },
-    kk: { play: "Бастау", wpm: "сөз/мин", left: "қалды", words: "сөз", edit: "Мәтін", editTitle: "Мәтініңіз", ok: "Дайын", cancel: "Бас тарту", close: "Жабу",
+    kk: { w_off: "Жіберу өшірулі болған, енді байқап көріңіз", w_sending: "Жіберу үзіліп қалған, ашып жалғастырыңыз", w_stopped: "Жіберу тоқтатылған, ашып жалғастырыңыз", w_net: "Бот жауап бермеді, ашып қайта жіберіңіз", w_busy: "Бот бос болмады, ашып қайта жіберіңіз", w_big: "Жіберілмеді: бейне тым үлкен", w_long: "Жіберілмеді: бейне тым ұзақ", w_bad: "Жіберілмеді: бот бейнені аша алмады",
+      play: "Бастау", wpm: "сөз/мин", left: "қалды", words: "сөз", edit: "Мәтін", editTitle: "Мәтініңіз", ok: "Дайын", cancel: "Бас тарту", close: "Жабу",
       emptyText: "Айтатын мәтініңізді осында жазыңыз немесе қойыңыз.", hook: "Хук", noHook: "Хуксыз", end: "Мәтін бітті", rec: "Түсіру", stop: "Тоқтату", flip: "Камераны ауыстыру", camOn: "Камераны қосу",
       size: "Мәтін өлшемі", mirror: "Мәтінді айнада көрсету", mirrorSub: "Суфлёр әйнегі үшін", follow: "Дауысқа қарай жүру", followSub: "Үндемесеңіз, мәтін де тоқтайды", cam: "Камера", camSub: "Өшірсеңіз, тек мәтін қалады", top: "Басына оралу",
       camTitle: "Камера ашылмады", camDenied: "Камера мен микрофонға рұқсат беріңіз: телефон баптаулары → Telegram → Камера, Микрофон. Содан кейін қайта көріңіз. Мәтін камерасыз да жүреді.", camErr: "Бұл телефонда камера ашылмады. Мәтін камерасыз да жүреді. Телефонның өз камерасымен түсіріп, осы жерден жіберуге болады.",
@@ -240,7 +265,8 @@ try {
       big: "Бейне тым үлкен. Ең көбі {n}.", long: "Бейне тым ұзақ. Ең көбі {n}.", badVideo: "Бот бұл бейнені аша алмады. Қайта түсіріңіз не басқа бейне таңдаңыз.", busy: "Бот қазір бос емес. Сәл кейін қайта жіберіңіз.", resend: "Қайта жіберу",
       noSave: "Telegram бұл телефонда сақтауға рұқсат бермеді. Монтажға жіберсеңіз, бейне чатқа келеді.", saved: "Сақталған бейнелер", savedSub: "Әлі жіберілмеген бейнелер. Телефонда 7 күн тұрады.", savedN: "Сақталған: {n}", del: "Жою", sure: "Жоямын ба?", none: "Сақталған бейне жоқ.",
       bad: "Сілтеме бұзылған. Суфлёрді боттан қайта ашыңыз.", empty: "Телесуфлёр" },
-    en: { play: "Start", wpm: "wpm", left: "left", words: "words", edit: "Text", editTitle: "Your text", ok: "Done", cancel: "Cancel", close: "Close",
+    en: { w_off: "Sending was switched off, try it now", w_sending: "Sending was cut off, open it to go on", w_stopped: "Sending was stopped, open it to go on", w_net: "The bot didn't answer, open it to send again", w_busy: "The bot was busy, open it to send again", w_big: "Not sent: the video is too big", w_long: "Not sent: the video is too long", w_bad: "Not sent: the bot couldn't open the video",
+      play: "Start", wpm: "wpm", left: "left", words: "words", edit: "Text", editTitle: "Your text", ok: "Done", cancel: "Cancel", close: "Close",
       emptyText: "Type or paste the words you are going to say.", hook: "Hook", noHook: "No hook", end: "End of the text", rec: "Record", stop: "Stop", flip: "Switch camera", camOn: "Turn on the camera",
       size: "Text size", mirror: "Mirror the text", mirrorSub: "For teleprompter glass", follow: "Follow my voice", followSub: "The text waits while you are silent", cam: "Camera", camSub: "Without it only the text stays", top: "Back to the start",
       camTitle: "The camera didn't open", camDenied: "Allow the camera and microphone: phone settings → Telegram → Camera, Microphone. Then try again. The text works without the camera too.", camErr: "The camera didn't open on this phone. The text works without it. You can film with the phone's own camera and send it from here.",
@@ -746,7 +772,7 @@ try {
     recorder = null; chunks = []; take = null;
     document.body.classList.remove("recording"); toTop(); orient(false);
     if (!blob.size) { drop(mine); closing(false); return cameraFailed(new Error("empty video")); }
-    mine.state = "ready"; mine.size = blob.size;
+    mine.state = "ready"; mine.size = blob.size; mine.why = up ? "" : "off";
     saving.then(function () { return put("takes", mine); }).catch(function () { mine.kept = false; }).then(function () {
       if (mine.kept) { takes.unshift(mine); count(); }
       showTake(mine, blob);
@@ -793,8 +819,16 @@ try {
     });
   }
   function count() {
-    try { localStorage.setItem("tp.saved", String(takes.length)); } catch (e) {}  // the Mini App's home page shows it
+    try {  // the Mini App's home page shows both
+      localStorage.setItem("tp.saved", String(takes.length));
+      localStorage.setItem("tp.why", (takes.filter(function (t) { return t.why; })[0] || {}).why || "");
+    } catch (e) {}
     renderTop();
+  }
+  // Why this video is still on the phone: "off" (nowhere to send it), "sending" (cut off if it stays so), "net"...
+  function mark(t, why) {
+    if (t.file || !t.kept) return;
+    t.why = why; put("takes", t).catch(function () {}); count();
   }
   function loadTakes() {
     return run("takes", "readonly", function (s) { return s.getAll(); }).then(function (rows) {
@@ -825,6 +859,7 @@ try {
       row.className = "take"; main.className = "g"; del.className = "side";
       b.textContent = when(t); s.textContent = (t.state === "rec" ? "" : fmt(t.sec) + " · ") + mb(t.size);
       main.appendChild(b); main.appendChild(s);
+      if (T["w_" + t.why]) { var y = document.createElement("small"); y.textContent = T["w_" + t.why]; main.appendChild(document.createElement("br")); main.appendChild(y); }
       main.onclick = function () { blobOf(t).then(function (blob) { hide("listPanel"); showTake(t, blob); }, function () { toast(T.badVideo); }); };
       del.innerHTML = ic("del"); del.setAttribute("aria-label", T.del);
       del.onclick = function () {
@@ -947,6 +982,7 @@ try {
     var t = shown.t, blob = shown.blob, piece = 2097152, v = $("takeVideo");
     var job = sendJob = { at: 0, size: blob.size, off: false, note: "", x: null };
     if (v.pause) v.pause();
+    mark(t, "sending");
     $("meter").hidden = false; progress(job); closing(true); keepAwake(true);
     fill("takeRow", [[T.stopSend, function () { job.off = true; if (job.x) job.x.abort(); if (job.wake) job.wake(); }]]);
     function next() {
@@ -973,6 +1009,7 @@ try {
   }
   function notSent(t, e) {
     $("meter").hidden = true; closing(t.kept === false);
+    mark(t, /^(stopped|big|long|bad|busy)$/.test(e.code) ? e.code : "net");
     if (e.code === "stopped") { takeText(T.done, t.kept === false ? T.notKept : T.kept); return takeButtons(); }
     var texts = { big: say("big", mb((up && up.m || 400) * 1048576)), long: say("long", fmt(maxSec)), bad: T.badVideo, busy: T.busy };
     if (texts[e.code]) { takeText(T.notSent, texts[e.code]); return takeButtons(T.resend); }
@@ -1116,11 +1153,7 @@ try {
     });
   }
 
-  // Any script error shows on the screen, so a screenshot says what went wrong.
   window.tpTexts = L;  // for tests
-  window.addEventListener("error", function (e) {
-    try { toast("⚠️ " + (e.message || "error") + (e.lineno ? " (" + e.lineno + ")" : ""), 8000); } catch (x) {}
-  });
   function connect() {
     var t = window.Telegram && window.Telegram.WebApp;
     if (inTelegram || !t || !((t.platform && t.platform !== "unknown") || t.initData)) return inTelegram;
@@ -1143,11 +1176,11 @@ try {
       function retry() {
         if (!opened || ++tries > 2) return done();
         var again_ = document.createElement("script");
-        again_.onload = function () { connect(); done(); };
+        again_.onload = function () { tgReplay(); connect(); done(); };
         again_.onerror = function () { setTimeout(retry, 1200); };
         again_.src = "https://telegram.org/js/telegram-web-app.js"; document.head.appendChild(again_);
       }
-      if (window.Telegram || !js || !js.src) { connect(); return done(); }
+      if ((window.Telegram && window.Telegram.WebApp) || !js || !js.src) { connect(); return done(); }
       js.addEventListener("load", function () { connect(); done(); });
       js.addEventListener("error", retry);
       setTimeout(function () { connect(); done(); }, opened ? 9000 : 2500);

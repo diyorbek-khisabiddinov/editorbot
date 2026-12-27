@@ -14,6 +14,28 @@
 <script>
 // Telegram's own script may take seconds on a slow connection, so nothing waits for it: the full
 // height and the dark background are asked for directly, and the page draws itself at once.
+// Telegram answers by calling the page (Telegram.WebView.receiveEvent), often before its script is
+// here to be called. What comes early is kept in order and handed over by tgReplay.
+var tgEarly = [];
+function tgReplay() {
+  var view = window.Telegram && window.Telegram.WebView;
+  if (!view || view.receiveEvent === tgKeep) return;
+  tgEarly.splice(0).forEach(function (x) { try { view.receiveEvent(x[0], x[1]); } catch (e) { /* one bad event */ } });
+}
+function tgKeep(type, data) { if (tgEarly.length < 50) tgEarly.push([type, data]); }
+if (!window.Telegram) {
+  window.Telegram = { WebView: { receiveEvent: tgKeep } };
+  window.TelegramGameProxy = { receiveEvent: tgKeep };
+  window.TelegramGameProxy_receiveEvent = tgKeep;
+}
+// Errors are for the admins (/fails), not for the person: the Mini App sends them on when it opens.
+window.addEventListener("error", function (e) {
+  if (!e.message) return;
+  try {
+    var all = JSON.parse(localStorage.getItem("app.errors") || "[]"), one = "app:" + (e.lineno || 0) + " " + String(e.message).slice(0, 200);
+    if (all.length < 5 && all.indexOf(one) < 0) localStorage.setItem("app.errors", JSON.stringify(all.concat(one)));
+  } catch (x) { /* private mode */ }
+});
 try {
   var P = window.TelegramWebviewProxy;
   if (P) {
@@ -23,7 +45,7 @@ try {
   }
 } catch (e) { /* the script below does the same */ }
 </script>
-<script async id="tgjs" src="https://telegram.org/js/telegram-web-app.js"></script>
+<script async id="tgjs" onload="tgReplay()" src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 @font-face{font-family:Onest;font-weight:100 900;src:url(fonts/onest-latin-ext-wght-normal.woff2) format("woff2");unicode-range:U+100-2BA,U+2BD-2C5,U+1E00-1EFF,U+20A0-20AB,U+20AD-20CF;font-display:swap}
 @font-face{font-family:Onest;font-weight:100 900;src:url(fonts/onest-cyrillic-ext-wght-normal.woff2) format("woff2");unicode-range:U+492-49D,U+4A0-4A5,U+4AE-4AF,U+4B2-4B3,U+4B6-4BB,U+4CF-4D9,U+4E2-4EB;font-display:swap}
@@ -295,7 +317,7 @@ uz: {
   writing: "Ssenariy yozilyapti…", hooksT: "Boshlanishi, birini tanlang", bodyT: "Matn, {n} soniya", postT: "Post matni", copy: "Nusxa olish", copied: "Nusxa olindi", filmIt: "Suflyor bilan olish", another: "Boshqa variant", newTopic: "Yangi mavzu", inLang: "Boshqa tilda", leftN: "Bugun yana {n} ta ssenariy", join: "Kanalga o'tish", subT: "Ssenariy yozish {ch} kanaliga obuna bo'lganlarga bepul. Obuna bo'lib, shu yerga qayting.", failT: "Hozir ssenariy yozib bo'lmadi, AI xizmatlari band. Bir daqiqadan keyin qayta urinib ko'ring, bu limitdan ketmadi.",
   home: "Bosh", style: "Uslub", script: "Ssenariy", set: "Sozlama", bal: "Balans", change: "Almashtirish",
   send: "Video yuborish", videos: "{n} ta video", endless: "Cheksiz", scTile: "Ssenariy yozdirish", scTileSub: "3 ta hook va matn",
-  tpTile: "Suflyor va kamera", tpTileSub: "o'qib video oling", savedV: "Yuborilmagan video: {n}", savedSub: "Ko'rish va montajga yuborish", invTile: "Do'st chaqiring, {n} ta video oling", invPlain: "Do'st chaqirish",
+  tpTile: "Suflyor va kamera", tpTileSub: "o'qib video oling", savedV: "Yuborilmagan video: {n}", savedSub: "Hali yuborilmagan: ko'ring va montajga yuboring", w_off: "Montajga yuborish yoqilmagan edi, endi yuborib ko'ring", w_sending: "Yuborish uzilib qolgan, ochib davom ettiring", w_stopped: "Yuborish to'xtatilgan, ochib davom ettiring", w_net: "Bot javob bermagan, ochib qayta yuboring", w_busy: "Bot band edi, ochib qayta yuboring", w_big: "Yuborilmadi: video juda katta", w_long: "Yuborilmadi: video juda uzun", w_bad: "Yuborilmadi: bot videoni ocha olmadi", invTile: "Do'st chaqiring, {n} ta video oling", invPlain: "Do'st chaqirish",
   autoName: "Avto uslub", own: "O'zingizniki", cutN: "{n} ta pauza qisqardi", cutNo: "Pauzalar qoladi", stateAt: "{t} dagi holat",
   styleSub: "Subtitr va kesish birga tanlanadi.", classic: "Klassik", auto: "Avto", autoSub: "Bot mavzu va gapirish tezligiga qarab o'zi tanlaydi",
   sample: "Namuna: {n}", take: "Shu uslubni tanlash", close: "Yopish", save: "Saqlash", undo: "O'zgarishlarni qaytarish",
@@ -316,7 +338,7 @@ ru: {
   writing: "Пишу сценарий…", hooksT: "Начало, выберите одно", bodyT: "Текст, {n} сек", postT: "Текст поста", copy: "Скопировать", copied: "Скопировано", filmIt: "Снять с суфлёром", another: "Другой вариант", newTopic: "Новая тема", inLang: "На другом языке", leftN: "Сегодня осталось сценариев: {n}", join: "Открыть канал", subT: "Сценарии бесплатны для подписчиков {ch}. Подпишитесь и вернитесь сюда.", failT: "Сейчас не получилось написать сценарий, AI-сервисы заняты. Попробуйте через минуту, лимит не потрачен.",
   home: "Главная", style: "Стиль", script: "Сценарий", set: "Настройки", bal: "Баланс", change: "Сменить",
   send: "Отправить видео", videos: "{n} видео", endless: "Без лимита", scTile: "Написать сценарий", scTileSub: "3 хука и текст",
-  tpTile: "Суфлёр и камера", tpTileSub: "читайте и снимайте", savedV: "Не отправлено видео: {n}", savedSub: "Посмотреть и отправить на монтаж", invTile: "Позовите друга, получите {n} видео", invPlain: "Позвать друга",
+  tpTile: "Суфлёр и камера", tpTileSub: "читайте и снимайте", savedV: "Не отправлено видео: {n}", savedSub: "Ещё не отправлено: посмотрите и отправьте на монтаж", w_off: "Отправка была выключена, попробуйте сейчас", w_sending: "Отправка прервалась, откройте и продолжите", w_stopped: "Отправка остановлена, откройте и продолжите", w_net: "Бот не ответил, откройте и отправьте снова", w_busy: "Бот был занят, откройте и отправьте снова", w_big: "Не отправлено: видео слишком большое", w_long: "Не отправлено: видео слишком длинное", w_bad: "Не отправлено: бот не смог открыть видео", invTile: "Позовите друга, получите {n} видео", invPlain: "Позвать друга",
   autoName: "Автостиль", own: "Свой стиль", cutN: "Сокращено пауз: {n}", cutNo: "Паузы остаются", stateAt: "Данные на {t}",
   styleSub: "Субтитры и монтаж выбираются вместе.", classic: "Классика", auto: "Авто", autoSub: "Бот выберет сам по теме и темпу речи",
   sample: "Пример: {n}", take: "Выбрать этот стиль", close: "Закрыть", save: "Сохранить", undo: "Отменить изменения",
@@ -337,7 +359,7 @@ kk: {
   writing: "Сценарий жазылып жатыр…", hooksT: "Басталуы, біреуін таңдаңыз", bodyT: "Мәтін, {n} секунд", postT: "Пост мәтіні", copy: "Көшіру", copied: "Көшірілді", filmIt: "Суфлёрмен түсіру", another: "Басқа нұсқа", newTopic: "Жаңа тақырып", inLang: "Басқа тілде", leftN: "Бүгін тағы {n} сценарий", join: "Арнаға өту", subT: "Сценарий {ch} арнасына жазылғандарға тегін. Жазылып, осында оралыңыз.", failT: "Қазір сценарий жазу мүмкін болмады, AI қызметтері бос емес. Бір минуттан кейін қайталап көріңіз, лимит жұмсалған жоқ.",
   home: "Басты", style: "Стиль", script: "Сценарий", set: "Баптау", bal: "Баланс", change: "Ауыстыру",
   send: "Бейне жіберу", videos: "{n} бейне", endless: "Шексіз", scTile: "Сценарий жаздыру", scTileSub: "3 хук және мәтін",
-  tpTile: "Суфлёр мен камера", tpTileSub: "оқып түсіріңіз", savedV: "Жіберілмеген бейне: {n}", savedSub: "Көру және монтажға жіберу", invTile: "Дос шақырыңыз, {n} бейне алыңыз", invPlain: "Дос шақыру",
+  tpTile: "Суфлёр мен камера", tpTileSub: "оқып түсіріңіз", savedV: "Жіберілмеген бейне: {n}", savedSub: "Әлі жіберілмеген: көріп, монтажға жіберіңіз", w_off: "Жіберу өшірулі болған, енді байқап көріңіз", w_sending: "Жіберу үзіліп қалған, ашып жалғастырыңыз", w_stopped: "Жіберу тоқтатылған, ашып жалғастырыңыз", w_net: "Бот жауап бермеді, ашып қайта жіберіңіз", w_busy: "Бот бос болмады, ашып қайта жіберіңіз", w_big: "Жіберілмеді: бейне тым үлкен", w_long: "Жіберілмеді: бейне тым ұзақ", w_bad: "Жіберілмеді: бот бейнені аша алмады", invTile: "Дос шақырыңыз, {n} бейне алыңыз", invPlain: "Дос шақыру",
   autoName: "Авто стиль", own: "Өз стиліңіз", cutN: "{n} кідіріс қысқарды", cutNo: "Кідірістер қалады", stateAt: "{t} кездегі күй",
   styleSub: "Субтитр мен монтаж бірге таңдалады.", classic: "Классика", auto: "Авто", autoSub: "Бот тақырып пен сөйлеу қарқынына қарай өзі таңдайды",
   sample: "Үлгі: {n}", take: "Осы стильді таңдау", close: "Жабу", save: "Сақтау", undo: "Өзгерістерді қайтару",
@@ -358,7 +380,7 @@ en: {
   writing: "Writing the script…", hooksT: "The opening, pick one", bodyT: "Text, {n} seconds", postT: "Post text", copy: "Copy", copied: "Copied", filmIt: "Film with the teleprompter", another: "Another version", newTopic: "New topic", inLang: "In another language", leftN: "Scripts left today: {n}", join: "Open the channel", subT: "Scripts are free for subscribers of {ch}. Subscribe and come back here.", failT: "The script could not be written now, the AI services are busy. Try again in a minute, it did not use your limit.",
   home: "Home", style: "Style", script: "Script", set: "Settings", bal: "Balance", change: "Change",
   send: "Send a video", videos: "{n} videos", endless: "Unlimited", scTile: "Write a script", scTileSub: "3 hooks and the text",
-  tpTile: "Teleprompter and camera", tpTileSub: "read the text and film", savedV: "Videos not sent yet: {n}", savedSub: "Look and send to editing", invTile: "Invite a friend, get {n} videos", invPlain: "Invite a friend",
+  tpTile: "Teleprompter and camera", tpTileSub: "read the text and film", savedV: "Videos not sent yet: {n}", savedSub: "Not sent yet: look and send to editing", w_off: "Sending was switched off, try it now", w_sending: "Sending was cut off, open it to go on", w_stopped: "Sending was stopped, open it to go on", w_net: "The bot didn't answer, open it to send again", w_busy: "The bot was busy, open it to send again", w_big: "Not sent: the video is too big", w_long: "Not sent: the video is too long", w_bad: "Not sent: the bot couldn't open the video", invTile: "Invite a friend, get {n} videos", invPlain: "Invite a friend",
   autoName: "Auto style", own: "Your own style", cutN: "Pauses shortened: {n}", cutNo: "Pauses stay", stateAt: "As of {t}",
   styleSub: "Subtitles and cuts are picked together.", classic: "Classic", auto: "Auto", autoSub: "The bot picks by your topic and speaking pace",
   sample: "Sample: {n}", take: "Use this style", close: "Close", save: "Save", undo: "Undo changes",
@@ -542,11 +564,18 @@ function adopt(d) {
   jobs = Array.isArray(d.jobs) ? d.jobs : jobs;
   try { localStorage.setItem("app.state", JSON.stringify({ ...d, up: undefined, jobs: undefined })); } catch (e) { /* private mode */ }
 }
+// Errors of both pages (kept by the listener at the top) go to the admins.
+function report() {
+  let e = [];
+  try { e = JSON.parse(localStorage.getItem("app.errors")) || []; localStorage.removeItem("app.errors"); } catch (x) { return; }
+  if (e.length) api("POST", "/app/error", { e, on: `${tg ? tg.platform + " " + tg.version : "?"}` }).catch(() => {});
+}
 function sync() {
   if (!link || (!link.k && !inTelegram)) return Promise.resolve();
   if (!syncing) syncing = (async () => {
     try { adopt(await api("GET", "/app/state", null, 10000)); live = true; } catch (e) { live = false; }
     down = !live; syncing = null;
+    if (live) report();
     draw(); again();
     if (live && !busy && writing()) recover();
   })();
@@ -808,7 +837,7 @@ function draw() {
   $("tiles").hidden = !st.sc && !st.tp;
   $("tiles").style.gridTemplateColumns = st.sc && st.tp ? "" : "minmax(0,1fr)";
   $("tSaved").hidden = !kept();
-  $("tSaved").innerHTML = ic("up") + `<span class="g"><strong>${esc(say("savedV", { n: kept() }))}</strong><br><small class="mute">${esc(T.savedSub)}</small></span>` + ic("go");
+  $("tSaved").innerHTML = ic("up") + `<span class="g"><strong>${esc(say("savedV", { n: kept() }))}</strong><br><small class="mute">${esc(T["w_" + keptWhy()] || T.savedSub)}</small></span>` + ic("go");
   $("tInv").innerHTML = ic("gift") + `<span class="g"><strong>${esc(st.rb ? say("invTile", { n: st.rb }) : T.invPlain)}</strong></span>` + ic("go");
 
   $("auto").innerHTML = ic("style") + `<span class="g"><strong style="font-size:18px;font-weight:650">${esc(T.auto)}</strong><small>${esc(T.autoSub)}</small></span>`;
@@ -851,8 +880,9 @@ function chrome() {
   } catch (e) { /* old Telegram */ }
 }
 function go(t) { tab = t; draw(); scrollTo(0, 0); }
-// A script error shows on the screen, so a screenshot says what went wrong.
-window.addEventListener("error", e => { if (e.message) toast("⚠️ " + e.message + (e.lineno ? " (" + e.lineno + ")" : "")); });
+// An error that stopped the page before it was drawn is the only one shown, for a screenshot.
+let drawn = false;
+window.addEventListener("error", e => { if (!drawn && e.lineno && e.message) toast("⚠️ " + e.message + " (" + e.lineno + ")"); });
 let last;
 function sheet(html) { $("toast").classList.remove("on"); last = document.activeElement; $("sin").innerHTML = html; $("sheet").classList.add("on"); $("sin").focus({ preventScroll: true }); chrome(); }
 function shut() { $("sheet").classList.remove("on"); $("sin").innerHTML = ""; if (last && last.focus) last.focus({ preventScroll: true }); chrome(); }
@@ -893,6 +923,8 @@ function toFriend() {
   if (inviteLink()) copyText(inviteLink());
 }
 // The teleprompter page keeps videos that weren't sent yet and counts them here.
+// Why the newest of them is still here, when sending was tried: "net", "sending" (cut off)...
+const keptWhy = () => { try { return localStorage.getItem("tp.why") || ""; } catch (e) { return ""; } };
 const kept = () => { try { return Math.max(0, parseInt(localStorage.getItem("tp.saved"), 10) || 0); } catch (e) { return 0; } };
 const b64 = x => { let bin = ""; new TextEncoder().encode(JSON.stringify(x)).forEach(c => { bin += String.fromCharCode(c); }); return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
 function prompter(extra, script) {
@@ -975,14 +1007,14 @@ function connect() {
 // The script may be here already, still loading, or lost on a bad connection (then twice more).
 function fetchTg(left) {
   const js = document.createElement("script");
-  js.onload = connect;
+  js.onload = () => { tgReplay(); connect(); };
   js.onerror = () => { if (left) setTimeout(fetchTg, 1500, left - 1); else { lost = true; if (opened) toast(noTg()); } };
   js.src = "https://telegram.org/js/telegram-web-app.js";
   document.head.appendChild(js);
 }
-window.addEventListener("load", () => { connect(); if (!window.Telegram && opened) fetchTg(1); });
+window.addEventListener("load", () => { connect(); if (!window.Telegram.WebApp && opened) fetchTg(1); });
 try { result = JSON.parse(localStorage.getItem("app.script")) || null; if (result && (!result.ok || !Array.isArray(result.hooks))) result = null; } catch (e) { result = null; }
-draw();
+draw(); drawn = true;
 connect();
 if (link && link.k && !inTelegram) sync(); // our own pass needs nothing from Telegram's script
 $("tgjs").addEventListener("load", connect);

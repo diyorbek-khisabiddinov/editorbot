@@ -286,6 +286,18 @@ class CleanTests(unittest.TestCase):
                 self._clean(mp4, limit=1)
             self.assertEqual(long.exception.code, "long")
 
+    def test_mp4_with_opus_and_mov_with_pcm(self) -> None:
+        """Chrome on Android puts Opus sound into .mp4, some iPhone apps PCM into .mov: each fits only one of FFmpeg's two writers."""
+        with tempfile.TemporaryDirectory() as tmp:
+            android, iphone = Path(tmp) / "a.part", Path(tmp) / "b.part"
+            self._make(android, "-c:v", "mpeg4", "-c:a", "libopus", "-strict", "-2", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4")
+            self._make(iphone, "-c:v", "mpeg4", "-c:a", "pcm_s16le", "-f", "mov")
+            self.assertEqual(iphone.read_bytes()[8:12], b"qt  ")
+            for src in (android, iphone):
+                seconds, info = self._clean(src)
+                self.assertAlmostEqual(seconds, 2, delta=0.3)
+                self.assertEqual({s["codec_type"] for s in info["streams"]}, {"video", "audio"})
+
     def test_not_a_video(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             secret = Path(tmp) / "secret.txt"

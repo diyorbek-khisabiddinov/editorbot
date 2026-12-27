@@ -497,9 +497,16 @@ async def recent_failures(db: JobDatabase, limit: int = 10) -> str:
         "NOT LIKE '%cancelled by user%' ORDER BY id DESC LIMIT ?;",
         (limit,),
     )
+    pages = await db.fetch_all(
+        "SELECT detail, COUNT(*) AS n, MAX(ts) AS at FROM events WHERE kind = 'app_error' AND ts > ? "
+        "GROUP BY detail ORDER BY at DESC LIMIT 5;", (time.time() - 7 * 86400,))
+    app = "\n".join(["📱 <b>Ilova sahifasidagi xatolar, 7 kun</b>", *(
+        f"{time.strftime('%d.%m %H:%M', time.localtime(float(p['at'])))} · {p['n']} marta · <code>{html.escape(str(p['detail']))}</code>"
+        for p in pages)]) if pages else ""
     if not rows:
-        return "✅ Xato bo'lgan video yo'q."
-    out = [f"❌ <b>So'nggi {len(rows)} ta xato</b>"]
+        return "✅ Xato bo'lgan video yo'q." + (f"\n\n{app}" if app else "")
+    out = [app] if app else []
+    out.append(f"❌ <b>So'nggi {len(rows)} ta xato</b>")
     for j in rows:
         when = time.strftime("%d.%m %H:%M", time.localtime(float(j["finished_at"] or 0)))
         reason = classify_failure(j["error_message"], j["fail_stage"])

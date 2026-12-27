@@ -335,13 +335,22 @@ async def clean_video(src: Path, dst: Path, *, ffmpeg: str, ffprobe: str, max_se
     a length or an index. .mp4 and .mov stay in their family, which keeps the "turned" mark of
     phone videos. Returns the length in seconds."""
     with src.open("rb") as f:
-        kind = container_of(f.read(12))
+        head = f.read(12)
+    kind = container_of(head)
     if kind is None:
         raise Refused(415, "bad")
-    code, _out = await _run([ffmpeg, "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file", "-fflags", "+genpts",
-                             "-f", kind, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
-                             "-f", kind, str(dst)], 240)
-    if code != 0 or not dst.is_file():
+    # Chrome on Android writes Opus sound (some also VP9) into .mp4: FFmpeg's "mov" refuses to write
+    # those, "mp4" doesn't. iPhone's .mov is the other way round. The last one takes anything.
+    into = ["matroska"] if kind == "matroska" else ["mov", "mp4", "matroska"] if head[8:12] == b"qt  " else ["mp4", "mov", "matroska"]
+    code = 1
+    for as_kind in into:
+        code, _out = await _run([ffmpeg, "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file", "-fflags", "+genpts",
+                                 "-f", kind, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+                                 "-strict", "-2", "-f", as_kind, str(dst)], 240)
+        if code == 0 and dst.is_file():
+            kind = "matroska" if as_kind == "matroska" else "mov"
+            break
+    else:
         raise Refused(415, "bad")
     code, out = await _run([ffprobe, "-v", "error", "-protocol_whitelist", "file", "-f", kind,
                             "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(dst)], 60)
