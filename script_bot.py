@@ -615,7 +615,7 @@ def create_script_router(
 
     async def _send_html(bot: Any, chat_id: int, user_id: int, data: dict, lang: str, how: str) -> None:
         assert prompter is not None
-        page = prompter.html(data)
+        page = prompter.html(data, notice=t(lang, "tp.file_nojs"))
         if page is None:
             await bot.send_message(chat_id, t(lang, "tp.no_page"))
             return

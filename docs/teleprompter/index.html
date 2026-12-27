@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="uz">
+<html lang="uz" class="nojs">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -73,6 +73,13 @@
   .panel .row { display: flex; gap: 10px; flex-wrap: wrap; }
   .panel .row .btn { flex: 1; padding: 14px; font-size: 17px; text-align: center; }
   .panel video { width: 100%; max-height: 50vh; border-radius: 12px; background: #111; }
+  /* Without JavaScript (Telegram's file preview on iPhone): the text as a plain page, no controls. */
+  #nojs { display: none; margin: 0 auto; max-width: 860px; padding: 16px 7vw 0; color: var(--accent); font-size: 17px; line-height: 1.45; }
+  html.nojs, html.nojs body { overflow: auto; height: auto; }
+  html.nojs #scroller { position: static; overflow: visible; }
+  html.nojs #text { padding: 16px 7vw 40px; }
+  html.nojs .bar, html.nojs #marker, html.nojs .fadeTop, html.nojs .fadeBottom, html.nojs #cam, html.nojs #shade { display: none; }
+  html.nojs #nojs { display: block; }
   #toast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: rgba(40,40,40,.95);
     padding: 10px 16px; border-radius: 12px; font-size: 15px; z-index: 20; display: none; max-width: 90vw; text-align: center; }
 </style>
@@ -80,6 +87,7 @@
 <body>
 <video id="cam" playsinline muted autoplay></video>
 <div id="shade"></div>
+<p id="nojs"></p>
 <div id="scroller"><div id="text"></div></div>
 <div class="fadeTop"></div><div class="fadeBottom"></div>
 <div id="marker"></div>
@@ -117,6 +125,7 @@
 <script>
 (function () {
   "use strict";
+  document.documentElement.classList.remove("nojs");
   var L = {
     uz: { play: "Boshlash", paused: "Pauza", wpm: "so'z/daq", left: "qoldi", edit: "Matnni o'zgartirish", ok: "Tayyor",
       cancel: "Bekor qilish", empty: "Teleprompter", emptyText: "Gapiradigan matningizni shu yerga yozing yoki qo'ying.",

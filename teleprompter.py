@@ -8,7 +8,8 @@ don't send that part, and the page reads it on the phone.
 
 When the page is not reachable (Pages not switched on yet, no internet, the address too long for
 a button), the bot sends the same page as an .html file with the text inside instead, which
-opens in Chrome or Safari.
+opens in Chrome on Android. Telegram on iPhone previews the file without JavaScript, so the
+text is also written into it as plain paragraphs (readable, not scrolling).
 
 Settings (.env):
 - TELEPROMPTER=0 turns the teleprompter off.
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import html as html_lib
 import json
 import logging
 import time
@@ -38,6 +40,8 @@ DEFAULT_URL = "https://diyorbek-khisabiddinov.github.io/editorbot/teleprompter/"
 PAGE_FILE = Path(__file__).resolve().parent / "docs" / "teleprompter" / "index.html"
 MARKER = 'name="editorbot-teleprompter"'  # the page's own <meta>, so a 404 page never counts
 DATA_SLOT = '<script id="tp-data" type="application/json"></script>'
+TEXT_SLOT = '<div id="text"></div>'
+NOJS_SLOT = '<p id="nojs"></p>'
 PLAIN_MAX_URL = 2000  # up to this length the address carries plain base64 (works on any phone)
 DEFAULT_MAX_URL = 3500  # longer addresses go as the .html file instead
 MAX_TEXT = 6000
@@ -115,8 +119,12 @@ def webapp_url(base: str, data: Mapping, *, max_len: int = DEFAULT_MAX_URL) -> s
     return url if len(url) <= max_len else None
 
 
-def standalone_html(data: Mapping, page_file: Path = PAGE_FILE) -> bytes | None:
-    """The page as one file with the text inside, for phones that can't open the Mini App."""
+def standalone_html(data: Mapping, page_file: Path = PAGE_FILE, notice: str = "") -> bytes | None:
+    """The page as one file with the text inside, for phones that can't open the Mini App.
+
+    The text is also written into the page as plain paragraphs, with `notice` above it: Telegram
+    on iPhone shows an .html file in a preview that runs no JavaScript, and that preview would
+    otherwise be an empty black page."""
     try:
         page = page_file.read_text(encoding="utf-8")
     except OSError:
@@ -128,6 +136,12 @@ def standalone_html(data: Mapping, page_file: Path = PAGE_FILE) -> bytes | None:
     # Safe inside <script>: no "<", ">" or "&" can end the block early; JSON reads them back.
     blob = blob.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     filled = DATA_SLOT.replace("></script>", f">{blob}</script>")
+    esc = lambda s: html_lib.escape(str(s), quote=False)  # noqa: E731
+    paras = [f'<p class="hook">{esc(data["h"][0])}</p>'] if data.get("h") else []
+    paras += [f"<p>{esc(line)}</p>" for line in str(data.get("b") or "").split("\n") if line.strip()]
+    page = page.replace(TEXT_SLOT, '<div id="text">' + "".join(paras) + "</div>", 1)
+    if notice:
+        page = page.replace(NOJS_SLOT, f'<p id="nojs">{esc(notice)}</p>', 1)
     return page.replace(DATA_SLOT, filled, 1).encode("utf-8")
 
 
@@ -145,7 +159,8 @@ class PageCheck:
     is, 5 min when it isn't, so the button shows up soon after Pages is switched on."""
 
     def __init__(self, url: str, fetch: Fetch | None = None, *, ok_ttl: float = 1800.0,
-                 fail_ttl: float = 300.0, clock: Callable[[], float] = time.monotonic) -> None:
+                 fail_ttl: float = 300.0, clock: Callable[[], float] = time.monotonic,
+                 on_change: Callable[[bool, str], Awaitable[None]] | None = None) -> None:
         self.url = url
         self._fetch = fetch or _http_get
         self.ok_ttl, self.fail_ttl = ok_ttl, fail_ttl
@@ -154,6 +169,7 @@ class PageCheck:
         self._at = 0.0
         self._task: asyncio.Task | None = None
         self.last_error = ""
+        self._on_change = on_change  # (live, error): told when the page goes down or comes back
 
     @property
     def known(self) -> bool | None:
@@ -166,9 +182,16 @@ class PageCheck:
         except Exception as exc:  # noqa: BLE001 - any failure means "not live now"
             ok = False
             self.last_error = f"{type(exc).__name__}: {exc}"[:200]
-        if ok != self._ok:
+        changed = ok != self._ok
+        first = self._ok is None
+        if changed:
             logger.info("Teleprompter page %s: %s.", self.url, "live" if ok else f"not live ({self.last_error})")
         self._ok, self._at = ok, self._clock()
+        if changed and self._on_change is not None and not (first and ok):
+            try:
+                await self._on_change(ok, self.last_error)
+            except Exception:  # noqa: BLE001 - an alert must never break the check
+                logger.debug("Teleprompter alert failed.", exc_info=True)
         return ok
 
     async def live(self, wait: float = 3.0) -> bool:
@@ -188,10 +211,12 @@ class Teleprompter:
     """What the bot needs: the Mini App address for a text, or the .html file."""
 
     def __init__(self, settings: TeleprompterSettings, *, fetch: Fetch | None = None,
-                 page_file: Path = PAGE_FILE, clock: Callable[[], float] = time.monotonic) -> None:
+                 page_file: Path = PAGE_FILE, clock: Callable[[], float] = time.monotonic,
+                 on_change: Callable[[bool, str], Awaitable[None]] | None = None) -> None:
         self.settings = settings
         self.page_file = page_file
-        self.check = PageCheck(settings.url, fetch, clock=clock) if settings.url else None
+        self.check = (PageCheck(settings.url, fetch, clock=clock, on_change=on_change)
+                      if settings.url else None)
 
     @property
     def enabled(self) -> bool:
@@ -205,5 +230,15 @@ class Teleprompter:
             return None
         return webapp_url(self.settings.url, data, max_len=self.settings.max_url)
 
-    def html(self, data: Mapping) -> bytes | None:
-        return standalone_html(data, self.page_file)
+    def html(self, data: Mapping, notice: str = "") -> bytes | None:
+        return standalone_html(data, self.page_file, notice)
+
+
+def page_alert(url: str, live: bool, error: str) -> str:
+    """The admins' message when the Mini App page goes down or comes back."""
+    if live:
+        return f"✅ Teleprompter sahifasi ishlayapti: {url}\nEndi /script ostida Mini App tugmasi chiqadi."
+    return (f"⚠️ Teleprompter sahifasi ochilmayapti: {url}\n{error}\n\n"
+            "Shu sababli bot teleprompterni .html fayl qilib yuboryapti, iPhone'da u aylanmaydi.\n"
+            "GitHub'da repo → Settings → Pages → «Deploy from a branch», branch main, papka /docs → Save. "
+            "Yoqilgach bir necha daqiqada o'zi tuzaladi.")
