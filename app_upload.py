@@ -8,8 +8,14 @@ reaches it through a tunnel (tunnel.py) or the owner's own address (APP_UPLOAD_U
   made from the bot token. The bot writes it into that user's own Mini App button, after "#", a
   part browsers never send to a web server. A pass is good for a day, and only to send a video
   that its owner gets back in their own chat, within their own limits.
-- How: POST /up/new, then PUT /up/<id>?o=<offset> piece by piece, then POST /up/<id>/end. A piece
-  that got lost is sent again from the size already here, so a bad connection only costs time.
+- How: POST /up/new, then the pieces with PUT /up/<id>, then POST /up/<id>/end. The page sends
+  several pieces at once, each with its place in the X-App-At header, and sends only a lost one
+  again. The place is not in the address, because a browser asks for permission (OPTIONS, a whole
+  trip there and back) once per address. Pages from before December 28 put it there (?o=<offset>)
+  and send strictly one after another; that still works.
+- Sending ahead: {"size": 0, "ahead": true} opens a video that is still being filmed. Its size
+  comes with a second POST /up/new, when the person presses "send"; before that nothing is edited or
+  counted, and it is deleted with POST /up/<id>/off or after AHEAD_SECONDS.
 - Checks: size, number and disk space here; type and length with ffprobe at the end. The file is
   copied into a clean container (no re-encoding) before the editor sees it. Free videos, the
   channel, bonuses and bought videos are counted by the bot like for any other video.
@@ -41,14 +47,19 @@ from urllib.parse import parse_qsl
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_MB = 400  # two minutes of 1080p from the page are about 125 MB
+DEFAULT_MAX_MB = 400  # two minutes of 1080p from the page are about 95 MB
 DEFAULT_PORT = 8787  # only for APP_UPLOAD_URL; the tunnel gets any free port
 PASS_SECONDS = 24 * 3600
-PIECE = 2 * 1024 * 1024
-MAX_PIECE = 16 * 1024 * 1024
+PIECE = 2 * 1024 * 1024  # for pages that send one piece after another
+PART = 1024 * 1024  # for pages that send several at once
+MANY = 4  # so many at once
+MAX_PIECE = 4 * 1024 * 1024
 STALE_SECONDS = 24 * 3600  # an unfinished video is dropped after this
 MAX_OPEN_PER_USER = 3
 MAX_NEW_PER_DAY = 30
+MAX_AHEAD_PER_DAY = 60  # takes sent while filming, most of them never "sent" by the person
+AHEAD_SECONDS = 3600  # such a take is dropped after this, unless the person sends it
+AHEAD_GUESS = 150 * 1024 * 1024  # disk space kept for one
 FREE_DISK = 2 * 1024**3
 FOLDER = "app_uploads"
 TELEGRAM = "tma "  # before Telegram's initData in the pass header
@@ -101,11 +112,31 @@ class Refused(Exception):
 @dataclass
 class Upload:
     user_id: int
-    size: int
+    size: int  # 0: still being filmed (sent ahead)
     path: Path
     at: float
+    have: list[tuple[int, int]] = field(default_factory=list)  # the parts that are here, in order
+    gone: bool = False
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     result: dict | None = None  # answer to "end", kept in case the page asks again
+
+    @property
+    def start(self) -> int:
+        """Everything before this is here."""
+        return self.have[0][1] if self.have and self.have[0][0] == 0 else 0
+
+    @property
+    def bytes_here(self) -> int:
+        return sum(b - a for a, b in self.have)
+
+    def add(self, a: int, b: int) -> None:
+        merged: list[tuple[int, int]] = []
+        for x, y in sorted([*self.have, (a, b)]):
+            if merged and x <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(y, merged[-1][1]))
+            else:
+                merged.append((x, y))
+        self.have = merged
 
 
 # (user_id, file, seconds) -> what the page is told: {"ok": 1}, plus {"wait": 1} when the bot's
@@ -128,7 +159,9 @@ class AppUploads:
         self._free = free_disk or (lambda p: shutil.disk_usage(p).free)
         self.uploads: dict[tuple[int, str], Upload] = {}
         self._new: dict[int, list[float]] = {}
-        self._pieces = asyncio.Semaphore(8)  # at most 8 pieces in memory at once
+        self._ahead: dict[int, list[float]] = {}
+        self._pieces = asyncio.Semaphore(24)  # at most 24 pieces in memory at once
+        self._sending: dict[int, int] = {}  # user id -> pieces on their way now
         self._ends = asyncio.Semaphore(1)
         self._telegram_key = hmac.new(b"WebAppData", secret.encode(), hashlib.sha256).digest()
         self._calls: dict[int, list[float]] = {}
@@ -178,14 +211,15 @@ class AppUploads:
             headers |= {
                 "Access-Control-Allow-Origin": origin,
                 "Access-Control-Allow-Methods": "GET, POST, PUT",
-                "Access-Control-Allow-Headers": "X-App-Pass, Content-Type",
+                "Access-Control-Allow-Headers": "X-App-Pass, X-App-At, Content-Type",
                 "Access-Control-Max-Age": "7200",
             }
         return headers
 
     async def handle(self, method: str, path: str, *, upload_pass: str | None = None, offset: str = "",
-                     length: int | None = None, read: Callable[[int], Awaitable[bytes]]) -> tuple[int, dict]:
-        """One request. `read(limit)` gives the body, or raises Refused(413) when it is longer."""
+                     at: str | None = None, length: int | None = None, read: Callable[[int], Awaitable[bytes]]) -> tuple[int, dict]:
+        """One request. `read(limit)` gives the body, or raises Refused(413) when it is longer.
+        `at` (X-App-At) is a piece's place in the video; `offset` is what older pages send."""
         try:
             if method == "OPTIONS":
                 return 200, {}
@@ -197,17 +231,25 @@ class AppUploads:
                 return 200, await self.api(user_id, method, path, await read(8000))
             if method == "POST" and path == "/up/new":
                 return 200, await self._start(user_id, await read(2000))
-            m = re.fullmatch(r"/up/([a-z0-9]{8,40})(/end)?", path)
+            m = re.fullmatch(r"/up/([a-z0-9]{8,40})(/end|/off)?", path)
             if m and method == ("POST" if m[2] else "PUT"):
                 up = self.uploads.get((user_id, m[1]))
                 if up is None:
                     raise Refused(404, "gone")
                 if m[2]:
-                    return 200, await self._finish(up)
+                    return 200, await (self._finish(up) if m[2] == "/end" else self._off(up, (user_id, m[1])))
                 if length is not None and length > MAX_PIECE:
                     raise Refused(413, "big")
-                async with self._pieces:
-                    return await self._piece(up, offset, await read(MAX_PIECE))
+                if self._sending.get(user_id, 0) >= 2 * MANY:
+                    raise Refused(429, "busy")
+                self._sending[user_id] = self._sending.get(user_id, 0) + 1
+                try:
+                    async with self._pieces:
+                        return await self._piece(up, offset, at, await read(MAX_PIECE))
+                finally:
+                    self._sending[user_id] -= 1
+                    if not self._sending[user_id]:
+                        del self._sending[user_id]
             raise Refused(404, "path")
         except Refused as exc:
             return exc.status, {"e": exc.code}
@@ -227,12 +269,14 @@ class AppUploads:
     def _drop(self, key: tuple[int, str]) -> None:
         up = self.uploads.pop(key, None)
         if up is not None:
+            up.gone = True
             with contextlib.suppress(OSError):
                 up.path.unlink(missing_ok=True)
 
     def prune(self) -> None:
-        old = self._clock() - STALE_SECONDS
-        for key in [k for k, u in self.uploads.items() if u.at < old and not u.lock.locked()]:
+        now = self._clock()
+        for key in [k for k, u in self.uploads.items()
+                    if u.at < now - (STALE_SECONDS if u.size else AHEAD_SECONDS) and not u.lock.locked()]:
             self._drop(key)
 
     def clear_leftovers(self) -> None:
@@ -245,59 +289,96 @@ class AppUploads:
             name, size = data["id"], data["size"]
         except (ValueError, KeyError, TypeError, RecursionError):
             raise Refused(400, "request") from None
-        if not isinstance(name, str) or not _ID.fullmatch(name) or type(size) is not int or size <= 0:
+        ahead = data.get("ahead") is True and type(size) is int and size == 0
+        if not isinstance(name, str) or not _ID.fullmatch(name) or type(size) is not int or (size <= 0 and not ahead):
             raise Refused(400, "request")
         self.prune()
-        key = (user_id, name)
-        up = self.uploads.get(key)
-        if up is not None and up.size == size:
-            up.at = self._clock()
-            return {"o": size if up.result else _size(up.path), "piece": PIECE}
+        key, now = (user_id, name), self._clock()
         if size > self.max_bytes:
             raise Refused(413, "big")
-        now = self._clock()
-        recent = [at for at in self._new.get(user_id, []) if at > now - 86400]
-        if len(recent) >= MAX_NEW_PER_DAY:
-            raise Refused(429, "busy")
-        mine = sorted((u.at, k) for k, u in self.uploads.items() if k[0] == user_id and not u.lock.locked())
-        for _at, old in mine[: max(0, len(mine) - MAX_OPEN_PER_USER + 1)]:
+        up = self.uploads.get(key)
+        if up is not None and (ahead or up.size == size):
+            up.at = now
+            return self._state(up)
+        if up is not None and not up.size and (not up.have or up.have[-1][1] <= size):
+            self._count_new(self._new, user_id, MAX_NEW_PER_DAY)
+            up.size, up.at = size, now  # filmed, and the person pressed "send"
+            return self._state(up)
+        if up is not None:  # the same name with another size: starts anew
+            if up.lock.locked():
+                raise Refused(429, "busy")
+            self._drop(key)
+        mine = sorted((u.size > 0, u.at, k) for k, u in self.uploads.items() if k[0] == user_id and not u.lock.locked())
+        spare = mine[: max(0, len(mine) - MAX_OPEN_PER_USER + 1)]
+        if ahead and any(waits for waits, _at, _key in spare):
+            raise Refused(429, "busy")  # a video that waits to be sent on is worth more
+        self._count_new(self._ahead if ahead else self._new, user_id, MAX_AHEAD_PER_DAY if ahead else MAX_NEW_PER_DAY)
+        for _waits, _at, old in spare:
             self._drop(old)  # someone starting a fourth video has given up on the first
         self.folder.mkdir(parents=True, exist_ok=True)
         # Room for the videos on their way here, this one and its clean copy.
-        waiting = sum(u.size for u in self.uploads.values() if u.result is None)
-        if self._free(self.folder) < FREE_DISK + waiting + 2 * size:
+        guess = min(AHEAD_GUESS, self.max_bytes)
+        waiting = sum(u.size or guess for u in self.uploads.values() if u.result is None)
+        if self._free(self.folder) < FREE_DISK + waiting + 2 * (size or guess):
             logger.warning("App upload refused: the disk is almost full.")
             raise Refused(507, "busy")
         path = self.folder / f"{user_id}_{secrets.token_hex(8)}.part"
         path.touch()
-        self._new[user_id] = [*recent, now]
-        self.uploads[key] = Upload(user_id=user_id, size=size, path=path, at=now)
-        return {"o": 0, "piece": PIECE}
+        up = self.uploads[key] = Upload(user_id=user_id, size=size, path=path, at=now)
+        if ahead:
+            asyncio.get_running_loop().call_later(AHEAD_SECONDS + 5, self.prune)
+        return self._state(up)
 
-    async def _piece(self, up: Upload, offset: str, body: bytes) -> tuple[int, dict]:
+    def _count_new(self, counts: dict[int, list[float]], user_id: int, most: int) -> None:
+        now = self._clock()
+        recent = [at for at in counts.get(user_id, []) if at > now - 86400]
+        if len(recent) >= most:
+            raise Refused(429, "busy")
+        counts[user_id] = [*recent, now]
+
+    @staticmethod
+    def _state(up: Upload) -> dict:
+        """What the page goes on from. "o" and "piece" are for pages that send in order."""
+        have = [(0, up.size)] if up.result else up.have
+        return {"o": up.size if up.result else up.start, "piece": PIECE, "part": PART, "many": MANY, "have": have}
+
+    async def _off(self, up: Upload, key: tuple[int, str]) -> dict:
+        """The person films again: what was sent ahead goes. A video they did send stays."""
         async with up.lock:
+            if not up.size and not up.gone:
+                self._drop(key)
+        return {"ok": 1}
+
+    async def _piece(self, up: Upload, offset: str, at: str | None, body: bytes) -> tuple[int, dict]:
+        async with up.lock:
+            if up.gone:
+                raise Refused(404, "gone")
             if up.result is not None:
                 return 200, {"o": up.size}
-            have = _size(up.path)
-            if not offset.isdecimal() or len(offset) > 15 or int(offset) != have:
-                return 409, {"o": have}  # the page goes on from what is here
-            if not body or have + len(body) > up.size:
+            place = offset if at is None else at
+            number = int(place) if place.isdecimal() and place.isascii() and len(place) <= 15 else -1
+            if at is None and number != up.start:
+                return 409, {"o": up.start}  # the page goes on from what is here
+            if number < 0 or not body or number + len(body) > (up.size or self.max_bytes):
                 raise Refused(400, "request")
 
             def write() -> None:
                 with up.path.open("r+b") as f:
-                    f.seek(have)
+                    f.seek(number)
                     f.write(body)
 
             await asyncio.to_thread(write)
+            up.add(number, number + len(body))
             up.at = self._clock()
-            return 200, {"o": have + len(body)}
+            return 200, {"o": up.start}
 
     async def _finish(self, up: Upload) -> dict:
         async with up.lock:
             if up.result is not None:
                 return up.result
-            if _size(up.path) != up.size:
+            if up.gone:
+                raise Refused(404, "gone")
+            if not up.size or up.have != [(0, up.size)]:
                 raise Refused(400, "request")
             clean = up.path.with_suffix(".clean")
             try:
@@ -407,7 +488,7 @@ async def serve(uploads: AppUploads, port: int = 0) -> tuple[Any, int]:
 
         status, body = await uploads.handle(
             request.method, request.path, upload_pass=request.headers.get("X-App-Pass"),
-            offset=request.query.get("o", ""), length=request.content_length, read=read)
+            offset=request.query.get("o", ""), at=request.headers.get("X-App-At"), length=request.content_length, read=read)
         return web.json_response(body, status=status, headers=uploads.cors(request.headers.get("Origin")))
 
     app = web.Application()

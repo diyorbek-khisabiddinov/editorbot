@@ -18,7 +18,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from app_upload import (
+    AHEAD_SECONDS,
     APP_VIDEO,
+    MANY,
+    MAX_AHEAD_PER_DAY,
     MAX_NEW_PER_DAY,
     MAX_OPEN_PER_USER,
     PASS_SECONDS,
@@ -64,13 +67,14 @@ def uploads(tmp: str, **over) -> AppUploads:  # type: ignore[no-untyped-def]
     return up
 
 
-async def ask(up: AppUploads, method: str, path: str, body: bytes = b"", *, who: str | None = None, o: str = ""):  # type: ignore[no-untyped-def]
+async def ask(up: AppUploads, method: str, path: str, body: bytes = b"", *, who: str | None = None, o: str = "",
+              at: str | None = None):  # type: ignore[no-untyped-def]
     async def read(limit: int) -> bytes:
         if len(body) > limit:
             raise Refused(413, "big")
         return body
 
-    return await up.handle(method, path, upload_pass=who, offset=o, length=len(body), read=read)
+    return await up.handle(method, path, upload_pass=who, offset=o, at=at, length=len(body), read=read)
 
 
 def start_body(size: int, name: str = "abcdef12", **over) -> bytes:  # type: ignore[no-untyped-def]
@@ -125,6 +129,102 @@ class ReceiverTests(unittest.TestCase):
             self.assertEqual(await ask(up, "POST", path + "/end", who=who), (200, {"ok": 1}))  # asked twice
             self.assertEqual(up.got, [(5, video, 7.0)])  # type: ignore[attr-defined] # edited (and counted) once
             self.assertEqual(list(up.folder.iterdir()), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run(go(tmp))
+
+    def test_several_pieces_at_once_in_any_order(self) -> None:
+        async def go(tmp: str) -> None:
+            up = uploads(tmp)
+            who, video, path = up.make_pass(5), bytes(range(256)) * 40, "/up/abcdef12"
+            first = (await ask(up, "POST", "/up/new", start_body(len(video)), who=who))[1]
+            self.assertEqual((first["many"], first["have"]), (MANY, []))
+            for a in (6000, 2000, 6000):  # the last one: its answer got lost, it comes again
+                self.assertEqual(await ask(up, "PUT", path, video[a:a + 2000], who=who, at=str(a)), (200, {"o": 0}))
+            self.assertEqual((await ask(up, "POST", path + "/end", who=who))[0], 400)  # holes
+            self.assertEqual((await ask(up, "POST", "/up/new", start_body(len(video)), who=who))[1]["have"], [(2000, 4000), (6000, 8000)])
+            # A page from before goes on with the same video in its own way.
+            self.assertEqual(await ask(up, "PUT", path, video[:2000], who=who, o="0"), (200, {"o": 4000}))
+            self.assertEqual(await ask(up, "PUT", path, video[2000:4000], who=who, o="2000"), (409, {"o": 4000}))
+            await asyncio.gather(*(ask(up, "PUT", path, video[a:b], who=who, at=str(a)) for a, b in ((8000, 10240), (4000, 6000))))
+            for bad in ("", "-1", "1e3", "²", "9" * 40, "10240", "10239"):
+                self.assertEqual((await ask(up, "PUT", path, b"xy", who=who, at=bad))[0], 400, bad)
+            self.assertEqual(await ask(up, "POST", path + "/end", who=who), (200, {"ok": 1}))
+            self.assertEqual(up.got, [(5, video, 7.0)])  # type: ignore[attr-defined]
+            self.assertEqual((await ask(up, "POST", "/up/new", start_body(len(video)), who=who))[1]["have"], [(0, len(video))])
+            # The same name with another size starts anew and leaves no file behind.
+            await ask(up, "POST", "/up/new", start_body(20, "other123"), who=who)
+            await ask(up, "PUT", "/up/other123", b"x" * 20, who=who, at="0")
+            self.assertEqual((await ask(up, "POST", "/up/new", start_body(30, "other123"), who=who))[1]["have"], [])
+            self.assertEqual(len(list(up.folder.iterdir())), 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run(go(tmp))
+
+    def test_one_person_cannot_take_every_place(self) -> None:
+        async def go(tmp: str) -> None:
+            up, gate = uploads(tmp), asyncio.Event()
+            who = up.make_pass(5)
+            await ask(up, "POST", "/up/new", start_body(100), who=who)
+
+            async def slow(limit: int) -> bytes:
+                await gate.wait()
+                return b"x"
+
+            def put(user: str):  # type: ignore[no-untyped-def]
+                return asyncio.create_task(up.handle("PUT", "/up/abcdef12", upload_pass=user, at="0", length=1, read=slow))
+
+            waiting = [put(who) for _ in range(2 * MANY)]
+            await asyncio.sleep(0)
+            self.assertEqual(await put(who), (429, {"e": "busy"}))
+            gate.set()
+            self.assertTrue(all(status == 200 for status, _ in await asyncio.gather(*waiting)))
+            self.assertEqual(up._sending, {})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run(go(tmp))
+
+    def test_sent_ahead_while_filming(self) -> None:
+        async def go(tmp: str) -> None:
+            now = [1000.0]
+            up = uploads(tmp, clock=lambda: now[0])
+            who, video, path = up.make_pass(5), b"abcdefghij" * 100, "/up/abcdef12"
+            opened = start_body(0, ahead=True)
+            for bad in (start_body(0), start_body(0, ahead=1), start_body(-1, ahead=True), start_body(False, ahead=True)):
+                self.assertEqual((await ask(up, "POST", "/up/new", bad, who=who))[0], 400, bad)
+            self.assertEqual((await ask(up, "POST", "/up/new", opened, who=who))[1]["have"], [])
+            await ask(up, "PUT", path, video[:400], who=who, at="0")
+            await ask(up, "PUT", path, video[400:], who=who, at="400")
+            # All of it is here, but the person did not press "send": nothing is edited or counted.
+            self.assertEqual((await ask(up, "POST", path + "/end", who=who))[0], 400)
+            self.assertEqual((up.got, up._new), ([], {}))  # type: ignore[attr-defined]
+            self.assertEqual((await ask(up, "PUT", path, b"x", who=who, at=str(up.max_bytes)))[0], 400)
+            self.assertEqual((await ask(up, "POST", "/up/new", start_body(1000), who=who))[1]["have"], [(0, 1000)])
+            self.assertEqual(await ask(up, "POST", path + "/off", who=who), (200, {"ok": 1}))  # too late: it was sent
+            self.assertEqual(await ask(up, "POST", path + "/end", who=who), (200, {"ok": 1}))
+            self.assertEqual(up.got, [(5, video, 7.0)])  # type: ignore[attr-defined]
+
+            # Filmed again: what was sent ahead is deleted at once. Forgotten: after an hour.
+            await ask(up, "POST", "/up/new", start_body(0, "retake01", ahead=True), who=who)
+            self.assertEqual((await ask(up, "POST", "/up/retake01/off", who=up.make_pass(6)))[0], 404)
+            self.assertEqual((await ask(up, "POST", "/up/retake01/off", who=who))[0], 200)
+            self.assertEqual((await ask(up, "PUT", "/up/retake01", b"x", who=who, at="0"))[0], 404)
+            await ask(up, "POST", "/up/new", start_body(0, "forgot01", ahead=True), who=who)
+            self.assertEqual(len(list(up.folder.iterdir())), 1)
+            now[0] += AHEAD_SECONDS + 1
+            up.prune()
+            self.assertEqual(list(up.folder.iterdir()), [])
+
+            # It never pushes out videos that wait to be sent on, and it is limited too.
+            for i in range(MAX_OPEN_PER_USER):
+                await ask(up, "POST", "/up/new", start_body(10, f"video{i:04}"), who=who)
+            self.assertEqual((await ask(up, "POST", "/up/new", opened, who=who))[0], 429)
+            other = up.make_pass(6)
+            last = [(await ask(up, "POST", "/up/new", start_body(0, f"ahead{i:04}", ahead=True), who=other))[0]
+                    for i in range(MAX_AHEAD_PER_DAY + 1)]
+            self.assertEqual((last[-2], last[-1]), (200, 429))
+            self.assertLessEqual(len([k for k in up.uploads if k[0] == 6]), MAX_OPEN_PER_USER)
+            self.assertEqual((await ask(up, "POST", "/up/new", start_body(10), who=other))[0], 200)  # sending still works
 
         with tempfile.TemporaryDirectory() as tmp:
             run(go(tmp))
@@ -216,12 +316,14 @@ class ReceiverTests(unittest.TestCase):
                 async with aiohttp.ClientSession(trust_env=False) as web:
                     async with web.options(base + "/up/new", headers={"Origin": PAGE_ORIGIN}) as r:
                         self.assertEqual(r.status, 200)
-                        self.assertIn("X-App-Pass", r.headers["Access-Control-Allow-Headers"])
+                        self.assertIn("X-App-Pass, X-App-At", r.headers["Access-Control-Allow-Headers"])
                     async with web.get(base + "/up/ping") as r:
                         self.assertEqual((await r.json())["id"], up.instance)
                     async with web.post(base + "/up/new", data=start_body(len(video)), headers=head) as r:
                         self.assertEqual((await r.json())["o"], 0)
-                    async with web.put(base + "/up/abcdef12?o=0", data=video, headers=head) as r:
+                    async with web.put(base + "/up/abcdef12", data=video[200_000:], headers=head | {"X-App-At": "200000"}) as r:
+                        self.assertEqual((r.status, await r.json()), (200, {"o": 0}))
+                    async with web.put(base + "/up/abcdef12?o=0", data=video[:200_000], headers=head) as r:
                         self.assertEqual((r.status, await r.json()), (200, {"o": len(video)}))
                     async with web.post(base + "/up/abcdef12/end", headers=head) as r:
                         self.assertEqual((r.status, await r.json()), (200, {"ok": 1}))
@@ -694,7 +796,7 @@ class QueueTests(unittest.TestCase):
 class PageTests(unittest.TestCase):
     def test_page_and_receiver_speak_the_same(self) -> None:
         page = PAGE_FILE.read_text(encoding="utf-8")
-        for part in ('"X-App-Pass"', '"/up/new"', '"/end"', "editor-takes", 'JSON.stringify({ a: "camera" })', "width: { ideal: 1920 }"):
+        for part in ('"X-App-Pass"', '"/up/new"', '"/end"', '"X-App-At"', '"/off"', '"?o="', "ahead: true", "editor-takes", 'JSON.stringify({ a: "camera" })', "width: { ideal: 1920 }"):
             self.assertIn(part, page)
         app = (PAGE_FILE.parent.parent / "app" / "index.html").read_text(encoding="utf-8")
         self.assertIn('"&up=" + b64(', app)
