@@ -2,7 +2,7 @@
 // stdin and that every text exists in every language. Used by test_miniapp.py.
 "use strict";
 const fs = require("fs"), vm = require("vm");
-const page = fs.readFileSync(process.argv[2], "utf8");
+const page = fs.readFileSync(process.argv[2], "utf8").replace(/\r\n/g, "\n"); // git on Windows checks out CRLF
 const script = page.match(/<script>\n([\s\S]*?)<\/script>/)[1];
 const data = page.match(/<script id="style-data" type="application\/json">([\s\S]*?)<\/script>/)[1];
 const el = id => new Proxy({ textContent: id === "style-data" ? data : "", dataset: {}, style: {}, children: [],
