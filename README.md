@@ -407,8 +407,16 @@ uchun faqat Stars'ga ruxsat beradi, shuning uchun BotFather'da hech narsa sozlas
 `/script` mavzudan 30-60 soniyalik ssenariy yozadi. Mavzuni buyruq bilan birga (`/script kafe ochish`)
 yoki keyingi xabarda matn yoki ovozli xabar qilib yuborsa bo'ladi.
 
-- Javob mavzu yozilgan tilda (mavzu juda qisqa bo'lsa, bot tilida): birinchi 3 soniya uchun 3 xil hook,
-  hookdan keyin aytiladigan matn (nusxalash tugmasi bilan), post matni va heshteglar, qanday suratga olish.
+- Javob: birinchi 3 soniya uchun 3 xil hook, hookdan keyin aytiladigan matn (nusxalash tugmasi bilan),
+  post matni va heshteglar, qanday suratga olish.
+- Til: (1) mavzuda so'ralgan til («..., ruscha yozing», «напиши на казахском», «in English»), (2) /script
+  savoli ostidagi tugmalar bilan tanlangan til (`users.script_lang`, saqlanadi), (3) «Avto»: mavzu yozilgan
+  til, juda qisqa bo'lsa ovozda gapirilgan til yoki bot tili. Tanlangan tilda boshqa alifboda javob kelsa,
+  bir marta qayta so'raladi. Ssenariy ostidagi 🇺🇿 🇷🇺 🇰🇿 🇬🇧 tugmalari o'sha mavzuni boshqa tilda yozadi
+  (yangi variant sifatida hisoblanadi) va shu tilni keyingi mavzular uchun saqlaydi.
+- Ovozli mavzu: Telegram Opus ovozi FFmpeg bilan 16 kHz WAV qilinadi, avval audio model (`AI_LISTEN`,
+  Gemini) eshitadi, bo'lmasa nutqni tanish zanjiri (`AI_TRANSCRIBE`). Tushunilgan matn ssenariy tepasida
+  ko'rsatiladi, noto'g'ri bo'lsa «✍️ Yangi mavzu» bilan matn yoziladi.
 - Matn botning montajiga moslab yoziladi: bir kishi telefonga bir dublda gapiradi, bot pauza va
   takrorlarni kesadi, har so'zni subtitr qiladi, hookni sarlavha qiladi. Oxirida videoni botga yuborish taklifi.
 - «🔄 Boshqa variant» boshqa yondashuv va yangi hooklar bilan yozadi, «✍️ Yangi mavzu» yangisini so'raydi.

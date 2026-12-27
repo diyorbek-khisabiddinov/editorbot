@@ -1278,19 +1278,45 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "📝 <b>Video mavzusini yozing</b> yoki ovozli xabar yuboring.\n\n"
         "Masalan: <i>«Kafe ochmoqchi bo'lganlar qiladigan 3 xato»</i> yoki "
         "<i>«Mening do'konimdagi yangi qishki kurtkalar»</i>.\n"
-        "Kimga mo'ljallanganini ham yozsangiz, ssenariy yanada aniq chiqadi.",
+        "Kimga mo'ljallanganini ham yozsangiz, ssenariy yanada aniq chiqadi.\n\n"
+        "🌐 Ssenariy tilini pastdan tanlang. «Avto» bo'lsa, mavzu qaysi tilda bo'lsa, o'sha tilda yozaman. "
+        "Mavzuning o'zida ham aytsangiz bo'ladi: <i>«…, ruscha yozing»</i>.",
         "📝 <b>Напишите тему видео</b> или отправьте голосовое.\n\n"
         "Например: <i>«3 ошибки тех, кто хочет открыть кафе»</i> или "
         "<i>«Новые зимние куртки в моём магазине»</i>.\n"
-        "Если укажете, для кого видео, сценарий будет точнее.",
+        "Если укажете, для кого видео, сценарий будет точнее.\n\n"
+        "🌐 Язык сценария выберите ниже. «Авто» — пишу на языке темы. "
+        "Можно сказать и в самой теме: <i>«…, напиши на казахском»</i>.",
         "📝 <b>Бейне тақырыбын жазыңыз</b> немесе дауыстық хабар жіберіңіз.\n\n"
         "Мысалы: <i>«Кафе ашқысы келетіндердің 3 қатесі»</i> немесе "
         "<i>«Дүкенімдегі жаңа қысқы күртелер»</i>.\n"
-        "Кімге арналғанын жазсаңыз, сценарий нақтырақ шығады.",
+        "Кімге арналғанын жазсаңыз, сценарий нақтырақ шығады.\n\n"
+        "🌐 Сценарий тілін төменнен таңдаңыз. «Авто» болса, тақырып қай тілде болса, сол тілде жазамын. "
+        "Тақырыптың өзінде де айтуға болады: <i>«…, орысша жаз»</i>.",
         "📝 <b>Send the video topic</b> as text or a voice message.\n\n"
         "For example: <i>“3 mistakes people make when opening a cafe”</i> or "
         "<i>“New winter jackets in my shop”</i>.\n"
-        "Say who it's for and the script gets sharper.",
+        "Say who it's for and the script gets sharper.\n\n"
+        "🌐 Pick the script language below. “Auto” writes in the topic's language. "
+        "You can also say it in the topic: <i>“…, in Russian”</i>.",
+    ),
+    "scr.lang.auto": ("🌐 Avto (mavzu tilida)", "🌐 Авто (язык темы)", "🌐 Авто (тақырып тілінде)",
+                      "🌐 Auto (topic's language)"),
+    "scr.lang.uz": ("O'zbekcha", "Узбекский", "Өзбекше", "Uzbek"),
+    "scr.lang.ru": ("Ruscha", "Русский", "Орысша", "Russian"),
+    "scr.lang.kk": ("Qozoqcha", "Казахский", "Қазақша", "Kazakh"),
+    "scr.lang.en": ("Inglizcha", "Английский", "Ағылшынша", "English"),
+    "scr.lang_set": (
+        "Ssenariy tili: {language}",
+        "Язык сценария: {language}",
+        "Сценарий тілі: {language}",
+        "Script language: {language}",
+    ),
+    "scr.heard_fix": (
+        "🎙 Tushunganim: «{topic}»\nNoto'g'ri bo'lsa, «✍️ Yangi mavzu»ni bosib, matn bilan yozing.",
+        "🎙 Я понял так: «{topic}»\nЕсли неверно, нажмите «✍️ Новая тема» и напишите текстом.",
+        "🎙 Түсінгенім: «{topic}»\nДұрыс болмаса, «✍️ Жаңа тақырып» басып, мәтінмен жазыңыз.",
+        "🎙 What I heard: “{topic}”\nIf that's wrong, tap “✍️ New topic” and type it.",
     ),
     "scr.writing": (
         "✍️ Ssenariy yozilmoqda...",
@@ -1305,10 +1331,10 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "🎙 Topic: “{topic}”",
     ),
     "scr.title": (
-        "📝 <b>Ssenariy</b> · taxminan {sec} soniya",
-        "📝 <b>Сценарий</b> · примерно {sec} сек",
-        "📝 <b>Сценарий</b> · шамамен {sec} секунд",
-        "📝 <b>Script</b> · about {sec} seconds",
+        "📝 <b>Ssenariy</b> · {language} · taxminan {sec} soniya",
+        "📝 <b>Сценарий</b> · {language} · примерно {sec} сек",
+        "📝 <b>Сценарий</b> · {language} · шамамен {sec} секунд",
+        "📝 <b>Script</b> · {language} · about {sec} seconds",
     ),
     "scr.hooks": (
         "🎣 <b>Birinchi 3 soniya</b> — bittasini tanlab, shu bilan boshlang:",

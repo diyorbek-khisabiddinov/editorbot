@@ -216,6 +216,8 @@ class JobDatabase:
             ("bonus_videos", "INTEGER NOT NULL DEFAULT 0"),
             # Videos bought with Telegram Stars (payments.py), used once the free limit is reached.
             ("paid_videos", "INTEGER NOT NULL DEFAULT 0"),
+            # /script: the language the user picked for scripts (uz, ru, kk, en); NULL = the topic's own.
+            ("script_lang", "TEXT"),
         ):
             if col not in user_cols:
                 await conn.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl};")
@@ -841,6 +843,25 @@ class JobDatabase:
             ON CONFLICT(user_id) DO UPDATE SET lang = excluded.lang, updated_at = excluded.updated_at;
             """,
             (user_id, lang, time.time()),
+        )
+        await conn.commit()
+
+    async def get_script_lang(self, user_id: int) -> str | None:
+        """Language picked for /script (script_bot.py), or None = write in the topic's language."""
+        conn = self._require_conn()
+        async with conn.execute("SELECT script_lang FROM users WHERE user_id = ?;", (user_id,)) as cur:
+            row = await cur.fetchone()
+        return str(row["script_lang"]) if row and row["script_lang"] else None
+
+    async def set_script_lang(self, user_id: int, lang: str | None) -> None:
+        conn = self._require_conn()
+        now = time.time()
+        await conn.execute(
+            """
+            INSERT INTO users (user_id, first_seen, last_seen, script_lang) VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET script_lang = excluded.script_lang;
+            """,
+            (user_id, now, now, lang or None),
         )
         await conn.commit()
 
