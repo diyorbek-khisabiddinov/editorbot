@@ -12,7 +12,9 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import time
+import traceback
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -20,7 +22,7 @@ from sqlite3 import Row
 from types import SimpleNamespace
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter, TelegramServerError
 from aiogram.filters import Command
 from aiogram.types import (
     BotCommand,
@@ -1668,18 +1670,35 @@ async def program_download_loop(notify, worker, request_exit, *, every: float = 
     return False
 
 
+async def reach_telegram(bot: Bot, *, sleep=asyncio.sleep) -> User:  # noqa: ANN001
+    """The bot's own account. Waits as long as the internet or Telegram is away: at that moment a
+    start must not fail (after /update a failed start would even go back to the old version)."""
+    wait = 3.0
+    while True:
+        try:
+            return await bot.get_me()
+        except (TelegramNetworkError, TelegramServerError, TelegramRetryAfter) as exc:
+            logger.warning("Telegram can't be reached yet (%s); trying again in %d s.", type(exc).__name__, wait)
+        await sleep(wait)
+        wait = min(wait * 2, 30.0)
+
+
 async def main() -> int:
     """Run the bot; stop the local Bot API server it started (if any) on the way out."""
     early_logs: list[str] = []
+    opened: list[JobDatabase] = []
     server = await start_local_server(early_logs)
     try:
-        return await _run(early_logs)
+        return await _run(early_logs, opened)
     finally:
+        for db in opened:  # still open when the start failed half-way; its thread would keep the process alive
+            with contextlib.suppress(Exception):
+                await db.close()
         if server is not None:
             await asyncio.to_thread(server.stop)
 
 
-async def _run(early_logs: list[str]) -> int:
+async def _run(early_logs: list[str], opened: list[JobDatabase]) -> int:
     """Initialize services, clean stale temp dirs, and run bot + worker.
 
     Returns the process exit code: 0, or EXIT_UPDATE / EXIT_RESTART for run.py to start it again.
@@ -1698,6 +1717,7 @@ async def _run(early_logs: list[str]) -> int:
     cleanup_stale_tmp(settings.tmp_dir)
 
     db = JobDatabase(settings.db_path)
+    opened.append(db)
     await db.connect()
     crashed = await db.fail_crash_looping_jobs()
     await db.recover_stale_processing_jobs()
@@ -1772,6 +1792,7 @@ async def _run(early_logs: list[str]) -> int:
     dp.message.outer_middleware(activity)
     dp.callback_query.outer_middleware(activity)
 
+    me = await reach_telegram(bot)
     checker: SubscriptionChecker | None = None
     if settings.subscription.enabled:
         async def fetch_member(channel: str | int, user_id: int) -> tuple[str, bool | None]:
@@ -1781,7 +1802,6 @@ async def _run(early_logs: list[str]) -> int:
         checker = SubscriptionChecker(
             settings.subscription, fetch_member, exempt_ids=settings.admin_ids, notify=notify_admins
         )
-        me = await bot.get_me()
         await checker.verify_bot_access(me.id)
         # No middleware any more: the bot, /buy and bought videos work for everyone; only a
         # free video asks for the channel (create_router's _check_limits).
@@ -1981,5 +2001,25 @@ async def _run(early_logs: list[str]) -> int:
     return exit_code[0]
 
 
+def run_main() -> int:
+    try:
+        return asyncio.run(main())
+    except KeyboardInterrupt:
+        return 130
+    except BaseException:  # noqa: BLE001 - run.py shows it to the admins and starts the bot again
+        traceback.print_exc()
+        return 1
+
+
+def leave(code: int) -> None:
+    """End the process now. A thread that never finishes would otherwise keep a dead bot's process
+    alive, and run.py starts the bot again only once the process has ended."""
+    logging.shutdown()
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(Exception):
+            stream.flush()
+    os._exit(code)
+
+
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    leave(run_main())
