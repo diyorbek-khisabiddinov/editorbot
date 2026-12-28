@@ -89,7 +89,7 @@ MAX_URL = 3500
 MAX_DATA_BYTES = 4096  # Telegram's own limit for sendData
 MAX_TOPIC = 600
 AUTO = "auto"
-SCREENS = ("home", "style", "script", "set", "bal")  # the page's own names for them
+SCREENS = ("home", "vids", "style", "script", "set", "bal")  # the page's own names for them
 _OFF = {"0", "off", "no", "false", "none", "-"}
 
 # What the page may set, and to which values. The same choices as on the /settings panel.

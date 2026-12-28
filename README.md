@@ -495,6 +495,10 @@ Server kerak emas, hamma buyruqlar avvalgidek ishlayveradi.
 
 `/camera` yoqilgan bo'lsa, ilova bot bilan to'g'ridan to'g'ri gaplashadi (`app_api.py`) va chatga qaytarmaydi:
 
+- **Ekranlar:** «Bosh» (galereyadan, kameradan yoki linkdan video, hozir ketayotgan montaj, ssenariy), «Videolar»,
+  «Uslub» (tayyor uslublar va 4 guruhli nozik sozlash), «Profil» (balans, paketlar, taklif, bot tili). Tugma
+  manzilidagi `&go=` kerakli ekranni ochadi: `vids`, `style`, `set`, `script`, `bal`.
+- **Tanlov o'zi saqlanadi**, bot bilan aloqa bor paytda «Saqlash» bosish kerak emas.
 - **Ssenariy** ilovada chiqadi: hook tanlash, nusxa olish, boshqa variant, boshqa til, bir bosishda suflyorga.
 - **Videolarim**: navbat, montaj foizi, tayyor videoni ko'rish, telefonga saqlash, qayta montaj, navbatdan olish.
   Tayyor video ilova uchun 24 soat turadi (diskda 5 GB dan kam joy qolsa, saqlanmaydi), chatga ham keladi.
