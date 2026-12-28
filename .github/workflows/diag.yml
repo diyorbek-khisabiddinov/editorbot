@@ -1,7 +1,7 @@
 name: diag
 on:
   push:
-    branches: [diag-update-restart-off]
+    branches: [diag-update-restart]
 jobs:
   sim:
     strategy:
@@ -9,8 +9,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
         path:
-          - ea110fa,21ab42d,6f2a2fa
-          - ea110fa,6f2a2fa
+          - origin/fix-start-hang
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -33,4 +32,4 @@ jobs:
           git checkout -q -b next ${v[-1]} && git -c user.name=d -c user.email=d@localhost commit -q --allow-empty -m "one more" && last=$(git rev-parse HEAD)
           git checkout -q diag-update-restart
           W="$RUNNER_TEMP/w"; [ "$RUNNER_OS" = "Windows" ] && W="$(cygpath -m "$W")"; E="$RUNNER_TEMP/cf.exe"; [ "$RUNNER_OS" = "Windows" ] && E="$(cygpath -m "$E")"
-          python diag/sim.py "$W" . "$E" "${full#,},$last"
+          python diag/sim.py "$W" . "$E" "${full#,}"
