@@ -109,6 +109,7 @@ from updater import EXIT_RESTART, Updater, is_supervised
 from setkey_bot import create_setkey_router
 from script_bot import create_script_router
 from teleprompter import Teleprompter, page_alert
+from bonus_bot import create_bonus_router, resume_gifts
 from payments import BUY_PREFIX, PaymentSettings, create_payments_router, limit_hint, pack_button_text
 
 logger = logging.getLogger(__name__)
@@ -1798,6 +1799,7 @@ async def _run(early_logs: list[str]) -> int:
     dp.include_router(
         create_payments_router(db=db, ps=settings.payments, admin_ids=settings.admin_ids, reply=reply_with_app)
     )
+    dp.include_router(create_bonus_router(db=db, admin_ids=settings.admin_ids, ai=ai))
     sync = DashboardSync(db, settings.admin_ids, lambda: worker.busy or worker.paused)
     dp.include_router(dashboard_router(db, settings.admin_ids, sync))
     dp.include_router(
@@ -1860,6 +1862,9 @@ async def _run(early_logs: list[str]) -> int:
         if settings.retention.reminders
         else None
     )
+    # /bonus messages a restart cut off; the list is taken before polling, so new ones are not in it.
+    bonus_task = asyncio.create_task(
+        resume_gifts(db, bot, await db.unsent_gift_batches()), name="bonus-messages")
     links_task = (
         asyncio.create_task(ytdlp_maintenance(links, notify_admins), name="ytdlp-check")
         if settings.links.enabled
@@ -1893,6 +1898,7 @@ async def _run(early_logs: list[str]) -> int:
         if remind_task is not None:
             remind_task.cancel()
         report_task.cancel()
+        bonus_task.cancel()
         sync_task.cancel()
         await asyncio.gather(sync_task, return_exceptions=True)
         worker.stop()
