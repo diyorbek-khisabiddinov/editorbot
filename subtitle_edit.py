@@ -45,6 +45,15 @@ class SubtitleDraft:
             self, changes=self.changes.copy(), busy=False, updated=time.monotonic(), token=secrets.token_urlsafe(6)
         )
 
+    def fix(self, changes: dict[int, str]) -> int | None:
+        """Several corrections at once, from the app. None: all fit; otherwise the line that doesn't."""
+        for index, text in changes.items():
+            self.selected = index if 0 <= index < len(self.lines) else None
+            if not self.correct(text):
+                self.selected = None
+                return index
+        return None
+
     def text(self, index: int) -> str:
         return self.changes.get(index, self.lines[index].text)
 

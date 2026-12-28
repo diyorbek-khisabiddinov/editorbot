@@ -507,6 +507,11 @@ class JobDatabase:
             row = await cur.fetchone()
         return int(row["user_id"]) if row else user_id
 
+    async def file_in_use(self, file_id: str) -> bool:
+        """A video still in the queue (or being edited) needs this file."""
+        return bool(await self.fetch_all(
+            "SELECT 1 FROM jobs WHERE file_id = ? AND status IN ('pending', 'processing') LIMIT 1;", (file_id,)))
+
     async def fetch_all(self, sql: str, params: tuple = ()) -> list:
         """Read-only helper for the stats module."""
         conn = self._require_conn()

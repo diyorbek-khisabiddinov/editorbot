@@ -811,6 +811,17 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "⏳ Жүктеп жатырмын: {pct}%",
         "⏳ Downloading: {pct}%",
     ),
+    # In the app's list (app_links.py): next to a percent, no "..." and no emoji.
+    "dl.app_queued": ("Yuklash navbatida", "В очереди на скачивание", "Жүктеу кезегінде", "Waiting to download"),
+    "dl.app_download": ("Yuklab olyapman", "Скачиваю", "Жүктеп жатырмын", "Downloading"),
+    "dl.app_convert": ("Formatini o'zgartiryapman", "Меняю формат", "Форматын өзгертіп жатырмын", "Converting"),
+    "dl.app_compress": ("Hajmini kichraytiryapman", "Уменьшаю размер", "Көлемін кішірейтіп жатырмын", "Making it smaller"),
+    "dl.no_link": (
+        "Bu yerda link yo'q. Videoning linkini nusxalab, shu yerga qo'ying.",
+        "Здесь нет ссылки. Скопируйте ссылку на видео и вставьте её сюда.",
+        "Мұнда сілтеме жоқ. Бейненің сілтемесін көшіріп, осында қойыңыз.",
+        "There is no link here. Copy the video's link and paste it here.",
+    ),
     "dl.caption": ("📥 {platform}", "📥 {platform}", "📥 {platform}", "📥 {platform}"),
     "dl.btn_edit": ("✂️ Montaj qilish", "✂️ Смонтировать", "✂️ Монтаждау", "✂️ Edit this video"),
     "dl.unsupported": (
@@ -1134,6 +1145,13 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Редактор закрыт. Снова нажмите «Исправить субтитры» под видео.",
         "Редактор жабылды. Бейне астындағы «Субтитрді түзету» батырмасын қайта басыңыз.",
         "The editor has closed. Tap Edit subtitles under the video again.",
+    ),
+    # For the app: the page marks the line, this says what is wrong with it.
+    "subedit.bad_line": (
+        "Bu parchada ko‘pi bilan {words} ta so‘z va {chars} ta belgi bo‘lishi mumkin, bo‘sh ham qolmasin.",
+        "В этой фразе может быть не больше {words} слов и {chars} символов, и она не должна быть пустой.",
+        "Бұл үзіндіде ең көбі {words} сөз бен {chars} таңба болуы мүмкін, бос та қалмасын.",
+        "This passage can have up to {words} words and {chars} characters, and it can't be empty.",
     ),
     "subedit.unavailable": (
         "Subtitrni tahrirlash muddati tugagan. Asl videoni qayta yuboring.",

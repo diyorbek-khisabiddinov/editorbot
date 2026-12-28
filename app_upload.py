@@ -228,7 +228,7 @@ class AppUploads:
             user_id = self.read_pass(upload_pass)
             if path.startswith("/app/") and self.api is not None:
                 self._count(user_id)
-                return 200, await self.api(user_id, method, path, await read(8000))
+                return 200, await self.api(user_id, method, path, await read(300_000 if path == "/app/subfix" else 8000))
             if method == "POST" and path == "/up/new":
                 return 200, await self._start(user_id, await read(2000))
             m = re.fullmatch(r"/up/([a-z0-9]{8,40})(/end|/off)?", path)

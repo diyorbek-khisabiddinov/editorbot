@@ -257,6 +257,13 @@ class MiniApp:
         self.edit_again: Callable[[Any, User, int], Awaitable[str | None]] | None = None  # bot.py
         self.start_waiting: Callable[[Any, User, str], Awaitable[str | None]] | None = None
         self.cancel_queued: Callable[[Any, User], Awaitable[int]] | None = None
+        # bot.py: the text of a finished video (subtitle_edit.SubtitleDraft), and the video with it corrected.
+        self.has_subtitles: Callable[[Any], bool] = lambda _job: False
+        self.subtitles: Callable[[User, int], Awaitable[Any]] | None = None
+        self.render_subtitles: Callable[[Any, User, Any], Awaitable[str | None]] | None = None
+        # app_links.AppLinks: videos from links; None = link downloads are switched off.
+        self.links: Any = None
+        self.edit_link: Callable[[Any, User, str], Awaitable[str | None]] | None = None  # bot.py
         # Videos from the app that wait for a credit: token -> (user id, seconds, when).
         self.waiting: dict[str, tuple[int, float, float]] = {}
         self._invoices: dict[tuple[str, int, int], str] = {}
@@ -322,6 +329,8 @@ class MiniApp:
             up = self.upload_for(user.id) if self.upload_for is not None else None
             if up:
                 data["up"] = up
+        if self.links is not None and self.links.available:
+            data["dl"] = 1
         if cfg.payments.enabled:
             links = await asyncio.gather(*(self._invoice_link(bot, p, lang) for p in cfg.payments.packs))
             data["pk"] = [[p.videos, p.stars, link] for p, link in zip(cfg.payments.packs, links)]
