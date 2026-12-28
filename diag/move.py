@@ -37,7 +37,7 @@ async def main():
     o = start_old(); await until("old stays off (moved.json)", lambda: o.poll() is not None, 60)
     (PC / "data/moved.json").unlink(); o = start_old(); await until("old stays off (mark)", lambda: o.poll() is not None, 90); say("=== ok: old PC stays off twice")
     t = time.time(); sh("sudo kill -9 $(systemctl show -p MainPID --value editorbot)"); await up(VERSIONS[0], t + 1); say("=== ok: back after kill -9")
-    await asyncio.sleep(35); await update(VERSIONS[1]); await asyncio.sleep(35)
+    await asyncio.sleep(5); await update(VERSIONS[1]); await asyncio.sleep(35)
     say("=== the old one is switched on with --here"); t = time.time(); o = start_old("--here"); await up(VERSIONS[0], t)
     await until("the server's copy goes off", lambda: sh("systemctl is-active editorbot").stdout.strip() == "inactive", 160)
     await asyncio.sleep(12); check(sh("systemctl is-active editorbot").stdout.strip() == "inactive", "the server's copy stays off")
