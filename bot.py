@@ -52,6 +52,7 @@ from i18n import (
 )
 from admins import AdminRegistry, has_unlimited_edits
 from menu import ADMIN_COMMANDS, APP_COMMANDS, USER_COMMANDS, CommandMenu, menu_commands
+from app_buttons import AppButtons
 from miniapp import MiniApp, answer_with_app, create_miniapp_router, introduce_app
 from app_upload import APP_KEEP_HOURS, APP_VIDEO, app_video_id
 from app_api import LiveApi
@@ -1755,6 +1756,8 @@ async def _run(early_logs: list[str]) -> int:
         )
     )
     app = MiniApp(settings, db, has_ai=ai.has_any)
+    buttons = AppButtons(db)
+    bot.session.middleware(buttons.middleware)
     if app.settings.enabled and app.settings.check:
         app_task = asyncio.ensure_future(app.check.live(wait=0.0))  # so the first /start has the button
         app_task.add_done_callback(lambda task: task.cancelled() or task.exception())
@@ -1778,6 +1781,9 @@ async def _run(early_logs: list[str]) -> int:
         if not address:
             await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
             return
+        # The buttons in people's older messages get it too, while the menu button is being set.
+        renew = asyncio.ensure_future(buttons.refresh(bot, address))
+        renew.add_done_callback(lambda task: task.cancelled() or task.exception())
         for _ in range(30):  # right after the PC starts the internet may not be there yet
             if await app.available():
                 with contextlib.suppress(Exception):
@@ -1791,6 +1797,7 @@ async def _run(early_logs: list[str]) -> int:
     worker.keep_output = lambda: bool(camera.address)
     dp.include_router(create_camera_router(camera=camera, admin_ids=settings.admin_ids))
     app.upload_for = camera.info_for
+    app.address = lambda: camera.app_address
 
     async def reply_with_app(message: Message, user: User, lang: str, text: str) -> None:
         await answer_with_app(app, message, user, lang, text)
@@ -1815,6 +1822,7 @@ async def _run(early_logs: list[str]) -> int:
 
     prompter = Teleprompter(settings.teleprompter, on_change=prompter_alert)
     prompter.upload_for = camera.info_for
+    prompter.signed = lambda: True
     dp.include_router(
         create_script_router(
             db=db, ai=ai, ss=settings.scripts, admin_ids=settings.admin_ids, is_unlimited=settings.is_unlimited,
@@ -1888,7 +1896,7 @@ async def _run(early_logs: list[str]) -> int:
         await dp.start_polling(bot)
     finally:
         logger.info("Shutting down bot and worker...")
-        await camera.stop()
+        await camera.stop(restart=exit_code[0] != 0)
         if daily_task is not None:
             daily_task.cancel()
         if links_task is not None:

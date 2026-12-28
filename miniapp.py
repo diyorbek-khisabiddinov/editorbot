@@ -1,8 +1,10 @@
 """The Mini App: the bot's home screen inside Telegram (styles, settings, scripts, balance).
 
 The page is docs/app/index.html in this repository, served by GitHub Pages like the
-teleprompter (Settings -> Pages -> Deploy from a branch: main, /docs). There is no server
-behind it, so everything goes through Telegram:
+teleprompter (Settings -> Pages -> Deploy from a branch: main, /docs). The page talks to the
+bot on this PC directly (app_api.py) once the owner has switched that on (/camera). Its buttons are
+then inline ones, under a message: Telegram signs who opened them, and the bot keeps the address in
+them fresh (app_buttons.py). Until it is switched on, everything goes through Telegram:
 
 - bot -> page: a button under the text field ("📱 Ilova") opens the page. What the page shows
   (settings, balance, packs) is in the button's address after "#app=", a part browsers never
@@ -39,9 +41,19 @@ from typing import Any
 
 from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import KeyboardButton, Message, ReplyKeyboardMarkup, User, WebAppInfo
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    Message,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+    User,
+    WebAppInfo,
+)
 
 from admins import has_unlimited_edits
+from app_buttons import encode
 from db import JobDatabase, local_day_start
 from i18n import LANGS, TOGGLES, guess_lang, norm_lang, settings_block, t
 from payments import Pack, invoice_fields, send_pack_invoice
@@ -77,6 +89,7 @@ MAX_URL = 3500
 MAX_DATA_BYTES = 4096  # Telegram's own limit for sendData
 MAX_TOPIC = 600
 AUTO = "auto"
+SCREENS = ("home", "style", "script", "set", "bal")  # the page's own names for them
 _OFF = {"0", "off", "no", "false", "none", "-"}
 
 # What the page may set, and to which values. The same choices as on the /settings panel.
@@ -237,6 +250,8 @@ class MiniApp:
         # bot.py: a video filmed in the app is here -> queue it. camera_bot.py: where the page sends it.
         self.receive_video: Callable[[Any, int, Path, float], Awaitable[dict]] | None = None
         self.upload_for: Callable[[int], dict | None] | None = None
+        # camera_bot.py: the bot's address for the live side; None = switched off, "" = not known yet.
+        self.address: Callable[[], str | None] = lambda: None
         # The live side of the app (app_api.py): scripts and edits without leaving it.
         self.script_in_app: Callable[..., Awaitable[dict]] | None = None  # script_bot.py
         self.edit_again: Callable[[Any, User, int], Awaitable[str | None]] | None = None  # bot.py
@@ -331,16 +346,41 @@ class MiniApp:
                 break
         return url
 
-    def live_url(self, address: str) -> str:
-        """The page for Telegram's menu button: the same for everyone, so it carries only the bot's
-        address. Who opened it, Telegram signs itself (initData); the rest the page asks for."""
-        return f"{self.base}#up={_b64u(json.dumps({'u': address}).encode())}"
+    def live_url(self, address: str, go: str = "") -> str:
+        """The page for the menu button and for buttons under messages: the same for everyone, so it
+        carries only the bot's address and since when it is so. Who opened it, Telegram signs itself
+        (initData); the rest the page asks for. `go`: the screen that opens (SCREENS)."""
+        up = encode({"u": address, "t": int(self._clock())})
+        return f"{self.base}#up={up}{f'&go={go}' if go in SCREENS else ''}"
 
-    async def keyboard(self, bot: Any, user: Any, lang: str) -> ReplyKeyboardMarkup | None:
-        """The button under the text field, or None when the page can't be opened now."""
+    async def open_button(self, lang: str, go: str = "", text: str = "") -> InlineKeyboardButton | None:
+        """A button that opens the app at one of its screens; None while the live side is off."""
+        address = self.address()
+        if address is None or not await self.available():
+            return None
+        return InlineKeyboardButton(text=text or t(lang, "app.open_btn"), web_app=WebAppInfo(url=self.live_url(address, go)))
+
+    async def drop_keyboard(self, bot: Any, user_id: int) -> None:
+        """Once: takes away the button under the text field from before. It can't be renewed, and
+        Telegram doesn't sign who opened it."""
+        try:
+            if await self.db.count_events(user_id, "app_kb_off", 0.0) or not await self.db.count_events(user_id, "app_btn", 0.0):
+                return
+            await self.db.log_event(user_id, "app_kb_off")
+            gone = await bot.send_message(user_id, "📱", reply_markup=ReplyKeyboardRemove(), disable_notification=True)
+            await bot.delete_message(user_id, gone.message_id)
+        except Exception:  # noqa: BLE001
+            logger.debug("The old app button stays.", exc_info=True)
+
+    async def keyboard(self, bot: Any, user: Any, lang: str) -> InlineKeyboardMarkup | ReplyKeyboardMarkup | None:
+        """The button that opens the app: under the message, or under the text field while the live
+        side is off. None when the page can't be opened now."""
         try:
             if not await self.available():
                 return None
+            if (button := await self.open_button(lang)) is not None:
+                await self.drop_keyboard(bot, user.id)
+                return InlineKeyboardMarkup(inline_keyboard=[[button]])
             url = self.url_for(await self.state(bot, user, lang))
         except Exception:  # noqa: BLE001 - the message matters more than its button
             logger.warning("Could not build the Mini App button.", exc_info=True)

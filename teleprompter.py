@@ -224,6 +224,8 @@ class Teleprompter:
                       if settings.url else None)
         # camera_bot.AppCamera.info_for: where this user's filmed video can be sent for editing.
         self.upload_for: Callable[[int], dict | None] | None = None
+        # An inline button of the live app: Telegram signs who opened it, so no pass goes into the address.
+        self.signed: Callable[[], bool] = lambda: False
 
     @property
     def enabled(self) -> bool:
@@ -237,6 +239,8 @@ class Teleprompter:
             return None
         url = webapp_url(self.settings.url, data, max_len=self.settings.max_url)
         info = self.upload_for(user_id) if url and user_id is not None and self.upload_for else None
+        if info and self.signed():
+            info = {**{k: v for k, v in info.items() if k != "k"}, "t": int(time.time())}
         if info:
             both = f"{url}&up={upload_part(info)}"
             if len(both) <= self.settings.max_url:

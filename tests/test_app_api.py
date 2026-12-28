@@ -444,10 +444,13 @@ class AddressTests(unittest.TestCase):
                 def __init__(self, *a, **kw) -> None:  # type: ignore[no-untyped-def]
                     pass
 
+                def last_port(self) -> int:
+                    return 0
+
                 def start(self) -> None:
                     pass
 
-                async def stop(self) -> None:
+                async def stop(self, *, keep: bool = False) -> None:
                     pass
 
             async def on_address(address: str) -> None:
@@ -480,10 +483,12 @@ class AddressTests(unittest.TestCase):
     def test_the_menu_buttons_page_carries_only_the_address(self) -> None:
         import base64
 
-        app = MiniApp(config(), None, fetch=live)  # type: ignore[arg-type]
+        app = MiniApp(config(), None, fetch=live, clock=lambda: 1000.5)  # type: ignore[arg-type]
+        self.assertTrue(app.live_url("", "bal").endswith("&go=bal"))
+        self.assertNotIn("go=", app.live_url("", "evil"))
         url = app.live_url("https://one.trycloudflare.com")
         raw = url.split("#up=", 1)[1]
-        self.assertEqual(json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))), {"u": "https://one.trycloudflare.com"})
+        self.assertEqual(json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))), {"u": "https://one.trycloudflare.com", "t": 1000})
 
 
 class PageTests(unittest.TestCase):

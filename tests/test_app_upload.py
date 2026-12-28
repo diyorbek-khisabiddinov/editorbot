@@ -16,6 +16,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from app_upload import (
     AHEAD_SECONDS,
@@ -489,6 +490,51 @@ class TunnelTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run(go(tmp))
 
+    def test_the_address_survives_a_restart_of_the_bot(self) -> None:
+        async def go(tmp: str) -> None:
+            tunnel = self._tunnel(tmp)
+            await tunnel.turn_on(9)
+            await self._until(tunnel, "on")
+            pid, url = tunnel._pid, tunnel.url
+            await tunnel.stop(keep=True)
+            self.assertIsNone(tunnel._proc.poll())  # type: ignore[union-attr]
+            try:
+                # The next bot: the same port, the same address, no new cloudflared.
+                again = self._tunnel(tmp)
+                self.assertEqual(again.last_port(), 1234)
+                again._ours = lambda p: p == pid  # type: ignore[method-assign] # its name here is python
+                told: list[str] = []
+                again.on_url = told.append
+                again.start()
+                await self._until(again, "on")
+                self.assertEqual((again.url, again._pid, again._proc), (url, pid, None))
+                self.assertEqual(told, [url])
+                await again.stop(keep=True)
+                # Another port, or it leads elsewhere now: that one is ended and a new one started.
+                for port, ping in ((4321, None), (1234, "someone else")):
+                    async def pong(url: str, answers: list = [ping] if ping else []) -> str:  # noqa: B006
+                        return answers.pop() if answers else "me"
+
+                    other, ended = self._tunnel(tmp, ping=pong), []
+                    other.port, other._end = port, ended.append  # type: ignore[method-assign]
+                    other._ours = lambda p: True  # type: ignore[method-assign]
+                    before = other._run_info()["pid"]
+                    other.start()
+                    while other.state != "on" or other._proc is None:
+                        await asyncio.sleep(0.02)
+                    self.assertEqual(ended, [before])
+                    self.assertNotEqual(other._pid, before)
+                    await other.stop()
+                    self.assertEqual(other.last_port(), 0)
+                    other._pid, other.port = pid, 1234
+                    other._remember(url)
+            finally:
+                tunnel._proc.kill()  # type: ignore[union-attr]
+                tunnel._proc.wait()  # type: ignore[union-attr]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run(asyncio.wait_for(go(tmp), 60))
+
     def test_refused_or_leading_elsewhere(self) -> None:
         async def wrong(url: str) -> str:
             return "someone else"
@@ -609,6 +655,36 @@ class CameraTests(unittest.TestCase):
             await tap(press("cam:off"))
             self.assertEqual(shown[-1], OFFER)
             self.assertIsNone(camera.info_for(5))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run(go(tmp))
+
+    def test_listens_where_it_did_before(self) -> None:
+        async def go(tmp: str) -> None:
+            ports: list[int] = []
+
+            async def fake_serve(uploads, port=0):  # type: ignore[no-untyped-def]
+                ports.append(port)
+                if port == 5001:
+                    raise OSError("taken")
+                return SimpleNamespace(cleanup=lambda: asyncio.sleep(0)), port or 6000
+
+            for before, tried, now in ((0, [0], 6000), (5000, [5000], 5000), (5001, [5001, 0], 6000)):
+                ports.clear()
+                camera = self._camera(tmp)
+                kept: list[bool] = []
+
+                async def stop(*, keep: bool = False) -> None:
+                    kept.append(keep)
+
+                tunnel = SimpleNamespace(last_port=lambda: before, accepted=True, url="", start=lambda: None, stop=stop)
+                camera._make_tunnel = lambda folder, **kw: tunnel  # type: ignore[assignment, return-value]
+                with patch("camera_bot.serve", fake_serve):
+                    self.assertIsNone(camera.app_address)
+                    await camera.start()
+                self.assertEqual((ports, tunnel.port, camera.app_address), (tried, now, ""))
+                await camera.stop(restart=True)
+                self.assertEqual(kept, [True])
 
         with tempfile.TemporaryDirectory() as tmp:
             run(go(tmp))

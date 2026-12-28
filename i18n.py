@@ -1484,13 +1484,14 @@ _T: dict[str, tuple[str, str, str, str]] = {
     # --- Mini App (miniapp.py); the page's own texts are in docs/app/index.html ---
     "cmd.app": ("Ilovani ochish", "Открыть приложение", "Қосымшаны ашу", "Open the app"),
     "app.btn": ("📱 Ilova", "📱 Приложение", "📱 Қосымша", "📱 App"),
+    "app.open_btn": ("📱 Ilovani ochish", "📱 Открыть приложение", "📱 Қосымшаны ашу", "📱 Open the app"),
     "app.field": ("Video yoki link yuboring", "Отправьте видео или ссылку", "Бейне не сілтеме жіберіңіз",
                   "Send a video or a link"),
     "app.open": (
-        "📱 Ilova pastdagi «📱 Ilova» tugmasida: uslub, sozlama, ssenariy va balans.",
-        "📱 Приложение открывается кнопкой «📱 Приложение» внизу: стиль, настройки, сценарий и баланс.",
-        "📱 Қосымша төмендегі «📱 Қосымша» батырмасымен ашылады: стиль, баптау, сценарий және баланс.",
-        "📱 Open the app with the “📱 App” button below: styles, settings, scripts and balance.",
+        "📱 Uslub, sozlama, ssenariy, videolar va balans ilovada. Pastdagi tugmadan oching.",
+        "📱 Стиль, настройки, сценарий, видео и баланс в приложении. Откройте кнопкой ниже.",
+        "📱 Стиль, баптау, сценарий, бейнелер және баланс қосымшада. Төмендегі батырмадан ашыңыз.",
+        "📱 Styles, settings, scripts, videos and balance are in the app. Open it with the button below.",
     ),
     "app.state": (
         "🔄 Yangilandi. Bonus: {bonus} ta video, sotib olingan: {paid} ta video.\nIlovani pastdagi tugmadan qayta oching.",
@@ -1511,16 +1512,16 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "I couldn't read that request from the app. Open the app again and retry.",
     ),
     "app.intro": (
-        "📱 Endi ilova ham bor: uslub, sozlama, ssenariy va suflyorli kamera bitta joyda. Pastdagi «📱 Ilova» tugmasidan oching.",
-        "📱 Теперь есть приложение: стиль, настройки, сценарий и камера с суфлёром в одном месте. Откройте кнопкой «📱 Приложение» внизу.",
-        "📱 Енді қосымша да бар: стиль, баптау, сценарий және суфлёрлі камера бір жерде. Төмендегі «📱 Қосымша» батырмасымен ашыңыз.",
-        "📱 There is an app now: styles, settings, scripts and a camera with a teleprompter in one place. Open it with the “📱 App” button below.",
+        "📱 Endi ilova ham bor: uslub, sozlama, ssenariy va suflyorli kamera bitta joyda. Pastdagi tugmadan oching.",
+        "📱 Теперь есть приложение: стиль, настройки, сценарий и камера с суфлёром в одном месте. Откройте кнопкой внизу.",
+        "📱 Енді қосымша да бар: стиль, баптау, сценарий және суфлёрлі камера бір жерде. Төмендегі батырмадан ашыңыз.",
+        "📱 There is an app now: styles, settings, scripts and a camera with a teleprompter in one place. Open it with the button below.",
     ),
     "app.start_note": (
-        "📱 Hammasi ilovada ham bor: pastdagi «📱 Ilova» tugmasi",
-        "📱 Всё это есть и в приложении: кнопка «📱 Приложение» внизу",
-        "📱 Мұның бәрі қосымшада да бар: төмендегі «📱 Қосымша» батырмасы",
-        "📱 All of this is in the app too: the “📱 App” button below",
+        "📱 Hammasi ilovada ham bor: pastdagi tugma",
+        "📱 Всё это есть и в приложении: кнопка внизу",
+        "📱 Мұның бәрі қосымшада да бар: төмендегі батырма",
+        "📱 All of this is in the app too: the button below",
     ),
     "app.cam_fresh": (
         "🔄 Tayyor. Ilovani pastdagi tugmadan oching, saqlangan video o'sha yerda, qayta yuboring.",

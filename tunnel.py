@@ -3,7 +3,9 @@
 `cloudflared tunnel --url http://127.0.0.1:PORT` opens an outgoing connection to Cloudflare, which
 gives a random https://....trycloudflare.com address that leads to that port and nowhere else on
 the PC. No account, card, domain or router change. Cloudflare means it for testing and promises no
-uptime; the address changes whenever cloudflared starts.
+uptime; the address changes whenever cloudflared starts. So cloudflared is left running while the
+bot restarts itself (/update, /restart, /setkey): the next bot listens on the same port, finds it
+and goes on with the same address. The address changes only when the PC or cloudflared restarts.
 
 Installing cloudflared means accepting Cloudflare's licence, terms and privacy policy, so nothing
 is downloaded or started until an admin presses the button that says so (camera_bot.py). The
@@ -131,7 +133,9 @@ class Tunnel:
         self.state = "off"  # off | loading | starting | on | failed
         self.on_url: Callable[[str], None] | None = None  # told every new address, "" when switched off
         self.changed = asyncio.Event()  # set at every new state (camera_bot.py waits for it)
-        self._proc: asyncio.subprocess.Process | None = None
+        self._proc: subprocess.Popen | None = None
+        self._pid = 0  # of the cloudflared that runs now, also when an earlier bot started it
+        self._keep = False
         self._task: asyncio.Task | None = None
 
     # --- The owner's decision ----------------------------------------------------------------
@@ -168,12 +172,15 @@ class Tunnel:
             self._set("starting")
             self._task = asyncio.create_task(self._run(), name="tunnel")
 
-    async def stop(self) -> None:
+    async def stop(self, *, keep: bool = False) -> None:
+        """`keep`: the bot comes back in a moment; cloudflared and its address wait for it."""
+        self._keep = keep and self.state == "on"
         task, self._task = self._task, None
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        await self._kill()
+        if not self._keep:
+            await self._kill()
         self._set("off")
 
     # --- Running ------------------------------------------------------------------------------
@@ -198,7 +205,17 @@ class Tunnel:
 
     async def _run(self) -> None:
         delay = 5.0
-        await asyncio.to_thread(self._end_leftover)
+        self._keep = False
+        try:
+            if url := await self._adopt():
+                await self._watch(url, lambda: self._ours(self._pid))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a new one then
+            logger.info("The tunnel left running is of no use (%s); opening a new one.", exc)
+        finally:
+            if not self._keep:
+                await self._kill()
         while True:
             started = self._clock()
             try:
@@ -214,7 +231,8 @@ class Tunnel:
             except Exception as exc:  # noqa: BLE001 - tried again below
                 error = f"{type(exc).__name__}: {exc}"[:200]
             finally:
-                await self._kill()
+                if not self._keep:
+                    await self._kill()
             logger.warning("Tunnel for app videos is down: %s", error)
             self._set("failed", error)
             # Up for a while = a fresh problem: start again soon. Else ever more slowly: Cloudflare
@@ -224,60 +242,90 @@ class Tunnel:
 
     async def _session(self, program: Path) -> None:
         """One run of cloudflared; returns when it ends or its address stops leading here."""
-        flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-        self._proc = proc = await asyncio.create_subprocess_exec(
-            *self._command(program, self.port), stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, limit=1 << 20, **flags)
-        self._remember(proc.pid)
-        found: dict[str, Any] = {"url": "", "last": ""}
-        ready = asyncio.Event()
+        # Its own console and a file for its messages: it must outlive this bot (stop(keep=True)).
+        flags: dict[str, Any] = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
+                                 if os.name == "nt" else {"start_new_session": True})
+        self.folder.mkdir(parents=True, exist_ok=True)
+        with self._log_file.open("wb") as log:
+            self._proc = proc = subprocess.Popen(
+                self._command(program, self.port), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log, **flags)
+        self._pid = proc.pid
+        self._remember()
+        url, until = "", self._clock() + START_WITHIN
+        while True:
+            text, ended = self._log(), proc.poll() is not None
+            if m := ADDRESS.search(text):
+                url = m[0]
+            if url and CONNECTED in text:
+                break
+            if ended or self._clock() > until:
+                raise RuntimeError(self._last_error() or ("cloudflared stopped" if ended else "no answer from Cloudflare"))
+            await asyncio.sleep(0.2)
+        # Asking for a brand-new name too early makes Windows remember "no such name".
+        await asyncio.sleep(self._settle)
+        await self._first_look(url)
+        await self._watch(url, lambda: proc.poll() is None)
+        if problem := self._last_error():
+            raise RuntimeError(problem)
 
-        async def read() -> None:
-            assert proc.stderr is not None
-            async for raw in proc.stderr:
-                line = raw.decode("utf-8", "replace").strip()
-                m = ADDRESS.search(line)
-                if m and not found["url"]:
-                    found["url"] = m[0]
-                if CONNECTED in line and found["url"]:
-                    ready.set()
-                if " ERR " in line:
-                    found["last"] = line[-200:]
+    async def _watch(self, url: str, running: Callable[[], bool]) -> None:
+        """The address is up. Returns when cloudflared ended, raises when the address leads nowhere."""
+        self._remember(url)
+        self.url = url
+        self._set("on")
+        if self.on_url is not None:
+            self.on_url(url)
+        logger.info("App videos can come in through the tunnel.")
+        closed, look = 0, self._clock() + CHECK_EVERY
+        while await asyncio.to_thread(running):
+            await asyncio.sleep(min(5.0, CHECK_EVERY))
+            if self._clock() < look:
+                continue
+            look = self._clock() + CHECK_EVERY
+            try:
+                closed = 0 if await self._ping(url) == self.instance else closed + 1
+            except Gone:
+                closed += 1
+            except Exception:  # noqa: BLE001 - no internet: cloudflared comes back by itself, same address
+                continue
+            if closed >= 3:
+                raise RuntimeError("the address stopped working")
 
-        reader = asyncio.create_task(read())
+    async def _adopt(self) -> str:
+        """The address of the cloudflared that the bot before this one left running, or ""."""
+        run = self._run_info()
+        self._pid = int(run.get("pid") or 0)
+        url = str(run.get("url") or "")
+        if not self._pid or not await asyncio.to_thread(self._ours, self._pid):
+            self._pid = 0
+            self._forget()
+            return ""
+        if run.get("port") != self.port or not ADDRESS.fullmatch(url):
+            return ""  # ended by _run: it leads to a port nobody listens on
+        self._set("starting")
+        await self._first_look(url)
+        return url
+
+    @property
+    def _log_file(self) -> Path:
+        return self.folder / "cloudflared.log"
+
+    def _log(self) -> str:
+        """The start of its messages: the address and "connected" are there."""
         try:
-            waiter = asyncio.create_task(ready.wait())
-            done, _ = await asyncio.wait({waiter, reader}, timeout=START_WITHIN, return_when=asyncio.FIRST_COMPLETED)
-            waiter.cancel()
-            if not ready.is_set():
-                raise RuntimeError(found["last"] or ("cloudflared stopped" if done else "no answer from Cloudflare"))
-            url = found["url"]
-            # Asking for a brand-new name too early makes Windows remember "no such name".
-            await asyncio.sleep(self._settle)
-            await self._first_look(url)
-            self.url = url
-            self._set("on")
-            if self.on_url is not None:
-                self.on_url(url)
-            logger.info("App videos can come in through the tunnel.")
-            closed = 0
-            while not reader.done():
-                await asyncio.wait({reader}, timeout=CHECK_EVERY)
-                if reader.done():
-                    break
-                try:
-                    closed = 0 if await self._ping(url) == self.instance else closed + 1
-                except Gone:
-                    closed += 1
-                except Exception:  # noqa: BLE001 - no internet: cloudflared comes back by itself, same address
-                    continue
-                if closed >= 3:
-                    raise RuntimeError("the address stopped working")
-            if found["last"]:
-                raise RuntimeError(found["last"])
-        finally:
-            reader.cancel()
-            await asyncio.gather(reader, return_exceptions=True)
+            with self._log_file.open("rb") as f:
+                return f.read(65536).decode("utf-8", "replace")
+        except OSError:
+            return ""
+
+    def _last_error(self) -> str:
+        try:
+            with self._log_file.open("rb") as f:
+                f.seek(max(0, self._log_file.stat().st_size - 16384))
+                lines = f.read().decode("utf-8", "replace").splitlines()
+        except OSError:
+            return ""
+        return next((line.strip()[-200:] for line in reversed(lines) if " ERR " in line), "")
 
     async def _first_look(self, url: str) -> None:
         for wait in (3, 5, 8, 0):
@@ -299,44 +347,72 @@ class Tunnel:
 
     async def _kill(self) -> None:
         proc, self._proc = self._proc, None
-        if proc is None or proc.returncode is not None:
-            return
-        with contextlib.suppress(ProcessLookupError):
-            proc.terminate()
-        try:
-            await asyncio.wait_for(proc.wait(), 5)
-        except (TimeoutError, asyncio.TimeoutError):
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            await proc.wait()
-        self._forget()
+        pid, self._pid = self._pid, 0
+        if proc is not None:
+            if proc.poll() is None:
+                with contextlib.suppress(OSError):
+                    proc.terminate()
+                try:
+                    await asyncio.to_thread(proc.wait, 5)
+                except subprocess.TimeoutExpired:
+                    with contextlib.suppress(OSError):
+                        proc.kill()
+                    await asyncio.to_thread(proc.wait)
+        elif pid:
+            await asyncio.to_thread(self._end, pid)
+        if proc is not None or pid:
+            self._forget()
 
-    # A bot that crashed leaves its cloudflared running: ended at the next start, by number and name.
+    # What runs now, for the next bot: after a restart it goes on with it, after a crash it ends it
+    # when it can't. Only a program with cloudflared's name is ever touched.
     @property
-    def _pid_file(self) -> Path:
-        return self.folder / "cloudflared.pid"
+    def _run_file(self) -> Path:
+        return self.folder / "run.json"
 
-    def _remember(self, pid: int) -> None:
+    def _run_info(self) -> dict:
+        try:
+            info = json.loads(self._run_file.read_text(encoding="utf-8"))
+            return info if isinstance(info, dict) else {}
+        except (OSError, ValueError):
+            pass
+        try:  # written by the bot before December 29
+            return {"pid": int((self.folder / "cloudflared.pid").read_text(encoding="ascii"))}
+        except (OSError, ValueError):
+            return {}
+
+    def last_port(self) -> int:
+        """Where the bot before this one listened: the same port keeps the address alive."""
+        port = self._run_info().get("port")
+        return port if type(port) is int and 1024 <= port <= 65535 else 0
+
+    def _remember(self, url: str = "") -> None:
         with contextlib.suppress(OSError):
             self.folder.mkdir(parents=True, exist_ok=True)
-            self._pid_file.write_text(str(pid), encoding="ascii")
+            self._run_file.write_text(json.dumps({"pid": self._pid, "port": self.port, "url": url}), encoding="utf-8")
 
     def _forget(self) -> None:
-        with contextlib.suppress(OSError):
-            self._pid_file.unlink(missing_ok=True)
+        for name in ("run.json", "cloudflared.pid"):
+            with contextlib.suppress(OSError):
+                (self.folder / name).unlink(missing_ok=True)
 
-    def _end_leftover(self) -> None:
-        try:
-            pid = int(self._pid_file.read_text(encoding="ascii"))
-        except (OSError, ValueError):
+    def _ours(self, pid: int) -> bool:
+        """Is `pid` a cloudflared that still runs?"""
+        with contextlib.suppress(Exception):
+            if os.name == "nt":
+                found = subprocess.run(["tasklist", "/NH", "/FO", "CSV", "/FI", f"PID eq {pid}"], capture_output=True,
+                                       text=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+                return found.lower().lstrip().startswith('"cloudflared')
+            name = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True,
+                                  timeout=15).stdout.strip()
+            return Path(name).name == "cloudflared"
+        return False
+
+    def _end(self, pid: int) -> None:
+        if not self._ours(pid):
             return
         with contextlib.suppress(Exception):
             if os.name == "nt":
-                subprocess.run(["taskkill", "/F", "/FI", f"PID eq {pid}", "/FI", "IMAGENAME eq cloudflared.exe"],
-                               capture_output=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=15,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
             else:
-                name = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True,
-                                      timeout=15).stdout.strip()
-                if Path(name).name == "cloudflared":
-                    os.kill(pid, 15)
-        self._forget()
+                os.kill(pid, 15)
