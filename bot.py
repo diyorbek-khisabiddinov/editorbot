@@ -60,7 +60,11 @@ from miniapp import MiniApp, answer_with_app, create_miniapp_router, introduce_a
 from app_links import AppLinks
 from app_upload import APP_KEEP_HOURS, APP_VIDEO, app_video_id
 from app_api import LiveApi
+import autostart
 from camera_bot import AppCamera, create_camera_router
+from home import ELSEWHERE, Home
+from server_bot import autostart_hint, create_server_router, jobs_left, pack_for_move
+from server_move import Handover
 from ai_router import AiRouter
 from net_tls import setup_tls
 import bot_api_server
@@ -1670,6 +1674,9 @@ async def program_download_loop(notify, worker, request_exit, *, every: float = 
     return False
 
 
+HOME = Home(ROOT / "data")
+
+
 async def reach_telegram(bot: Bot, *, sleep=asyncio.sleep) -> User:  # noqa: ANN001
     """The bot's own account. Waits as long as the internet or Telegram is away: at that moment a
     start must not fail (after /update a failed start would even go back to the old version)."""
@@ -1687,6 +1694,9 @@ async def main() -> int:
     """Run the bot; stop the local Bot API server it started (if any) on the way out."""
     early_logs: list[str] = []
     opened: list[JobDatabase] = []
+    if problem := HOME.why_not():  # already running here, or moved to a server
+        print(f"\n{problem}\n", file=sys.stderr)
+        return 0
     server = await start_local_server(early_logs)
     try:
         return await _run(early_logs, opened)
@@ -1713,6 +1723,14 @@ async def _run(early_logs: list[str], opened: list[JobDatabase]) -> int:
     # Local Bot API server (videos up to 2 GB) when it is set up and answers, else the cloud API.
     telegram = await connect_telegram(settings)
     settings = telegram.settings
+    probe = Bot(token=settings.bot_token, session=telegram.session)
+    me = await reach_telegram(probe)
+    if not await HOME.may_run(probe):
+        print(f"\n{ELSEWHERE}\n", file=sys.stderr)
+        await probe.session.close()
+        return 0
+    if telegram.session is None:
+        await probe.session.close()
     ffmpeg_problems = check_ffmpeg(settings)
     cleanup_stale_tmp(settings.tmp_dir)
 
@@ -1792,7 +1810,6 @@ async def _run(early_logs: list[str], opened: list[JobDatabase]) -> int:
     dp.message.outer_middleware(activity)
     dp.callback_query.outer_middleware(activity)
 
-    me = await reach_telegram(bot)
     checker: SubscriptionChecker | None = None
     if settings.subscription.enabled:
         async def fetch_member(channel: str | int, user_id: int) -> tuple[str, bool | None]:
@@ -1865,6 +1882,16 @@ async def _run(early_logs: list[str], opened: list[JobDatabase]) -> int:
                     return
             await asyncio.sleep(60)
         logger.warning("The menu button still opens the list of commands: the page or Telegram didn't answer.")
+
+    # /server: the bot moves to an always-on server with everything it knows (server_move.py).
+    handover = Handover(
+        data_dir=HOME.folder, worker=worker, notify=notify_admins,
+        jobs_left=partial(jobs_left, db), make_pack=partial(pack_for_move, settings),
+        stop_polling=lambda: (setattr(camera.uploads, "closed", True), request_exit(0)),
+    )
+    camera.uploads.move = handover.handle
+    dp.include_router(create_server_router(
+        admin_ids=settings.admin_ids, handover=handover, address=lambda: camera.address))
 
     camera.on_address = menu_button
     worker.keep_output = lambda: bool(camera.address)
@@ -1971,9 +1998,24 @@ async def _run(early_logs: list[str], opened: list[JobDatabase]) -> int:
         "Bot polling started (AI providers: %s, transcribe=%s, ffmpeg=%s).",
         ", ".join(ai.providers) or "none", settings.transcribe_backend, settings.ffmpeg_bin,
     )
+
+    async def leave_home() -> None:
+        await notify_admins("🏠 Bot endi boshqa kompyuterda yoki serverda ishlaydi, shu nusxasi o'chdi.")
+        request_exit(0)
+
+    home_task = asyncio.create_task(HOME.watch(bot, leave_home), name="home-watch")
+    if note := autostart_hint(HOME.folder):
+        await notify_admins(note)
     try:
-        await dp.start_polling(bot)
+        await dp.start_polling(bot, close_bot_session=False)  # closed below, after the last videos
+        if handover.started:
+            moved = await handover.run([home_task, remind_task, bonus_task, daily_task, links_task, program_task, sync_task])
+            exit_code[0] = 0 if moved else EXIT_RESTART
+            if moved:
+                with contextlib.suppress(OSError):
+                    autostart.turn_off()
     finally:
+        home_task.cancel()
         logger.info("Shutting down bot and worker...")
         await camera.stop(restart=exit_code[0] != 0)
         if daily_task is not None:

@@ -503,9 +503,23 @@ class AutoSetupTests(unittest.TestCase):
         self.assertEqual(child_env, {})
         self.assertTrue(any("release not there" in line for line in self.logs))
 
-    def test_no_download_off_windows_or_without_keys(self) -> None:
+    def test_linux_server_downloads_it_too_but_leaves_docker_alone(self) -> None:
+        import get_bot_api
+
+        self.assertEqual(get_bot_api.release_for("linux", "x86_64"),
+                         ("bot-api-linux", "telegram-bot-api-linux-x64.zip", "telegram-bot-api"))
+        self.assertIn("arm64", get_bot_api.release_for("linux", "aarch64")[1])
+        self.assertIsNone(get_bot_api.release_for("linux", "riscv64"))
+        with mock.patch.object(bot_api_server.sys, "platform", "linux"), \
+                mock.patch.object(get_bot_api.platform, "machine", return_value="x86_64"):
+            self.assertTrue(bot_api_server.waiting_for_download(self.root))
+            with (self.root / ".env").open("a", encoding="utf-8") as env:
+                env.write("BOT_API_URL=http://localhost:8081\n")
+            self.assertFalse(bot_api_server.waiting_for_download(self.root))
+
+    def test_no_download_on_a_mac_or_without_keys(self) -> None:
         download = mock.Mock(return_value=(False, ""))
-        with mock.patch.object(bot_api_server.sys, "platform", "linux"):
+        with mock.patch.object(bot_api_server.sys, "platform", "darwin"):
             bot_api_server.start_if_configured(self.root, {}, self.logs.append, download=download)
             self.assertFalse(bot_api_server.waiting_for_download(self.root))
         (self.root / ".env").write_text("BOT_TOKEN=x\n", encoding="utf-8")

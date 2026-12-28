@@ -7,6 +7,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from aiogram.exceptions import TelegramNetworkError, TelegramUnauthorizedError
@@ -54,10 +55,17 @@ class StartTests(unittest.TestCase):
         async def no_server(_logs: list) -> None:
             return None
 
-        with patch.object(bot, "_run", half), patch.object(bot, "start_local_server", no_server):
+        # HOME: /update runs these tests beside the real bot, which holds the folder's lock.
+        with patch.object(bot, "_run", half), patch.object(bot, "start_local_server", no_server), \
+                patch.object(bot, "HOME", SimpleNamespace(why_not=lambda: "")):
             with self.assertRaises(RuntimeError):
                 asyncio.run(bot.main())
         self.assertEqual(closed, [1])
+
+    def test_a_copy_that_must_stay_off_ends_without_an_error(self) -> None:
+        with patch.object(bot, "HOME", SimpleNamespace(why_not=lambda: "moved")), \
+                patch.object(bot, "_run", side_effect=AssertionError("started")):
+            self.assertEqual(asyncio.run(bot.main()), 0)  # run.py stops at 0
 
     def test_waits_for_the_internet(self) -> None:
         waits: list[float] = []

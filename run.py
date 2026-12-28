@@ -14,6 +14,8 @@ Start it with start.bat (Windows) or ./start.sh (Linux/macOS), or `python run.py
   bot-api folder, Telegram's local Bot API server is started first, so the bot can take videos
   up to 2 GB (bot_api_server.py). On Windows the program is downloaded by itself if missing.
 
+- `--here`: run the bot on this computer although it was moved to another one (home.py).
+
 Only the standard library is used, so a broken update can never break the supervisor.
 Press Ctrl+C to stop both.
 """
@@ -170,6 +172,8 @@ def start_local_bot_api(extra_env: dict) -> object | None:
 
 def main() -> int:
     os.chdir(ROOT)
+    if "--here" in sys.argv[1:]:  # this copy becomes the bot's home (home.py)
+        write_text(ROOT / "data" / "claim.json", json.dumps({"at": int(time.time())}))
     sup = Supervisor()
     stop = threading.Event()
     extra_env: dict = {}

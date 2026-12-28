@@ -1,7 +1,8 @@
 name: bot-api-windows
 
-# Builds Telegram's official local Bot API server (github.com/tdlib/telegram-bot-api) for Windows,
-# so the bot's PC can take videos up to 2 GB without Docker or Visual Studio.
+# Builds Telegram's official local Bot API server (github.com/tdlib/telegram-bot-api) for Windows and
+# Linux, so the bot can take videos up to 2 GB without Docker or a compiler. The Linux builds go on
+# the release "bot-api-linux" in the same way.
 # - On a pull request that changes this file: build and test only (download it from the run's
 #   artifacts to try it).
 # - On main, by hand (Actions -> bot-api-windows -> Run workflow) and once a month: the zip is put
@@ -106,3 +107,57 @@ jobs:
             gh release create bot-api-windows telegram-bot-api-windows-x64.zip telegram-bot-api-windows-x64.zip.sha256 \
               --title "Local Bot API server for Windows" --notes "$notes" --latest=false
           fi
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, cpu: x64}  # the oldest one: its programs run on newer systems too
+          - {os: ubuntu-22.04-arm, cpu: arm64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      ZIP: telegram-bot-api-linux-${{ matrix.cpu }}.zip
+    steps:
+      - name: Get the server's source
+        uses: actions/checkout@v4
+        with:
+          repository: tdlib/telegram-bot-api
+          submodules: recursive
+          path: tba
+
+      - name: Build (OpenSSL, zlib and the C++ runtime inside the program)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q cmake g++ gperf libssl-dev zlib1g-dev zip
+          cmake -S tba -B tba/build -DCMAKE_BUILD_TYPE=Release -DOPENSSL_USE_STATIC_LIBS=TRUE -DZLIB_USE_STATIC_LIBS=ON \
+            -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
+          cmake --build tba/build --target telegram-bot-api --parallel "$(nproc)"
+          mkdir -p pack && cp tba/build/telegram-bot-api pack/ && strip pack/telegram-bot-api
+          echo "telegram-bot-api from https://github.com/tdlib/telegram-bot-api, commit $(git -C tba rev-parse --short HEAD), built $(date +%F) by GitHub Actions." > pack/VERSION.txt
+          (cd pack && zip -9 "../$ZIP" telegram-bot-api VERSION.txt)
+          sha256sum "$ZIP" | tee "$ZIP.sha256"
+          ldd pack/telegram-bot-api
+
+      - name: It starts and answers on 127.0.0.1, also on newer systems
+        run: |
+          smoke='apt-get update -q >/dev/null && apt-get install -y -q curl >/dev/null
+            mkdir -p /tmp/d/temp && /pack/telegram-bot-api --local --api-id=1 --api-hash=00000000000000000000000000000000 \
+              --http-port=8081 --http-ip-address=127.0.0.1 --dir=/tmp/d --temp-dir=/tmp/d/temp & sleep 1
+            for i in $(seq 150); do curl -s -o /dev/null http://127.0.0.1:8081/ && echo answered && exit 0; sleep 1; done; exit 1'
+          for system in ubuntu:24.04 debian:12; do docker run --rm -v "$PWD/pack:/pack:ro" $system bash -c "$smoke"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: telegram-bot-api-linux-${{ matrix.cpu }}
+          path: telegram-bot-api-linux-*.zip*
+
+      - name: Put it on the release (main only)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view bot-api-linux >/dev/null 2>&1 || gh release create bot-api-linux --latest=false \
+            --title "Local Bot API server for Linux" --notes "Telegram's local Bot API server for 64-bit Linux (tdlib/telegram-bot-api). Download with: python get_bot_api.py" || true
+          gh release upload bot-api-linux "$ZIP" "$ZIP.sha256" --clobber
