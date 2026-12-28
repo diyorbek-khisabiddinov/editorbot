@@ -9,12 +9,15 @@ VERSIONS = sys.argv[4].split(",")
 TOKEN = "123456:AAfakefakefakefakefakefakefakefakefak"
 ADMIN = {"id": 77, "is_bot": False, "first_name": "K", "username": "khissab", "language_code": "uz"}
 ME = {"id": 123456, "is_bot": True, "first_name": "E", "username": "fake_editor_bot", "can_join_groups": True,
-      "can_read_all_group_messages": False, "supports_inline_queries": False}
+      "can_read_all_group_messages": False, "supports_inline_queries": False,
+      **{k: False for k in ("supports_guest_queries", "needs_inline_query_location", "can_connect_to_business", "has_main_web_app",
+         "has_topics_enabled", "allows_users_to_create_topics", "has_topic_sidebar", "can_manage_bots", "supports_join_request_queries")}}
 CHAT = {"id": 77, "type": "private", "first_name": "K", "username": "khissab"}
 T0 = time.time()
 calls, updates, wake = [], [], asyncio.Event()
 seq = [1000]
 down_until = [0.0]
+blip = [0.0]
 
 def say(*a): print(f"[{time.time()-T0:7.1f}]", *a, flush=True)
 
@@ -37,7 +40,9 @@ async def api(req):
     calls.append((time.time(), m, p))
     if m not in ("getUpdates",): say("  tg", m, (p.get("text") or "")[:150].replace("\n", " | "))
     r = True
-    if m == "getMe": r = ME
+    if m == "getMe":
+        r = ME
+        if blip[0]: down_until[0], blip[0] = time.time() + blip[0], 0.0
     elif m == "getChatMember": r = {"status": "creator", "user": ME, "is_anonymous": False}
     elif m == "getMyCommands": r = []
     elif m == "createInvoiceLink": r = "https://t.me/$x"
@@ -82,7 +87,7 @@ def since(t, *methods): return [c for c in calls if c[0] > t and (not methods or
 
 async def up(sha, t):
     """The bot answers /version with this version."""
-    await until("the bot polls again", lambda: [c for c in since(t, "getMe")] and since(t, "getUpdates"), 240)
+    await until("the bot polls again", lambda: [c for c in since(t, "getMe")] and since(t, "getUpdates"), 100)
     t2 = time.time(); text("/version")
     await until(f"/version says {sha[:7]}", lambda: any(sha[:7] in (c[2].get("text") or "") for c in since(t2, "sendMessage")), 60)
     say(f"=== UP on {sha[:7]}")
@@ -112,8 +117,8 @@ async def restart(sha, down=0):
     t = time.time(); text("/restart")
     r = (await until("restart answer", lambda: [c for c in since(t, "editMessageText") if "Qayta ishga" in (c[2].get("text") or "")], 60))[0][0]
     if down: 
-        await asyncio.sleep(2.5); down_until[0] = time.time() + down
-        r = down_until[0]; await asyncio.sleep(down)
+        # the first getMe of the new process works, then the internet is gone for a moment
+        await until("the bot stops polling", lambda: time.time() - max(c[0] for c in calls) > 1.6, 60); blip[0] = down
     await up(sha, r)
 
 async def main():
@@ -131,12 +136,12 @@ async def main():
     flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WIN else {}
     cmd = ["cmd", "/c", str(pc / "start.bat")] if WIN else ["sh", str(pc / "start.sh")]
     subprocess.Popen(cmd, cwd=pc, stdin=subprocess.DEVNULL, stdout=con, stderr=con, env={**os.environ, "PYTHONIOENCODING": "utf-8"}, **flags)
-    t = T0; await until("first start", lambda: since(t, "getUpdates"), 180); text("/start"); await asyncio.sleep(3)
+    t = T0; await until("first start", lambda: since(t, "getUpdates"), 90); text("/start"); await asyncio.sleep(3)
     await up(VERSIONS[0], T0); await asyncio.sleep(25)
     for sha in VERSIONS[1:]:
         await update(sha); await asyncio.sleep(40)
     await restart(VERSIONS[-1]); await asyncio.sleep(40)
-    await restart(VERSIONS[-1], down=45)
+    await restart(VERSIONS[-1], down=20)
     say("=== ALL OK"); print((WORK / "console.txt").read_text("utf-8", "replace")[-6000:])
 
 try: asyncio.run(main())
