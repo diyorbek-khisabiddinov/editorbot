@@ -450,7 +450,11 @@ try {
   function readUp() {
     try {
       var raw = hashPart("up");
-      var d = raw && inTelegram ? JSON.parse(utf8(b64uToBytes(raw))) : null;
+      var d = raw && inTelegram ? JSON.parse(utf8(b64uToBytes(raw))) : null, old = null;
+      // The address in an old message may be dead: the Mini App keeps the newest one that worked.
+      try { old = JSON.parse(localStorage.getItem("app.addr")); } catch (e) {}
+      if (inTelegram && old && old.u && (tg.initData || (d && d.k)) && (!d || !d.u || (old.t || 0) > (d.t || 0) && !d.k)) d = { u: old.u, k: d && d.k, s: d && d.s || 120, m: d && d.m || 400 };
+      if (d && !d.k && tg.initData) d.k = "tma " + tg.initData;  // Telegram signed who opened this
       if (d && typeof d.k === "string" && /^(https:\/\/[\w.-]+|http:\/\/(localhost|127\.0\.0\.1))(:\d+)?(\/[\w\/-]*)?$/.test(d.u || "")) return d;
     } catch (e) {}
     return null;

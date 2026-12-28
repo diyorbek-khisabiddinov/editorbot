@@ -104,13 +104,22 @@ class AppCamera:
             return
         try:
             await asyncio.to_thread(self.uploads.clear_leftovers)
-            self._runner, port = await serve(self.uploads, self.settings.port if self.settings.url else 0)
+            wanted, tunnel = self.settings.port, None
+            if not self.settings.url:
+                tunnel = self._make_tunnel(self._folder, port=0, instance=self.uploads.instance)
+                wanted = await asyncio.to_thread(tunnel.last_port)
+            try:
+                self._runner, port = await serve(self.uploads, wanted)
+            except OSError:
+                if self.settings.url or not wanted:
+                    raise
+                self._runner, port = await serve(self.uploads, 0)  # taken meanwhile: a new address then
         except Exception as exc:  # noqa: BLE001 - the bot works without it
             self.error = f"{type(exc).__name__}: {exc}"[:200]
             logger.warning("The receiver for app videos did not start: %s", self.error)
             return
-        if not self.settings.url:
-            self.tunnel = self._make_tunnel(self._folder, port=port, instance=self.uploads.instance)
+        if tunnel is not None:
+            self.tunnel, tunnel.port = tunnel, port
             self.tunnel.on_url = self._tell
             if not self.tunnel.accepted:
                 self._tell("")  # a button from before it was switched off would lead nowhere
@@ -118,12 +127,13 @@ class AppCamera:
         else:
             self._tell(self.settings.url)
 
-    async def stop(self) -> None:
+    async def stop(self, *, restart: bool = False) -> None:
+        """`restart`: the bot comes back at once, so the tunnel stays open and keeps its address."""
         if self._told is not None:
             self._told.cancel()
         with contextlib.suppress(Exception):
             if self.tunnel is not None:
-                await self.tunnel.stop()
+                await self.tunnel.stop(keep=restart)
         with contextlib.suppress(Exception):
             if self._runner is not None:
                 await self._runner.cleanup()
@@ -133,6 +143,13 @@ class AppCamera:
         if self._runner is None:
             return ""
         return self.settings.url or (self.tunnel.url if self.tunnel is not None else "")
+
+    @property
+    def app_address(self) -> str | None:
+        """For the app's buttons: None while the live side is off, "" while its address is not known yet."""
+        if self._runner is None or (self.tunnel is not None and not self.tunnel.accepted):
+            return None
+        return self.address
 
     def info_for(self, user_id: int) -> dict | None:
         """What the page needs to send this user's video, or None while nothing can come in."""
@@ -164,7 +181,7 @@ class AppCamera:
         assert self.tunnel is not None
         state, error = self.tunnel.state, html.escape(self.tunnel.error)
         return {
-            "on": "✅ Yoqilgan: ilovadagi videolar shu kompyuterga keladi. /start bosilsa, yangi «📱 Ilova» tugmasi chiqadi.",
+            "on": "✅ Yoqilgan: ilovadagi videolar shu kompyuterga keladi. Ilova /start ostidagi tugmadan ochiladi.",
             "loading": "⏳ cloudflared dasturi yuklanyapti…",
             "starting": "⏳ Manzil ochilyapti, bir daqiqacha…",
             "failed": f"⚠️ Hozir ulanmadi, bot o'zi qayta urinadi.\n<code>{error}</code>",

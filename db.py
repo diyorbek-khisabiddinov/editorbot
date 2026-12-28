@@ -255,6 +255,19 @@ class JobDatabase:
             """
         )
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_events_ts ON events (ts);")
+        # Messages with a button that opens the Mini App (app_buttons.py): `address` is the bot's in it.
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_buttons (
+                chat_id INTEGER NOT NULL,
+                message_id INTEGER NOT NULL,
+                markup TEXT NOT NULL,
+                address TEXT NOT NULL,
+                at REAL NOT NULL,
+                PRIMARY KEY (chat_id, message_id)
+            );
+            """
+        )
         await conn.execute(
             """
             CREATE TABLE IF NOT EXISTS admin_usernames (
@@ -422,6 +435,41 @@ class JobDatabase:
             "INSERT INTO events (ts, user_id, kind, detail) VALUES (?, ?, ?, ?);",
             (time.time() if now is None else now, user_id, kind[:32], (detail or "")[:64] or None),
         )
+        await conn.commit()
+
+    async def save_app_button(self, chat_id: int, message_id: int, markup: str, address: str, now: float) -> None:
+        conn = self._require_conn()
+        await conn.execute(
+            """
+            INSERT INTO app_buttons (chat_id, message_id, markup, address, at) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(chat_id, message_id) DO UPDATE SET markup = excluded.markup, address = excluded.address;
+            """,
+            (chat_id, message_id, markup, address, now),
+        )
+        await conn.commit()
+
+    async def drop_app_button(self, chat_id: int, message_id: int) -> None:
+        conn = self._require_conn()
+        await conn.execute("DELETE FROM app_buttons WHERE chat_id = ? AND message_id = ?;", (chat_id, message_id))
+        await conn.commit()
+
+    async def app_button_keys(self) -> set[tuple[int, int]]:
+        rows = await self.fetch_all("SELECT chat_id, message_id FROM app_buttons;", ())
+        return {(int(r["chat_id"]), int(r["message_id"])) for r in rows}
+
+    async def old_app_buttons(self, address: str, *, per_chat: int, limit: int) -> list:
+        """The newest app buttons of each chat that carry another address, newest first."""
+        return list(await self.fetch_all(
+            """
+            SELECT chat_id, message_id, markup FROM (
+                SELECT *, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY message_id DESC) AS nth FROM app_buttons
+            ) WHERE nth <= ? AND address != ? ORDER BY at DESC LIMIT ?;
+            """,
+            (per_chat, address, limit)))
+
+    async def prune_app_buttons(self, before: float) -> None:
+        conn = self._require_conn()
+        await conn.execute("DELETE FROM app_buttons WHERE at < ?;", (before,))
         await conn.commit()
 
     async def count_events(self, user_id: int, kind: str, since: float) -> int:

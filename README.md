@@ -243,6 +243,7 @@ editorbot/
 ├── docs/teleprompter/ # The teleprompter page (GitHub Pages serves docs/)
 ├── miniapp.py        # Mini App: the button with the user's state, and what the page sends back
 ├── camera_bot.py     # /camera: videos from the Mini App, on and off
+├── app_buttons.py    # App buttons in old messages get the bot's new address
 ├── app_upload.py     # The receiver for those videos (signed pass, pieces, checks)
 ├── app_api.py        # The live side of the Mini App: settings, scripts, editing progress, finished videos
 ├── tunnel.py         # Its free https address (Cloudflare Quick Tunnel)
@@ -518,9 +519,11 @@ kutadi, chatda «▶️ Montajni boshlash» tugmasi turadi.
 - **Bir marta yoqish kerak:** admin botga `/camera` yozadi va Cloudflare shartlarini o'qib, «Roziman, yoqish»ni
   bosadi. Shundan keyingina `cloudflared` yuklanadi (GitHub'dagi rasmiy relizdan, SHA-256 tekshiriladi) va
   bepul Quick Tunnel ochiladi. Hisob, karta, domen kerak emas. `/camera` holatni ko'rsatadi va o'chiradi.
-- Cloudflare Quick Tunnel'ni sinov uchun deb aytadi, uzluksizlikka kafolat bermaydi. Manzil bot har qayta
-  yonganda o'zgaradi: eski tugmadan yuborilsa, sahifa «Yangilash»ni taklif qiladi, video telefonda qoladi.
-  Doimiy manzil kerak bo'lsa: `APP_UPLOAD_URL`.
+- Cloudflare Quick Tunnel'ni sinov uchun deb aytadi, uzluksizlikka kafolat bermaydi. Bot `/update` yoki `/restart`
+  bilan qayta yonganda `cloudflared` ishlab turaveradi va manzil saqlanadi. Kompyuter o'chib yonsa, manzil
+  o'zgaradi: bot uni menyudagi «Editor» tugmasiga va eski xabarlardagi ilova tugmalariga (har chatda oxirgi 5 tasi,
+  30 kungacha) o'zi yozib chiqadi (`app_buttons.py`). Ilova ham oxirgi ishlagan manzilni telefonda eslab qoladi.
+  O'z domeningiz bo'lsa: `APP_UPLOAD_URL`.
 - Qabul qilgich (`app_upload.py`) faqat `127.0.0.1` da turadi. Har so'rovda foydalanuvchining bir kunlik imzoli
   ruxsati tekshiriladi, video bo'laklab keladi (bir vaqtda 4 tagacha 1 MB'lik
   bo'lak, aloqa uzilsa, faqat yetib bormagani qayta ketadi), turi va uzunligi FFmpeg
