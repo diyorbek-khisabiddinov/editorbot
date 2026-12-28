@@ -1535,6 +1535,76 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "📱 Енді қосымша да бар: стиль, баптау, сценарий және суфлёрлі камера бір жерде. Төмендегі батырмадан ашыңыз.",
         "📱 There is an app now: styles, settings, scripts and a camera with a teleprompter in one place. Open it with the button below.",
     ),
+    # --- the chat while the app is connected (app_chat.py): short, and always with a button ---
+    "chat.start": (
+        "👋 <b>Videongizni o'zim montaj qilaman:</b> pauzalarni kesaman, subtitr qo'yaman.\n\n"
+        "Hammasi ilovada: video tanlash, kamera, uslub va ssenariy. Videoni shu chatga yuborsangiz ham bo'ladi.\n\n{limits}",
+        "👋 <b>Смонтирую ваше видео сам:</b> вырежу паузы и добавлю субтитры.\n\n"
+        "Всё в приложении: выбор видео, камера, стиль и сценарий. Видео можно прислать и в этот чат.\n\n{limits}",
+        "👋 <b>Бейнеңізді өзім монтаждаймын:</b> үзілістерді қиып, субтитр қосамын.\n\n"
+        "Бәрі қосымшада: бейне таңдау, камера, стиль және сценарий. Бейнені осы чатқа жіберсеңіз де болады.\n\n{limits}",
+        "👋 <b>I edit your videos for you:</b> pauses cut, subtitles added.\n\n"
+        "Everything is in the app: choosing a video, the camera, styles and scripts. You can send a video here too.\n\n{limits}",
+    ),
+    "chat.free": (
+        "Har kuni {daily} ta video bepul.", "Каждый день {daily} видео бесплатно.",
+        "Күн сайын {daily} бейне тегін.", "{daily} free videos every day.",
+    ),
+    "chat.bonus": ("Bonus: {left} ta video.", "Бонус: {left} видео.", "Бонус: {left} бейне.", "Bonus videos: {left}."),
+    "chat.settings": (
+        "⚙️ Sozlamalar ilovada: tanlaganingiz o'zi saqlanadi.", "⚙️ Настройки в приложении: выбор сохраняется сам.",
+        "⚙️ Баптаулар қосымшада: таңдағаныңыз өзі сақталады.", "⚙️ Settings are in the app: your choice is saved by itself.",
+    ),
+    "chat.buy": (
+        "⭐ Balans va video paketlar ilovada.", "⭐ Баланс и пакеты видео в приложении.",
+        "⭐ Баланс пен бейне пакеттері қосымшада.", "⭐ Your balance and the video packs are in the app.",
+    ),
+    "chat.invite": (
+        "👥 Do'stingizga taklifni ilovadan yuborasiz.", "👥 Приглашение другу отправляется из приложения.",
+        "👥 Досыңызға шақыруды қосымшадан жібересіз.", "👥 You can send your invitation from the app.",
+    ),
+    "chat.language": (
+        "🌐 Bot tili ilovada, «Profil» bo'limining oxirida.", "🌐 Язык бота в приложении, внизу раздела «Профиль».",
+        "🌐 Бот тілі қосымшада, «Профиль» бөлімінің соңында.", "🌐 The bot's language is in the app, at the end of Profile.",
+    ),
+    "chat.camera": (
+        "🎥 Suflyorli kamera ilovada.", "🎥 Камера с суфлёром в приложении.",
+        "🎥 Суфлёрлі камера қосымшада.", "🎥 The camera with the teleprompter is in the app.",
+    ),
+    "chat.script": (
+        "📝 Ssenariy ilovada yoziladi.", "📝 Сценарий пишется в приложении.",
+        "📝 Сценарий қосымшада жазылады.", "📝 Scripts are written in the app.",
+    ),
+    "chat.script_voice": (
+        "📝 Ssenariy ilovada yoziladi.\n\nMavzuni ovozda aytmoqchi bo'lsangiz, shu yerga ovozli xabar yuboring.",
+        "📝 Сценарий пишется в приложении.\n\nЕсли хотите назвать тему голосом, пришлите сюда голосовое сообщение.",
+        "📝 Сценарий қосымшада жазылады.\n\nТақырыпты дауыспен айтқыңыз келсе, осында дауыстық хабар жіберіңіз.",
+        "📝 Scripts are written in the app.\n\nTo say the topic out loud, send a voice message here.",
+    ),
+    "chat.link": (
+        "📥 Yuklab olyapman. Video ilovada, «Videolar» bo'limida chiqadi.",
+        "📥 Скачиваю. Видео появится в приложении, в разделе «Видео».",
+        "📥 Жүктеп жатырмын. Бейне қосымшада, «Бейнелер» бөлімінде шығады.",
+        "📥 Downloading. The video will appear in the app, under Videos.",
+    ),
+    "chat.text": (
+        "Hammasi ilovada. Videoni esa shu chatga yuborsangiz ham bo'ladi.",
+        "Всё в приложении. А видео можно прислать и в этот чат.",
+        "Бәрі қосымшада. Ал бейнені осы чатқа жіберсеңіз де болады.",
+        "Everything is in the app. You can also send a video right here.",
+    ),
+    "chat.video": (
+        "🎬 <b>Video keldi</b>{dur}\nIlovada tanlangan uslubingizda montaj qilaman.",
+        "🎬 <b>Видео получено</b>{dur}\nСмонтирую в стиле, который выбран в приложении.",
+        "🎬 <b>Бейне келді</b>{dur}\nҚосымшада таңдалған стильде монтаждаймын.",
+        "🎬 <b>Video received</b>{dur}\nI'll edit it in the style chosen in the app.",
+    ),
+    "chat.style_btn": ("🎨 Uslubni almashtirish", "🎨 Сменить стиль", "🎨 Стильді ауыстыру", "🎨 Change the style"),
+    "chat.video_btn": (
+        "✏️ Subtitr yoki uslubni o'zgartirish", "✏️ Изменить субтитры или стиль",
+        "✏️ Субтитр не стильді өзгерту", "✏️ Change the subtitles or style",
+    ),
+    "chat.packs_btn": ("⭐ Balans va paketlar", "⭐ Баланс и пакеты", "⭐ Баланс пен пакеттер", "⭐ Balance and packs"),
     "app.start_note": (
         "📱 Hammasi ilovada ham bor: pastdagi tugma",
         "📱 Всё это есть и в приложении: кнопка внизу",

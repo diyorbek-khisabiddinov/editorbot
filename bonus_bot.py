@@ -26,6 +26,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
+from typing import Any
 
 from aiogram import F, Router
 from aiogram.filters import Command
@@ -172,17 +173,19 @@ async def reason_by_lang(reason: str, langs: set[str], ai: AiRouter | None) -> t
     return same, True
 
 
-async def send_gift_messages(db: JobDatabase, bot, batch: str, *, sleep=asyncio.sleep) -> None:  # type: ignore[no-untyped-def]
+async def send_gift_messages(db: JobDatabase, bot, batch: str, *, sleep=asyncio.sleep, app: Any = None) -> None:  # type: ignore[no-untyped-def]
     """Tell everyone in a batch who has not been told yet, slowly, each in their own language."""
     for row in await db.gift_rows(batch):
         if row["status"] != "pending":
             continue
         user_id = int(row["user_id"])
-        text = gift_text(await user_lang(db, user_id), int(row["videos"]), str(row["reason"]),
-                         await db.get_bonus_videos(user_id))
+        lang = await user_lang(db, user_id)
+        text = gift_text(lang, int(row["videos"]), str(row["reason"]), await db.get_bonus_videos(user_id))
+        button = await app.open_button(lang) if app is not None else None
+        extra = {"reply_markup": InlineKeyboardMarkup(inline_keyboard=[[button]])} if button is not None else {}
 
-        async def send(uid: int, text: str = text) -> None:
-            await bot.send_message(uid, text, parse_mode="HTML")
+        async def send(uid: int, text: str = text, extra: dict = extra) -> None:
+            await bot.send_message(uid, text, parse_mode="HTML", **extra)
 
         result = await deliver(db, user_id, send, sleep=sleep)
         if result == "retry":  # waited as Telegram asked; one more try
@@ -212,10 +215,10 @@ def gift_report(rows: list) -> str:
     return "\n".join(lines)
 
 
-async def finish_gifts(db: JobDatabase, bot, batch: str, admin_chat: int, *, sleep=asyncio.sleep) -> None:  # type: ignore[no-untyped-def]
+async def finish_gifts(db: JobDatabase, bot, batch: str, admin_chat: int, *, sleep=asyncio.sleep, app: Any = None) -> None:  # type: ignore[no-untyped-def]
     """Send the messages of a batch and report to the admin."""
     try:
-        await send_gift_messages(db, bot, batch, sleep=sleep)
+        await send_gift_messages(db, bot, batch, sleep=sleep, app=app)
         text = gift_report(await db.gift_rows(batch))
     except Exception:  # noqa: BLE001
         logger.warning("Bonus messages of batch %s stopped.", batch, exc_info=True)
@@ -224,15 +227,15 @@ async def finish_gifts(db: JobDatabase, bot, batch: str, admin_chat: int, *, sle
         await bot.send_message(admin_chat, text, parse_mode="HTML")
 
 
-async def resume_gifts(db: JobDatabase, bot, batches: list[str], *, sleep=asyncio.sleep) -> None:  # type: ignore[no-untyped-def]
+async def resume_gifts(db: JobDatabase, bot, batches: list[str], *, sleep=asyncio.sleep, app: Any = None) -> None:  # type: ignore[no-untyped-def]
     """After a restart: messages that were not sent before it (the videos were already given)."""
     for batch in batches:
         rows = await db.gift_rows(batch)
         if rows:
-            await finish_gifts(db, bot, batch, int(rows[0]["admin_id"]), sleep=sleep)
+            await finish_gifts(db, bot, batch, int(rows[0]["admin_id"]), sleep=sleep, app=app)
 
 
-def create_bonus_router(*, db: JobDatabase, admin_ids: set[int], ai: AiRouter | None = None) -> Router:
+def create_bonus_router(*, db: JobDatabase, admin_ids: set[int], ai: AiRouter | None = None, app: Any = None) -> Router:
     router = Router()
     pending: dict[str, PendingGift] = {}
     tasks: set[asyncio.Task] = set()
@@ -338,7 +341,7 @@ def create_bonus_router(*, db: JobDatabase, admin_ids: set[int], ai: AiRouter | 
         # The messages must go out even if this answer fails (e.g. a press that waited too long).
         chat = getattr(msg, "chat", None)
         task = asyncio.create_task(
-            finish_gifts(db, callback.bot, token, chat.id if chat else callback.from_user.id), name="bonus-messages")
+            finish_gifts(db, callback.bot, token, chat.id if chat else callback.from_user.id, app=app), name="bonus-messages")
         tasks.add(task)
         task.add_done_callback(tasks.discard)
         with contextlib.suppress(Exception):

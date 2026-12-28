@@ -33,6 +33,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, replace
@@ -89,7 +90,9 @@ MAX_URL = 3500
 MAX_DATA_BYTES = 4096  # Telegram's own limit for sendData
 MAX_TOPIC = 600
 AUTO = "auto"
-SCREENS = ("home", "vids", "style", "script", "set", "bal")  # the page's own names for them
+# The page's own names for its screens; "inv" is the invitation, "cam" the camera, "v12" video 12.
+SCREENS = ("home", "vids", "style", "script", "set", "bal", "inv", "cam")
+_VIDEO = re.compile(r"v[1-9][0-9]{0,14}")
 _OFF = {"0", "off", "no", "false", "none", "-"}
 
 # What the page may set, and to which values. The same choices as on the /settings panel.
@@ -246,6 +249,7 @@ class MiniApp:
         self._clock = clock
         # Set by the routers that own these: script_bot.py and retention.py.
         self.start_script: Callable[[Message, str], Awaitable[None]] | None = None
+        self.expect_topic: Callable[[int], None] | None = None  # the next words or voice are a script's topic
         self.send_invite: Callable[[Any, int, User], Awaitable[None]] | None = None
         # bot.py: a video filmed in the app is here -> queue it. camera_bot.py: where the page sends it.
         self.receive_video: Callable[[Any, int, Path, float], Awaitable[dict]] | None = None
@@ -360,7 +364,7 @@ class MiniApp:
         carries only the bot's address and since when it is so. Who opened it, Telegram signs itself
         (initData); the rest the page asks for. `go`: the screen that opens (SCREENS)."""
         up = encode({"u": address, "t": int(self._clock())})
-        return f"{self.base}#up={up}{f'&go={go}' if go in SCREENS else ''}"
+        return f"{self.base}#up={up}{f'&go={go}' if go in SCREENS or _VIDEO.fullmatch(go) else ''}"
 
     async def open_button(self, lang: str, go: str = "", text: str = "") -> InlineKeyboardButton | None:
         """A button that opens the app at one of its screens; None while the live side is off."""
@@ -381,13 +385,16 @@ class MiniApp:
         except Exception:  # noqa: BLE001
             logger.debug("The old app button stays.", exc_info=True)
 
-    async def keyboard(self, bot: Any, user: Any, lang: str) -> InlineKeyboardMarkup | ReplyKeyboardMarkup | None:
+    async def unlimited(self, user: Any) -> bool:
+        return await has_unlimited_edits(self.db, self.cfg.admin_ids, user)
+
+    async def keyboard(self, bot: Any, user: Any, lang: str, go: str = "") -> InlineKeyboardMarkup | ReplyKeyboardMarkup | None:
         """The button that opens the app: under the message, or under the text field while the live
         side is off. None when the page can't be opened now."""
         try:
             if not await self.available():
                 return None
-            if (button := await self.open_button(lang)) is not None:
+            if (button := await self.open_button(lang, go)) is not None:
                 await self.drop_keyboard(bot, user.id)
                 return InlineKeyboardMarkup(inline_keyboard=[[button]])
             url = self.url_for(await self.state(bot, user, lang))
@@ -400,11 +407,11 @@ class MiniApp:
         )
 
 
-async def answer_with_app(app: MiniApp | None, message: Any, user: Any, lang: str, text: str) -> None:
+async def answer_with_app(app: MiniApp | None, message: Any, user: Any, lang: str, text: str, go: str = "") -> None:
     """message.answer(text) with a fresh Mini App button when there can be one (private chats only)."""
     markup = None
     if app is not None and getattr(message.chat, "type", None) == "private":
-        markup = await app.keyboard(message.bot, user, lang)
+        markup = await app.keyboard(message.bot, user, lang, go)
     if markup is not None:
         try:
             await message.answer(text, parse_mode="HTML", reply_markup=markup)

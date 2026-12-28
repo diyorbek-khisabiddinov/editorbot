@@ -8,8 +8,9 @@ import html
 import logging
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
@@ -120,6 +121,8 @@ class JobWorker:
         self.current_job_id: int | None = None
         self.reasons: dict[int, str] = {}  # failed job -> what the user was told, for the Mini App
         self.keep_output: Callable[[], bool] = lambda: False  # bot.py: can the Mini App show videos now?
+        # bot.py: the app's own buttons for a finished video (language, job, private chat), None without the app
+        self.app_markup: Callable[[str, int, bool], Awaitable[Any]] | None = None
         self.progress: dict[int, tuple[str, float]] = {}  # running job -> (step, percent), for the Mini App
 
     def _tell_app(self, job_id: int, text: str) -> str:
@@ -127,6 +130,15 @@ class JobWorker:
         for old in list(self.reasons)[:-200]:
             del self.reasons[old]
         return text
+
+    async def _after_video(self, job: Any, lang: str, editable: bool) -> Any:
+        if not self.settings.retention.after_video_buttons:
+            return None
+        if self.app_markup is not None:
+            with contextlib.suppress(Exception):  # the video matters more than its buttons
+                if markup := await self.app_markup(lang, job.id, job.chat_id == job.user_id):
+                    return markup
+        return after_video_keyboard(lang, job.id, editable=editable)
 
     def _keep_for_app(self, job_id: int, path: Path) -> None:
         with contextlib.suppress(OSError):
@@ -351,9 +363,7 @@ class JobWorker:
                 height=result.height,
                 duration=int(round(result.edited_duration_sec)),
                 supports_streaming=True,
-                reply_markup=after_video_keyboard(lang, job.id, editable=plan is not None)
-                if self.settings.retention.after_video_buttons
-                else None,
+                reply_markup=await self._after_video(job, lang, plan is not None),
             )
             await progress("send", 0.0)
             await self._send_video(job, video_kwargs, result.output_path)

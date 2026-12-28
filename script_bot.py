@@ -489,9 +489,16 @@ def create_script_router(
                 "post": "\n\n".join(x for x in (script.caption, " ".join(script.hashtags or [])) if x),
                 "lang": script.lang, "left": left}
 
+    def expect_topic(user_id: int) -> None:
+        _prune()
+        prompting.pop(user_id, None)
+        asking[user_id] = time.monotonic()
+
     if app is not None:
         app.start_script = start_topic
         app.script_in_app = script_in_app
+        if ss.enabled:
+            app.expect_topic = expect_topic
 
     @router.message(Command("script", "ssenariy", "scenario", "hook", "hooks"))
     async def cmd_script(message: Message, command: CommandObject) -> None:
@@ -506,9 +513,7 @@ def create_script_router(
         if topic:
             await _start(message, topic)
             return
-        _prune()
-        prompting.pop(user.id, None)
-        asking[user.id] = time.monotonic()
+        expect_topic(user.id)
         await _ask(message.bot, message.chat.id, user.id, lang)
 
     async def _ask(bot: Any, chat_id: int, user_id: int, lang: str) -> None:

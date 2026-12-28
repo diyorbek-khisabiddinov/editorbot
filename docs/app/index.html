@@ -651,6 +651,7 @@ function sync() {
     try { adopt(await hello()); live = true; } catch (e) { live = false; }
     down = !live; syncing = null;
     if (live) report();
+    if (live && wanted) setTimeout(openWanted);
     draw(); again(); soon(); // a choice made before the bot was found is saved now
     if (live && !busy && writing()) recover();
   })();
@@ -702,8 +703,8 @@ function drawJobs() {
   dot();
 }
 function dot() { const b = $("nav").querySelector("[data-go=vids]"), on = kept() > 0 || jobs.some(j => !over(j)); if (b && !!b.querySelector("b") !== on) on ? b.insertAdjacentHTML("beforeend", "<b></b>") : b.querySelector("b").remove(); }
-function openJob(i) {
-  const j = jobs[i];
+function openJob(i) { openVideo(jobs[i]); }
+function openVideo(j) {
   if (!j || moving(j)) return;
   const b = balance(), empty = b.known && !b.unlimited && b.free + b.bonus + b.paid <= 0;
   const url = j.v && (j.st === "done" || j.st === "got") ? link.u + "/app/video/" + j.v : "";
@@ -1218,6 +1219,18 @@ $("topic").value = topic;
 const want = (location.hash.match(/[#&]go=(\w+)/) || [])[1];
 if (["vids", "style", "script", "bal"].includes(want)) tab = want;
 if (want === "set") { tab = "style"; tune = true; }
+// "v12" is one video, "inv" the invitation, "cam" the camera: they open once the bot has answered.
+let wanted = /^(v\d+|inv|cam)$/.test(want || "") ? want : "";
+if (wanted[0] === "v") tab = "vids";
+async function openWanted() {
+  const w = wanted; wanted = "";
+  try { history.replaceState(null, "", location.href.replace(/&go=\w+/, "")); } catch (e) { /* coming back from the camera opens it again */ }
+  if (w === "inv") return invite();
+  if (w === "cam") return prompter();
+  let j = jobs.find(j => String(j.id) === w.slice(1));
+  if (!j) try { j = (await api("POST", "/app/job", { job: Number(w.slice(1)) })).job; } catch (e) { /* the list is on the screen */ }
+  if (j && !$("sheet").classList.contains("on")) openVideo(j);
+}
 function connect() {
   const t = window.Telegram && window.Telegram.WebApp;
   if (inTelegram || !t || !t.platform || t.platform === "unknown") return;
