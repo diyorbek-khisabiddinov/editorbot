@@ -1,0 +1,22 @@
+name: diag-move
+on:
+  push:
+    branches: [diag-update-restart]
+jobs:
+  move:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - shell: bash
+        env: {PYTHONIOENCODING: utf-8}
+        run: |
+          cp -r diag /tmp/diag; (cd /tmp/diag && go build -o /tmp/cf cloudflared.go); python /tmp/diag/hosts.py
+          git checkout -q origin/always-on-server; v=$(git rev-parse HEAD)
+          git -c user.name=d -c user.email=d@localhost commit -q --allow-empty -m "one more"; w=$(git rev-parse HEAD); git checkout -q $v
+          python -m pip install -q -r requirements.txt py-spy; sudo apt-get update -q >/dev/null; sudo apt-get install -y -q ffmpeg sqlite3 >/dev/null
+          sudo git config --system safe.directory '*'
+          python /tmp/diag/move.py /tmp/w "$PWD" /tmp/cf "$v,$w"

@@ -18,6 +18,7 @@ calls, updates, wake = [], [], asyncio.Event()
 seq = [1000]
 down_until = [0.0]
 blip = [0.0]
+marks = []
 
 def say(*a): print(f"[{time.time()-T0:7.1f}]", *a, flush=True)
 
@@ -44,7 +45,9 @@ async def api(req):
         r = ME
         if blip[0]: down_until[0], blip[0] = time.time() + blip[0], 0.0
     elif m == "getChatMember": r = {"status": "creator", "user": ME, "is_anonymous": False}
-    elif m == "getMyCommands": r = []
+    elif m == "setMyCommands":
+        if "chat_admin" in str(p.get("scope")): marks[:] = json.loads(p["commands"]); say("  MARK", marks)
+    elif m == "getMyCommands": r = marks[:]
     elif m == "createInvoiceLink": r = "https://t.me/$x"
     elif m == "getUpdates":
         off = int(p.get("offset") or 0)
@@ -144,5 +147,6 @@ async def main():
     await restart(VERSIONS[-1], down=20)
     say("=== ALL OK"); print((WORK / "console.txt").read_text("utf-8", "replace")[-6000:])
 
-try: asyncio.run(main())
-finally: sys.stdout.flush()
+if __name__ == "__main__":
+    try: asyncio.run(main())
+    finally: sys.stdout.flush()

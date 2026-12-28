@@ -1,7 +1,7 @@
 name: diag
 on:
   push:
-    branches: [diag-update-restart]
+    branches: [diag-update-restart-off]
 jobs:
   sim:
     strategy:
