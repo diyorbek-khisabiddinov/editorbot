@@ -1045,8 +1045,10 @@ def create_router(
         return True
 
     async def _limit_markup(rejection: str, chat_id: int, user_id: int, lang: str):  # type: ignore[no-untyped-def]
+        """The refusal's own buttons, with the way to the packs where a video more would help."""
         markup = reply_markup_of(rejection)
-        return await limit_markup(app, markup, lang) if chat_id == user_id else markup
+        helps = markup is not None or "/buy" in rejection
+        return await limit_markup(app, markup, lang) if helps and chat_id == user_id else markup
 
     # --- Videos filmed in the Mini App (app_upload.py brings them here) ----------------------
     async def _edit_app_video(user: User, token: str, path: Path, seconds: float, reply) -> bool:  # type: ignore[no-untyped-def]

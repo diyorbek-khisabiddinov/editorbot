@@ -81,10 +81,9 @@ def create_chat_routers(app: MiniApp) -> tuple[Router, Router]:
         return not (command.args or "").strip() and getattr(message, "reply_to_message", None) is None
 
     for names, (go, key) in SCREEN_OF.items():
+        @first.message(Command(*names), bare, connected)
         async def lead(message: Message, go: str = go, key: str = key) -> None:
             await _lead(message, go, key)
-
-        first.message.register(lead, Command(*names), bare, connected)
 
     @first.message(Command("script", "ssenariy", "scenario", "hook", "hooks"), bare, connected)
     async def script(message: Message) -> None:
