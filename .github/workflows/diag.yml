@@ -1,0 +1,36 @@
+name: diag
+on:
+  push:
+    branches: [diag-update-restart]
+jobs:
+  sim:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        path:
+          - ea110fa,21ab42d,6f2a2fa
+          - ea110fa,6f2a2fa
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then choco install ffmpeg -y --no-progress >/dev/null; else sudo apt-get update -q >/dev/null && sudo apt-get install -y -q ffmpeg >/dev/null; fi
+          python -m pip install -q -r requirements.txt py-spy
+          python -m pip list | grep -i -E "aio|telegram"
+          python diag/hosts.py || true
+          cd diag && go build -o "$RUNNER_TEMP/cf.exe" cloudflared.go
+      - shell: bash
+        env: {PYTHONIOENCODING: utf-8}
+        run: |
+          IFS=, read -ra v <<< "${{ matrix.path }}"; full=""
+          for s in "${v[@]}"; do full="$full,$(git rev-parse $s)"; done
+          git checkout -q -b next ${v[-1]} && git -c user.name=d -c user.email=d@localhost commit -q --allow-empty -m "one more" && last=$(git rev-parse HEAD)
+          git checkout -q diag-update-restart
+          W="$RUNNER_TEMP/w"; [ "$RUNNER_OS" = "Windows" ] && W="$(cygpath -m "$W")"; E="$RUNNER_TEMP/cf.exe"; [ "$RUNNER_OS" = "Windows" ] && E="$(cygpath -m "$E")"
+          python diag/sim.py "$W" . "$E" "${full#,},$last"
