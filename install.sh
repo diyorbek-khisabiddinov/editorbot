@@ -97,6 +97,9 @@ new_bot() {
   [[ "$token" =~ ^[0-9]{5,}:[A-Za-z0-9_-]{30,}$ ]] || fail "Token to'liq emas."
   (umask 077; awk -v t="$token" '/^BOT_TOKEN=/ {print "BOT_TOKEN=" t; next} {print}' "$DIR/.env.example" >"$DIR/.env")
   chown "$USER_NAME:$USER_NAME" "$DIR/.env"
+  # The token was typed here on purpose: from now on this server is the bot's home (home.py).
+  as_bot mkdir -p "$DIR/data"
+  as_bot sh -c 'echo "{}" >"$1"' _ "$DIR/data/claim.json"
 }
 
 service_file() {
