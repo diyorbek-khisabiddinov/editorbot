@@ -199,6 +199,7 @@ try {
 <div id="moreSheet"><div id="moreIn"></div></div>
 <div class="panel" id="editPanel">
   <h2 id="editTitle"></h2>
+  <p id="editSub"></p>
   <textarea id="editArea" maxlength="6000"></textarea>
   <div class="row"><button class="cta" id="editCancel"></button><button class="cta main" id="editOk"></button></div>
 </div>
@@ -224,14 +225,14 @@ try {
   document.documentElement.classList.remove("nojs");
   var L = {
     uz: { w_off: "Montajga yuborish yoqilmagan edi, endi yuborib ko'ring", w_sending: "Yuborish uzilib qolgan, ochib davom ettiring", w_stopped: "Yuborish to'xtatilgan, ochib davom ettiring", w_net: "Bot javob bermagan, ochib qayta yuboring", w_busy: "Bot band edi, ochib qayta yuboring", w_big: "Yuborilmadi: video juda katta", w_long: "Yuborilmadi: video juda uzun", w_bad: "Yuborilmadi: bot videoni ocha olmadi",
-      play: "Boshlash", wpm: "so'z/daq", left: "qoldi", words: "so'z", edit: "Matn", editTitle: "Matningiz", ok: "Tayyor", cancel: "Bekor qilish", close: "Yopish",
+      play: "Boshlash", wpm: "so'z/daq", left: "qoldi", words: "so'z", edit: "Matn", editSub: "Yozib olayotganda shu matn ekranda yuradi, siz qarab o'qiysiz. Matnsiz ham olsa bo'ladi.", noText: "Matnsiz olish", editTitle: "Matningiz", ok: "Tayyor", cancel: "Bekor qilish", close: "Yopish",
       emptyText: "Gapiradigan matningizni shu yerga yozing yoki qo'ying.", hook: "Hook", noHook: "Hooksiz", end: "Matn tugadi", rec: "Yozish", stop: "To'xtatish", flip: "Kamerani almashtirish", camOn: "Kamerani yoqish",
       size: "Matn o'lchami", mirror: "Matnni ko'zguda ko'rsatish", mirrorSub: "Teleprompter oynasi uchun", follow: "Ovozga qarab yurish", followSub: "Jim tursangiz, matn ham to'xtaydi", cam: "Kamera", camSub: "O'chirsangiz, faqat matn qoladi", top: "Boshiga qaytish",
       camTitle: "Kamera ochilmadi", camDenied: "Kamera va mikrofonga ruxsat bering: telefon sozlamalari → Telegram → Kamera, Mikrofon. Keyin qayta urinib ko'ring. Matn kamerasiz ham yuradi.", camErr: "Bu telefonda kamera ochilmadi. Matn kamerasiz ham yuradi. Telefonning o'z kamerasi bilan olib, shu yerdan yuborsangiz ham bo'ladi.",
       phoneCam: "Telefon kamerasi bilan olish", toHome: "Ilovaga qaytish", viaChatS: "Chat orqali yangilash (ilova yopiladi)", noPick: "Montajga yuborish hali yoqilmagan. Suflyor bilan olgan videongiz ilovada saqlanib turadi.", retry: "Qayta urinish", noCam: "Kamerasiz davom etish", recNo: "Bu telefonda ilova video yoza olmaydi. Telefonning o'z kamerasi bilan olib, shu yerdan yuboring.",
       
       done: "Video tayyor", send: "Montajga yuborish", save: "Saqlash", again: "Yana olish", kept: "Video ilovada saqlandi.", notKept: "Telefonda joy kam: bu video faqat sahifa ochiq turganda saqlanadi.",
-      gallery: "Galereya", pickTitle: "Video yuborish", pickText: "Bot videoni saqlangan uslubingizda montaj qiladi.", pick: "Galereyadan tanlash", film: "Suflyor bilan olish", picked: "Galereyadan tanlandi.", noUpWeb: "Videoni saqlang yoki ulashing, keyin botga yuboring.", noUp: "Video ilovada saqlandi. Montajga yuborish hali yoqilmagan, yoqilgach shu yerdan yuborasiz.", sending: "Yuborilmoqda", keepOpen: "Tugaguncha ilovani yopmang.", left: "{n} ketdi", leftMin: "taxminan {n} daqiqa qoldi", leftSec: "bir daqiqadan kam qoldi", slowNet: "Internet sekin ({n}), Wi-Fi'da tezroq ketadi.",
+      gallery: "Galereya", pickTitle: "Videoni tanlang", pickText: "Bot videoni saqlangan uslubingizda montaj qiladi.", pick: "Galereyani ochish", film: "Suflyor bilan olish", picked: "Galereyadan tanlandi.", noUpWeb: "Videoni saqlang yoki ulashing, keyin botga yuboring.", noUp: "Video ilovada saqlandi. Montajga yuborish hali yoqilmagan, yoqilgach shu yerdan yuborasiz.", sending: "Yuborilmoqda", keepOpen: "Tugaguncha ilovani yopmang.", left: "{n} ketdi", leftMin: "taxminan {n} daqiqa qoldi", leftSec: "bir daqiqadan kam qoldi", slowNet: "Internet sekin ({n}), Wi-Fi'da tezroq ketadi.",
       aheadOn: "Yuborish oldindan boshlandi: {n}.", aheadDone: "Video botga yetib bordi, montajga yuborish endi bir zumlik.", ahead: "Oldindan yuborish", aheadSub: "Video olayotganingizda botga keta boshlaydi, kutish kamayadi. Montajga yubormasangiz, botdagi nusxa bir soatda o'chadi",
       again2: "Aloqa sust, qayta urinyapman", checking: "Bot videoni tekshiryapti", stopSend: "To'xtatish",
       sent: "Video botda", toApp: "Ilovada kuzatish", sentApp: "Montaj navbatiga qo'yildi. Borishi ilovada ko'rinadi, tayyor video chatga ham keladi.", waitApp: "Video botda turibdi. Montajni boshlash uchun ilovaga qayting.", 
@@ -240,14 +241,14 @@ try {
       noSave: "Telegram bu telefonda saqlashga ruxsat bermadi. Montajga yuborsangiz, video chatga keladi.", saved: "Saqlangan videolar", savedSub: "Hali yuborilmagan videolar. Telefonda 7 kun turadi.", savedN: "Saqlangan: {n}", del: "O'chirish", sure: "O'chiraymi?", none: "Saqlangan video yo'q.",
       bad: "Havola buzilgan. Botdan teleprompterni qayta oching.", empty: "Teleprompter" },
     ru: { w_off: "Отправка была выключена, попробуйте сейчас", w_sending: "Отправка прервалась, откройте и продолжите", w_stopped: "Отправка остановлена, откройте и продолжите", w_net: "Бот не ответил, откройте и отправьте снова", w_busy: "Бот был занят, откройте и отправьте снова", w_big: "Не отправлено: видео слишком большое", w_long: "Не отправлено: видео слишком длинное", w_bad: "Не отправлено: бот не смог открыть видео",
-      play: "Старт", wpm: "сл/мин", left: "осталось", words: "слов", edit: "Текст", editTitle: "Ваш текст", ok: "Готово", cancel: "Отмена", close: "Закрыть",
+      play: "Старт", wpm: "сл/мин", left: "осталось", words: "слов", edit: "Текст", editSub: "Во время съёмки текст идёт по экрану, вы читаете. Можно снять и без текста.", noText: "Снять без текста", editTitle: "Ваш текст", ok: "Готово", cancel: "Отмена", close: "Закрыть",
       emptyText: "Напишите или вставьте сюда текст, который будете говорить.", hook: "Хук", noHook: "Без хука", end: "Текст закончился", rec: "Снимать", stop: "Остановить", flip: "Сменить камеру", camOn: "Включить камеру",
       size: "Размер текста", mirror: "Отразить текст", mirrorSub: "Для стекла телесуфлёра", follow: "Следовать за голосом", followSub: "Молчите, и текст ждёт", cam: "Камера", camSub: "Без неё остаётся только текст", top: "В начало",
       camTitle: "Камера не открылась", camDenied: "Разрешите камеру и микрофон: настройки телефона → Telegram → Камера, Микрофон. Потом попробуйте снова. Текст работает и без камеры.", camErr: "На этом телефоне камера не открылась. Текст работает и без неё. Можно снять обычной камерой телефона и отправить отсюда.",
       phoneCam: "Снять камерой телефона", toHome: "Назад в приложение", viaChatS: "Обновить через чат (приложение закроется)", noPick: "Отправка на монтаж ещё не включена. Видео, снятое с суфлёром, сохранится в приложении.", retry: "Попробовать снова", noCam: "Продолжить без камеры", recNo: "На этом телефоне приложение не может записывать видео. Снимите обычной камерой и отправьте отсюда.",
       
       done: "Видео готово", send: "Отправить на монтаж", save: "Сохранить", again: "Снять ещё", kept: "Видео сохранено в приложении.", notKept: "Мало места в телефоне: видео хранится, только пока открыта страница.",
-      gallery: "Галерея", pickTitle: "Отправить видео", pickText: "Бот смонтирует видео в сохранённом вами стиле.", pick: "Выбрать из галереи", film: "Снять с суфлёром", picked: "Выбрано из галереи.", noUpWeb: "Сохраните видео или поделитесь им, потом пришлите его боту.", noUp: "Видео сохранено в приложении. Отправка на монтаж ещё не включена, потом отправите отсюда.", sending: "Отправляется", keepOpen: "Не закрывайте приложение до конца.", left: "Ушло {n}", leftMin: "осталось около {n} мин", leftSec: "осталось меньше минуты", slowNet: "Интернет медленный ({n}), по Wi-Fi будет быстрее.",
+      gallery: "Галерея", pickTitle: "Выберите видео", pickText: "Бот смонтирует видео в сохранённом вами стиле.", pick: "Открыть галерею", film: "Снять с суфлёром", picked: "Выбрано из галереи.", noUpWeb: "Сохраните видео или поделитесь им, потом пришлите его боту.", noUp: "Видео сохранено в приложении. Отправка на монтаж ещё не включена, потом отправите отсюда.", sending: "Отправляется", keepOpen: "Не закрывайте приложение до конца.", left: "Ушло {n}", leftMin: "осталось около {n} мин", leftSec: "осталось меньше минуты", slowNet: "Интернет медленный ({n}), по Wi-Fi будет быстрее.",
       aheadOn: "Отправка началась заранее: {n}.", aheadDone: "Видео уже у бота, отправка на монтаж займёт мгновение.", ahead: "Отправлять заранее", aheadSub: "Видео уходит боту уже во время съёмки, ждать меньше. Не отправите на монтаж, и копия у бота удалится через час",
       again2: "Связь слабая, пробую ещё раз", checking: "Бот проверяет видео", stopSend: "Остановить",
       sent: "Видео у бота", toApp: "Смотреть в приложении", sentApp: "Видео в очереди на монтаж. Ход виден в приложении, готовое придёт и в чат.", waitApp: "Видео уже у бота. Вернитесь в приложение, чтобы начать монтаж.", 
@@ -256,14 +257,14 @@ try {
       noSave: "Telegram на этом телефоне не дал сохранить. Отправьте на монтаж, и видео придёт в чат.", saved: "Сохранённые видео", savedSub: "Ещё не отправленные видео. Хранятся в телефоне 7 дней.", savedN: "Сохранено: {n}", del: "Удалить", sure: "Удалить?", none: "Сохранённых видео нет.",
       bad: "Ссылка повреждена. Откройте суфлёр из бота ещё раз.", empty: "Телесуфлёр" },
     kk: { w_off: "Жіберу өшірулі болған, енді байқап көріңіз", w_sending: "Жіберу үзіліп қалған, ашып жалғастырыңыз", w_stopped: "Жіберу тоқтатылған, ашып жалғастырыңыз", w_net: "Бот жауап бермеді, ашып қайта жіберіңіз", w_busy: "Бот бос болмады, ашып қайта жіберіңіз", w_big: "Жіберілмеді: бейне тым үлкен", w_long: "Жіберілмеді: бейне тым ұзақ", w_bad: "Жіберілмеді: бот бейнені аша алмады",
-      play: "Бастау", wpm: "сөз/мин", left: "қалды", words: "сөз", edit: "Мәтін", editTitle: "Мәтініңіз", ok: "Дайын", cancel: "Бас тарту", close: "Жабу",
+      play: "Бастау", wpm: "сөз/мин", left: "қалды", words: "сөз", edit: "Мәтін", editSub: "Түсіріп жатқанда мәтін экранда жүреді, сіз оқисыз. Мәтінсіз де түсіруге болады.", noText: "Мәтінсіз түсіру", editTitle: "Мәтініңіз", ok: "Дайын", cancel: "Бас тарту", close: "Жабу",
       emptyText: "Айтатын мәтініңізді осында жазыңыз немесе қойыңыз.", hook: "Хук", noHook: "Хуксыз", end: "Мәтін бітті", rec: "Түсіру", stop: "Тоқтату", flip: "Камераны ауыстыру", camOn: "Камераны қосу",
       size: "Мәтін өлшемі", mirror: "Мәтінді айнада көрсету", mirrorSub: "Суфлёр әйнегі үшін", follow: "Дауысқа қарай жүру", followSub: "Үндемесеңіз, мәтін де тоқтайды", cam: "Камера", camSub: "Өшірсеңіз, тек мәтін қалады", top: "Басына оралу",
       camTitle: "Камера ашылмады", camDenied: "Камера мен микрофонға рұқсат беріңіз: телефон баптаулары → Telegram → Камера, Микрофон. Содан кейін қайта көріңіз. Мәтін камерасыз да жүреді.", camErr: "Бұл телефонда камера ашылмады. Мәтін камерасыз да жүреді. Телефонның өз камерасымен түсіріп, осы жерден жіберуге болады.",
       phoneCam: "Телефон камерасымен түсіру", toHome: "Қосымшаға оралу", viaChatS: "Чат арқылы жаңарту (қосымша жабылады)", noPick: "Монтажға жіберу әлі қосылмаған. Суфлёрмен түсірген бейнеңіз қосымшада сақталады.", retry: "Қайта көру", noCam: "Камерасыз жалғастыру", recNo: "Бұл телефонда қосымша бейне жаза алмайды. Телефонның өз камерасымен түсіріп, осы жерден жіберіңіз.",
       
       done: "Бейне дайын", send: "Монтажға жіберу", save: "Сақтау", again: "Тағы түсіру", kept: "Бейне қосымшада сақталды.", notKept: "Телефонда орын аз: бұл бейне бет ашық тұрғанда ғана сақталады.",
-      gallery: "Галерея", pickTitle: "Бейне жіберу", pickText: "Бот бейнені сіз сақтаған стильде монтаждайды.", pick: "Галереядан таңдау", film: "Суфлёрмен түсіру", picked: "Галереядан таңдалды.", noUpWeb: "Бейнені сақтаңыз не бөлісіңіз, сосын ботқа жіберіңіз.", noUp: "Бейне қосымшада сақталды. Монтажға жіберу әлі қосылмаған, қосылған соң осы жерден жібересіз.", sending: "Жіберілуде", keepOpen: "Біткенше қосымшаны жаппаңыз.", left: "{n} кетті", leftMin: "шамамен {n} минут қалды", leftSec: "бір минуттан аз қалды", slowNet: "Интернет баяу ({n}), Wi-Fi арқылы тезірек кетеді.",
+      gallery: "Галерея", pickTitle: "Бейнені таңдаңыз", pickText: "Бот бейнені сіз сақтаған стильде монтаждайды.", pick: "Галереяны ашу", film: "Суфлёрмен түсіру", picked: "Галереядан таңдалды.", noUpWeb: "Бейнені сақтаңыз не бөлісіңіз, сосын ботқа жіберіңіз.", noUp: "Бейне қосымшада сақталды. Монтажға жіберу әлі қосылмаған, қосылған соң осы жерден жібересіз.", sending: "Жіберілуде", keepOpen: "Біткенше қосымшаны жаппаңыз.", left: "{n} кетті", leftMin: "шамамен {n} минут қалды", leftSec: "бір минуттан аз қалды", slowNet: "Интернет баяу ({n}), Wi-Fi арқылы тезірек кетеді.",
       aheadOn: "Жіберу алдын ала басталды: {n}.", aheadDone: "Бейне ботқа жетті, енді монтажға лезде жіберіледі.", ahead: "Алдын ала жіберу", aheadSub: "Бейне түсіріп жатқанда-ақ ботқа кете бастайды, күту азаяды. Монтажға жібермесеңіз, боттағы көшірме бір сағатта өшеді",
       again2: "Байланыс нашар, қайта көріп жатырмын", checking: "Бот бейнені тексеріп жатыр", stopSend: "Тоқтату",
       sent: "Бейне ботта", toApp: "Қосымшада көру", sentApp: "Монтаж кезегіне қойылды. Барысы қосымшада көрінеді, дайын бейне чатқа да келеді.", waitApp: "Бейне ботта тұр. Монтажды бастау үшін қосымшаға оралыңыз.", 
@@ -272,14 +273,14 @@ try {
       noSave: "Telegram бұл телефонда сақтауға рұқсат бермеді. Монтажға жіберсеңіз, бейне чатқа келеді.", saved: "Сақталған бейнелер", savedSub: "Әлі жіберілмеген бейнелер. Телефонда 7 күн тұрады.", savedN: "Сақталған: {n}", del: "Жою", sure: "Жоямын ба?", none: "Сақталған бейне жоқ.",
       bad: "Сілтеме бұзылған. Суфлёрді боттан қайта ашыңыз.", empty: "Телесуфлёр" },
     en: { w_off: "Sending was switched off, try it now", w_sending: "Sending was cut off, open it to go on", w_stopped: "Sending was stopped, open it to go on", w_net: "The bot didn't answer, open it to send again", w_busy: "The bot was busy, open it to send again", w_big: "Not sent: the video is too big", w_long: "Not sent: the video is too long", w_bad: "Not sent: the bot couldn't open the video",
-      play: "Start", wpm: "wpm", left: "left", words: "words", edit: "Text", editTitle: "Your text", ok: "Done", cancel: "Cancel", close: "Close",
+      play: "Start", wpm: "wpm", left: "left", words: "words", edit: "Text", editSub: "While you film, this text runs on the screen for you to read. You can film without it too.", noText: "Film without a text", editTitle: "Your text", ok: "Done", cancel: "Cancel", close: "Close",
       emptyText: "Type or paste the words you are going to say.", hook: "Hook", noHook: "No hook", end: "End of the text", rec: "Record", stop: "Stop", flip: "Switch camera", camOn: "Turn on the camera",
       size: "Text size", mirror: "Mirror the text", mirrorSub: "For teleprompter glass", follow: "Follow my voice", followSub: "The text waits while you are silent", cam: "Camera", camSub: "Without it only the text stays", top: "Back to the start",
       camTitle: "The camera didn't open", camDenied: "Allow the camera and microphone: phone settings → Telegram → Camera, Microphone. Then try again. The text works without the camera too.", camErr: "The camera didn't open on this phone. The text works without it. You can film with the phone's own camera and send it from here.",
       phoneCam: "Film with the phone's camera", toHome: "Back to the app", viaChatS: "Refresh through the chat (closes the app)", noPick: "Sending to editing is not switched on yet. A video filmed with the teleprompter is kept in the app.", retry: "Try again", noCam: "Go on without camera", recNo: "The app can't record video on this phone. Film with the phone's own camera and send it from here.",
       
       done: "Video ready", send: "Send to editing", save: "Save", again: "Record another", kept: "The video is saved in the app.", notKept: "The phone is low on space: this video is kept only while the page is open.",
-      gallery: "Gallery", pickTitle: "Send a video", pickText: "The bot edits it in the style you saved.", pick: "Choose from gallery", film: "Film with the teleprompter", picked: "Chosen from the gallery.", noUpWeb: "Save or share the video, then send it to the bot.", noUp: "The video is saved in the app. Sending to editing is not switched on yet; once it is, you send it from here.", sending: "Sending", keepOpen: "Keep the app open until it finishes.", left: "{n} sent", leftMin: "about {n} min left", leftSec: "less than a minute left", slowNet: "The internet is slow ({n}), Wi-Fi would be faster.",
+      gallery: "Gallery", pickTitle: "Choose a video", pickText: "The bot edits it in the style you saved.", pick: "Open the gallery", film: "Film with the teleprompter", picked: "Chosen from the gallery.", noUpWeb: "Save or share the video, then send it to the bot.", noUp: "The video is saved in the app. Sending to editing is not switched on yet; once it is, you send it from here.", sending: "Sending", keepOpen: "Keep the app open until it finishes.", left: "{n} sent", leftMin: "about {n} min left", leftSec: "less than a minute left", slowNet: "The internet is slow ({n}), Wi-Fi would be faster.",
       aheadOn: "Sending has already started: {n}.", aheadDone: "The bot already has the video, sending to editing takes a moment.", ahead: "Send ahead", aheadSub: "The video starts going to the bot while you film, so you wait less. If you don't send it to editing, the bot's copy is deleted within an hour",
       again2: "Weak connection, trying again", checking: "The bot is checking the video", stopSend: "Stop",
       sent: "The bot has your video", toApp: "Follow it in the app", sentApp: "It is in line for editing. The app shows how it goes, and the finished video comes to the chat too.", waitApp: "The bot has the video. Go back to the app to start editing.", 
@@ -921,7 +922,7 @@ try {
     showTake({ id: rid(), at: f.lastModified || Date.now(), type: f.type || "video/mp4", size: f.size, sec: 0, state: "ready", file: true }, f);
   }
   function openPick() {
-    msg(T.pickTitle, up ? T.pickText : T.noPick, [up ? [T.pick, pickFile, true] : null, [T.film, function () { closeMsg(); if (!state.body) openEdit(); else camera().catch(cameraFailed); }, !up],
+    msg(T.pickTitle, up ? T.pickText : T.noPick, [up ? [T.pick, pickFile, true] : [T.film, function () { closeMsg(); if (!state.body) openEdit(); else camera().catch(cameraFailed); }, true],
       [T.toHome, toApp]]);
   }
   function takeText(title, text) { $("takeTitle").textContent = title; $("takeText").textContent = text; }
@@ -1202,13 +1203,16 @@ try {
   function openEdit() {
     pause();
     $("editArea").value = state.body; $("editCancel").style.display = state.body ? "" : "none";
-    show("editPanel");
+    editOk(); show("editPanel");
     setTimeout(function () { $("editArea").focus(); }, 50);
   }
+  // An empty text is a choice too, and the button says so.
+  function editOk() { $("editOk").textContent = $("editArea").value.trim() ? T.ok : T.noText; $("editSub").textContent = T.editSub; }
   function closeEdit(apply) {
     if (apply) { state.body = $("editArea").value.trim(); if (!state.body) state.hooks = []; render(); toTop(); }
     hide("editPanel"); if ($("editArea").blur) $("editArea").blur();
-    if (state.body) autoCamera();
+    if (apply && !state.body) state.cam = true; // "without a text": the camera is all that is left
+    if (state.body || apply) autoCamera();
   }
   function openMore() {
     var box = $("moreIn"); box.textContent = "";
@@ -1251,6 +1255,7 @@ try {
     $("editBtn").onclick = openEdit; $("moreBtn").onclick = openMore;
     $("moreSheet").onclick = function (e) { if (e.target === $("moreSheet")) hide("moreSheet"); };
     $("editOk").onclick = function () { closeEdit(true); };
+    $("editArea").oninput = editOk;
     $("editCancel").onclick = function () { closeEdit(false); };
     $("listClose").onclick = function () { hide("listPanel"); if (state.body) autoCamera(); };
     // A finger on the text moves it and it goes on from there; a tap stops it and starts it again.

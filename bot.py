@@ -20,6 +20,7 @@ from sqlite3 import Row
 from types import SimpleNamespace
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.types import (
     BotCommand,
@@ -54,6 +55,7 @@ from admins import AdminRegistry, has_unlimited_edits
 from menu import ADMIN_COMMANDS, APP_COMMANDS, USER_COMMANDS, CommandMenu, menu_commands
 from app_buttons import AppButtons
 from miniapp import MiniApp, answer_with_app, create_miniapp_router, introduce_app
+from app_links import AppLinks
 from app_upload import APP_KEEP_HOURS, APP_VIDEO, app_video_id
 from app_api import LiveApi
 from camera_bot import AppCamera, create_camera_router
@@ -1090,6 +1092,19 @@ def create_router(
             return None
         return said[-1] if said else ""
 
+    async def edit_link(bot: Bot, user: User, token: str) -> str | None:
+        """A video that a link brought into the app (app_links.py), in the saved style. Answers like start_waiting."""
+        found = app.links.ready(user.id, token) if app is not None and app.links is not None else None
+        if found is None or not found.editable or found.used:
+            return ""
+        said: list[str] = []
+        await _log(user.id, "link_edit")
+        await _log(user.id, "video_in", "link")
+        if await _start_app_video(user, token, found.seconds, _app_reply(bot, user, await _lang(user), said)):
+            found.used = True
+            return None
+        return said[-1] if said else ""
+
     async def edit_again(bot: Bot, user: User, job_id: int) -> str | None:
         """The app's "edit again": the same upload in the style that is saved now. Answers like start_waiting."""
         job = await db.get_job_for_user(job_id, user.id)
@@ -1105,7 +1120,7 @@ def create_router(
 
     if app is not None:
         app.receive_video, app.start_waiting = receive_app_video, start_waiting
-        app.edit_again, app.cancel_queued = edit_again, cancel_queued
+        app.edit_again, app.cancel_queued, app.edit_link = edit_again, cancel_queued, edit_link
 
     @router.callback_query(F.data.startswith(APP_VIDEO_CALLBACK))
     async def handle_app_video(callback: CallbackQuery) -> None:
@@ -1333,18 +1348,21 @@ def create_router(
                 parse_mode="HTML",
             )
 
+    def _has_subtitles(job: Row) -> bool:
+        """Its timed text and its upload are both still here, so the text can be corrected."""
+        expired = (job["finished_at"] or 0) < time.time() - CAPTION_TTL_SEC
+        needs_local_file = (job["file_size_bytes"] > settings.max_file_bytes
+                            or str(job["file_id"]).startswith(APP_VIDEO))
+        return bool(job["caption_plan"]) and not expired and (
+            not needs_local_file or find_kept(settings.tmp_dir, job["file_unique_id"]) is not None)
+
     async def _editable_job(callback: CallbackQuery, job_id: int, lang: str) -> Row | None:
         job = await db.get_job_for_user(job_id, callback.from_user.id)
         msg = callback.message
         if job is None or not isinstance(msg, Message) or job["chat_id"] != msg.chat.id:
             await callback.answer(t(lang, "err.not_yours"), show_alert=True)
             return None
-        expired = (job["finished_at"] or 0) < time.time() - CAPTION_TTL_SEC
-        needs_local_file = (job["file_size_bytes"] > settings.max_file_bytes
-                            or str(job["file_id"]).startswith(APP_VIDEO))
-        if not job["caption_plan"] or expired or (
-            needs_local_file and not find_kept(settings.tmp_dir, job["file_unique_id"])
-        ):
+        if not _has_subtitles(job):
             await callback.answer(t(lang, "subedit.unavailable"), show_alert=True)
             return None
         return job
@@ -1374,17 +1392,52 @@ def create_router(
         draft.message_id = panel.message_id
         drafts[key] = draft
 
-    async def _submit_subtitles(callback: CallbackQuery, draft: SubtitleDraft) -> None:
-        job = await _editable_job(callback, draft.job_id, draft.lang)
-        if job is None:
-            return
-        item = PendingSelection(
+    def _same_edit(job: Row, lang: str) -> PendingSelection:
+        return PendingSelection(
             user_id=job["user_id"], chat_id=job["chat_id"], file_id=job["file_id"],
             file_unique_id=job["file_unique_id"], file_size_bytes=job["file_size_bytes"],
             duration_sec=job["duration_sec"], created_at=time.monotonic(),
-            options=EditOptions.from_json(job["options"]), lang=draft.lang, media_kind=job["media_kind"],
+            options=EditOptions.from_json(job["options"]), lang=lang, media_kind=job["media_kind"],
         )
-        await _queue_panel(callback, item, plan=draft.corrected_plan())
+
+    async def _submit_subtitles(callback: CallbackQuery, draft: SubtitleDraft) -> None:
+        job = await _editable_job(callback, draft.job_id, draft.lang)
+        if job is not None:
+            await _queue_panel(callback, _same_edit(job, draft.lang), plan=draft.corrected_plan())
+
+    # The same, with the lines on the app's own screen instead of messages.
+    async def subtitles_of(user: User, job_id: int) -> SubtitleDraft | None:
+        job = await db.get_job_for_user(job_id, user.id)
+        if job is None or not _has_subtitles(job):
+            return None
+        return SubtitleDraft(job["id"], CaptionPlan.from_json(job["caption_plan"]), await _lang(user))
+
+    async def render_subtitles(bot: Bot, user: User, draft: SubtitleDraft) -> str | None:
+        """None: the corrected video is in the queue. Otherwise why not ("" = nothing to say)."""
+        job = await db.get_job_for_user(draft.job_id, user.id)
+        if job is None or not draft.changes:
+            return ""
+        lang = draft.lang
+        rejection, _credit = await _check_limits(user, lang)  # before anything appears in the chat
+        if rejection:
+            return rejection
+        item = _same_edit(job, lang)
+        item.chat_id = user.id
+        status = await bot.send_message(user.id, t(lang, "queuing"))
+        result = await _enqueue(user, item, status.message_id, draft.corrected_plan())
+        if isinstance(result, str):
+            await status.edit_text(result, reply_markup=reply_markup_of(result))
+            return result
+        number, position, note = result
+        with contextlib.suppress(Exception):  # it is in the queue whatever this message says
+            await status.edit_text(
+                t(lang, "queued", job_id=number, position=position, summary=summary(item.options, lang)) + note,
+                parse_mode="HTML",
+            )
+        return None
+
+    if app is not None:
+        app.has_subtitles, app.subtitles, app.render_subtitles = _has_subtitles, subtitles_of, render_subtitles
 
     @router.callback_query(F.data.startswith("sd:"))
     async def subtitle_action(callback: CallbackQuery) -> None:
@@ -1837,6 +1890,12 @@ async def _run(early_logs: list[str]) -> int:
     if settings.links.enabled:
         # After the main router: commands and videos go there first; a link is never an edit job.
         dp.include_router(create_link_router(db=db, settings=settings, downloader=links))
+
+        async def log_link(user_id: int, kind: str, detail: str | None = None) -> None:
+            with contextlib.suppress(Exception):  # statistics must never break the bot
+                await db.log_event(user_id, kind, detail)
+
+        app.links = AppLinks(downloader=links, settings=settings, log=log_link, in_use=db.file_in_use)
 
     if await app.available():  # everything is inside the app: people's menu holds only the way in
         menu.user_commands = APP_COMMANDS

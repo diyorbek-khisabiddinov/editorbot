@@ -30,6 +30,7 @@ from db import JobDatabase
 from downloader import (
     PLATFORM_TITLES,
     SUPPORTED_LIST,
+    Admission,
     LinkDownloader,
     LinkError,
     cleanup,
@@ -68,6 +69,16 @@ def failure_text(lang: str, reason: str, platform: str, settings: Settings, max_
                  max_dur=fmt_dur(max_duration_sec))
     except KeyError:
         return t(lang, "dl.e.other")
+
+
+def refusal_text(lang: str, adm: Admission, downloader: LinkDownloader) -> str:
+    """Why a link isn't taken now."""
+    if adm.reason == "user_busy":
+        return t(lang, "dl.busy")
+    if adm.reason == "hourly":
+        wait = max(1, int(adm.retry_after_sec // 60) + 1)
+        return t(lang, "dl.hourly", limit=downloader.settings.user_hourly_limit, wait=wait)
+    return t(lang, "dl.queue_full" if adm.reason == "queue_full" else "dl.off")
 
 
 def _too_big_upload(exc: Exception) -> bool:
@@ -235,15 +246,7 @@ def create_link_router(*, db: JobDatabase, settings: Settings, downloader: LinkD
         adm = downloader.admit(user.id, unlimited=unlimited)
         if not adm.allowed:
             await _log(user.id, "link_reject", adm.reason)
-            if adm.reason == "user_busy":
-                await message.reply(t(lang, "dl.busy"))
-            elif adm.reason == "hourly":
-                wait = max(1, int(adm.retry_after_sec // 60) + 1)
-                await message.reply(t(lang, "dl.hourly", limit=downloader.settings.user_hourly_limit, wait=wait))
-            elif adm.reason == "queue_full":
-                await message.reply(t(lang, "dl.queue_full"))
-            else:
-                await message.reply(t(lang, "dl.off"))
+            await message.reply(refusal_text(lang, adm, downloader))
             return
         try:
             status = await message.reply(

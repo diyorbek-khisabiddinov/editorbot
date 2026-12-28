@@ -245,6 +245,7 @@ editorbot/
 ├── camera_bot.py     # /camera: videos from the Mini App, on and off
 ├── app_buttons.py    # App buttons in old messages get the bot's new address
 ├── app_upload.py     # The receiver for those videos (signed pass, pieces, checks)
+├── app_links.py      # Videos from links inside the Mini App
 ├── app_api.py        # The live side of the Mini App: settings, scripts, editing progress, finished videos
 ├── tunnel.py         # Its free https address (Cloudflare Quick Tunnel)
 ├── docs/app/         # The Mini App page (styles, settings, scripts, balance)
@@ -494,9 +495,19 @@ Server kerak emas, hamma buyruqlar avvalgidek ishlayveradi.
 
 `/camera` yoqilgan bo'lsa, ilova bot bilan to'g'ridan to'g'ri gaplashadi (`app_api.py`) va chatga qaytarmaydi:
 
+- **Ekranlar:** «Bosh» (galereyadan, kameradan yoki linkdan video, hozir ketayotgan montaj, ssenariy), «Videolar»,
+  «Uslub» (tayyor uslublar va 4 guruhli nozik sozlash), «Profil» (balans, paketlar, taklif, bot tili). Tugma
+  manzilidagi `&go=` kerakli ekranni ochadi: `vids`, `style`, `set`, `script`, `bal`.
+- **Tanlov o'zi saqlanadi**, bot bilan aloqa bor paytda «Saqlash» bosish kerak emas.
 - **Ssenariy** ilovada chiqadi: hook tanlash, nusxa olish, boshqa variant, boshqa til, bir bosishda suflyorga.
 - **Videolarim**: navbat, montaj foizi, tayyor videoni ko'rish, telefonga saqlash, qayta montaj, navbatdan olish.
   Tayyor video ilova uchun 24 soat turadi (diskda 5 GB dan kam joy qolsa, saqlanmaydi), chatga ham keladi.
+- **Subtitrni tuzatish:** tayyor video ostidagi tugma gaplarni vaqti bilan ochadi. Vaqti bosilsa, o'sha joyi
+  eshitiladi, matn joyida to'g'rilanadi, keyin hammasi bitta qayta montaj bo'lib ketadi (chatdagidek 1 ta video
+  hisobidan). Yuborilmagan tuzatishlar telefonda qoladi.
+- **Linkdan yuklash** (`app_links.py`): link ilovaga qo'yiladi, yuklanish foizi va tayyor video «Videolarim»da
+  chiqadi: ko'rish, saqlash yoki montaj. Limitlar chatdagi link bilan bitta. Bir odamga oxirgi 5 ta video 24 soat
+  turadi (diskda 5 GB dan kam joy qolsa, faqat oxirgisi).
 - **Sozlama va balans** darrov saqlanadi va yangilanadi, oyna yopilmaydi.
 - Matn maydonining chap tomonidagi tugma («Editor») ham ilovani ochadi. Tunnel manzili o'zgarganda bot uni o'zi yangilaydi.
 - Kimligi har so'rovda tekshiriladi: `/app` tugmasida botning bir kunlik imzoli ruxsati, chap tugmada Telegram'ning

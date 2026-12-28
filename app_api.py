@@ -12,6 +12,10 @@ page goes back to Telegram's own way (miniapp.py), so nothing depends on this.
     GET  /app/script            the last answer to that, for a phone that slept while it was written
     POST /app/start             {"v": video}: a video that waited for a credit
     POST /app/again             {"job": number}: the same video in the style that is saved now
+    POST /app/subs              {"job": number}: the timed lines of a finished video's text
+    POST /app/subfix            {"job": number, "c": {"3": "corrected line"}}: that video with its text corrected
+    POST /app/link              {"t": pasted text}: download the video behind a link
+    POST /app/linkedit          {"v": video}: edit a downloaded one in the saved style
     POST /app/cancel            videos still in the queue
     POST /app/error             {"e": ["app:12 message"], "on": "android 9.0"}: errors of the pages, for /fails
     POST /app/invite            an invitation Telegram's own "choose a chat" window can send
@@ -33,12 +37,14 @@ from typing import Any
 
 from aiogram.types import InlineQueryResultArticle, InputTextMessageContent, User
 
+from admins import has_unlimited_edits
 from app_upload import APP_KEEP_HOURS, Refused, app_video_id
 from downloader import find_kept
 from i18n import LANGS, guess_lang, norm_lang, summary, t
 from miniapp import AUTO, MiniApp, parse_app_data, save_changes
 from retention import invite_link, share_text
 from styles import EditOptions
+from subtitle_edit import MAX_CHARS, MAX_WORDS
 from worker import STAGES
 
 logger = logging.getLogger(__name__)
@@ -46,6 +52,7 @@ logger = logging.getLogger(__name__)
 RECENT = 48 * 3600.0
 MAX_JOBS = 12
 MAX_ERRORS_A_DAY = 20  # from one user
+MAX_FIXES = 400  # corrected lines at once: more than a video of the longest length has
 LINK_SECONDS = 6 * 3600
 
 
@@ -74,6 +81,8 @@ class LiveApi:
             "GET /app/script": self._last_script, "GET /app/state": self._state, "GET /app/jobs": self._jobs_only, "POST /app/set": self._set,
             "POST /app/script": self._script, "POST /app/start": self._start, "POST /app/again": self._again,
             "POST /app/cancel": self._cancel, "POST /app/invite": self._invite,
+            "POST /app/subs": self._subs, "POST /app/subfix": self._subfix,
+            "POST /app/link": self._link, "POST /app/linkedit": self._link_edit,
             "POST /app/error": self._error,
         }
 
@@ -161,16 +170,64 @@ class LiveApi:
         return await self.app.script_in_app(user, topic=req.topic)
 
     async def _start(self, user: User, lang: str, data: dict) -> dict:
-        token = data.get("v")
-        if self.app.start_waiting is None or not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{16}", token):
+        if self.app.start_waiting is None:
             raise Refused(400, "request")
-        return await self._started(user, lang, await self.app.start_waiting(self.bot, user, token))
+        return await self._started(user, lang, await self.app.start_waiting(self.bot, user, self._token(data)))
 
     async def _again(self, user: User, lang: str, data: dict) -> dict:
         job_id = data.get("job")
         if self.app.edit_again is None or type(job_id) is not int:
             raise Refused(400, "request")
         return await self._started(user, lang, await self.app.edit_again(self.bot, user, job_id))
+
+    async def _draft(self, user: User, data: dict) -> Any:
+        job_id = data.get("job")
+        if self.app.subtitles is None or type(job_id) is not int or not 0 < job_id < 1 << 62:
+            raise Refused(400, "request")
+        return await self.app.subtitles(user, job_id)
+
+    async def _subs(self, user: User, lang: str, data: dict) -> dict:
+        draft = await self._draft(user, data)
+        if draft is None:
+            return {"text": t(lang, "subedit.unavailable")}
+        await self._log(user.id, "subs")
+        return {"w": MAX_WORDS, "c": MAX_CHARS,
+                "lines": [[round(line.start, 2), round(line.end, 2), line.text] for line in draft.lines]}
+
+    async def _subfix(self, user: User, lang: str, data: dict) -> dict:
+        changes = data.get("c")
+        if not isinstance(changes, dict) or not 0 < len(changes) <= MAX_FIXES or not all(
+                re.fullmatch(r"[0-9]{1,4}", i) and isinstance(text, str) for i, text in changes.items()):
+            raise Refused(400, "request")
+        draft = await self._draft(user, data)
+        if draft is None:
+            return {"ok": 0, "text": t(lang, "subedit.unavailable")}
+        bad = draft.fix({int(i): text for i, text in changes.items()})
+        if bad is not None:
+            return {"ok": 0, "bad": bad, "text": t(lang, "subedit.bad_line", words=MAX_WORDS, chars=MAX_CHARS)}
+        if not draft.changes or self.app.render_subtitles is None:
+            raise Refused(400, "request")
+        await self._log(user.id, "subfix")
+        return await self._started(user, lang, await self.app.render_subtitles(self.bot, user, draft))
+
+    async def _link(self, user: User, lang: str, data: dict) -> dict:
+        text = data.get("t")
+        if self.app.links is None or not isinstance(text, str):
+            raise Refused(400, "request")
+        unlimited = await has_unlimited_edits(self.db, self.cfg.admin_ids, user)
+        return await self._started(user, lang, await self.app.links.start(user.id, text[:4000], lang, unlimited=unlimited))
+
+    async def _link_edit(self, user: User, lang: str, data: dict) -> dict:
+        if self.app.edit_link is None:
+            raise Refused(400, "request")
+        return await self._started(user, lang, await self.app.edit_link(self.bot, user, self._token(data)))
+
+    @staticmethod
+    def _token(data: dict) -> str:
+        token = data.get("v")
+        if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{16}", token):
+            raise Refused(400, "request")
+        return token
 
     async def _started(self, user: User, lang: str, refused: str | None) -> dict:
         answer = {"ok": int(refused is None), "jobs": await self.jobs(user.id, lang)}
@@ -213,7 +270,8 @@ class LiveApi:
     # --- Videos -------------------------------------------------------------------------------
     async def jobs(self, user_id: int, lang: str) -> list[dict]:
         rows = await self.db.fetch_all(
-            "SELECT id, status, duration_sec, created_at, finished_at, options, error_message FROM jobs "
+            "SELECT id, status, duration_sec, created_at, finished_at, options, error_message, file_id, file_unique_id, "
+            "file_size_bytes, caption_plan IS NOT NULL AS caption_plan FROM jobs "
             "WHERE user_id = ? AND style != 'preview' AND created_at > ? ORDER BY id DESC LIMIT ?;",
             (user_id, self._clock() - RECENT, MAX_JOBS))
         # Sent from the app, but a limit or the channel stands in the way (bot.py keeps them a day).
@@ -236,6 +294,8 @@ class LiveApi:
                 job["st"] = "done"
                 if find_kept(self.cfg.tmp_dir, out_video_id(job["id"])) is not None:
                     job["v"] = self.sign_video(user_id, job["id"])
+                if self.app.has_subtitles(row):
+                    job["c"] = 1
             elif row["error_message"] == "cancelled by user":
                 continue
             else:
@@ -243,12 +303,18 @@ class LiveApi:
                 if reason := self._reasons().get(job["id"]):
                     job["y"] = plain(reason)
             out.append(job)
+        if self.app.links is not None:
+            out += self.app.links.rows(user_id, lang, self.sign_link)
+            out.sort(key=lambda job: -job["t"])
         return out
 
     def _sign(self, text: str) -> str:
         return hmac.new(self._key, text.encode(), hashlib.sha256).hexdigest()[:32]
 
-    def sign_video(self, user_id: int, job_id: int) -> str:
+    def sign_link(self, user_id: int, token: str) -> str:
+        return self.sign_video(user_id, token)
+
+    def sign_video(self, user_id: int, job_id: int | str) -> str:
         """The end of a finished video's address. A <video> can't send the pass, so the address
         itself carries who may see which video, and until when."""
         # Whole hours, so the address stays the same for a while and a playing video isn't reloaded.
@@ -261,8 +327,11 @@ class LiveApi:
         text, _, sign = signed.rpartition(".")
         if not sign.isascii() or not hmac.compare_digest(self._sign(text), sign):
             return None
-        _user_id, job_id, until = text.split(".")
+        user_id, job_id, until = text.split(".")
         if int(until) < self._clock():
             return None
+        if len(job_id) == 16:  # a video from a link: its token (job numbers never get that long)
+            path = find_kept(self.cfg.tmp_dir, app_video_id(int(user_id), job_id))
+            return (path, "video.mp4") if path is not None else None
         path = find_kept(self.cfg.tmp_dir, out_video_id(int(job_id)))
         return (path, f"video-{job_id}.mp4") if path is not None else None

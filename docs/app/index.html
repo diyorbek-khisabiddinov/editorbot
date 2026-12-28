@@ -95,12 +95,9 @@ body.dirty #app{padding-bottom:calc(var(--nav) + var(--sb) + 104px)}
 .cap span{display:inline-block;border-radius:.18em;transition:color .12s,background .12s}
 .cap .pillw{padding:.02em .2em}
 .cap.boxed{background:#000a;padding:.28em .55em;border-radius:.4em}
-.mon .top{position:absolute;inset:14px 14px auto;display:flex;justify-content:space-between;align-items:center;z-index:2}
 .tag{line-height:1.2;font-size:14px;font-weight:600;color:var(--mute)}
-.chipb{display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 16px;border-radius:99px;background:#ffffff14;font-weight:600;font-size:15px}
 
 /* timeline: speech stays, pauses go */
-.tl{padding:0 14px 14px}
 .track{display:flex;align-items:center;height:46px;gap:0;position:relative}
 .seg{height:100%;border-radius:9px;background:var(--lime);display:flex;align-items:center;justify-content:space-evenly;overflow:hidden;padding:0 4px;margin-right:2px;transition:flex-grow .5s cubic-bezier(.3,.9,.3,1)}
 .seg i{width:2px;border-radius:1px;background:#0d1000b0;flex:none}
@@ -118,11 +115,32 @@ body.dirty #app{padding-bottom:calc(var(--nav) + var(--sb) + 104px)}
 .tile{border-radius:var(--r);background:var(--s1);padding:16px;min-height:136px;display:flex;flex-direction:column;justify-content:space-between;transition:transform .12s}
 .tile strong{display:block;font-size:18px;font-weight:650;letter-spacing:-.01em;line-height:1.2}
 .tile.vio{background:var(--vio);color:#0d0420}
-.tile small{color:var(--mute)}.tile.vio small{color:#0d0420}
+.tile small{color:var(--mute);display:block;line-height:1.3;margin-top:3px}.tile.vio small{color:#0d0420}
 .row{display:flex;align-items:center;gap:14px;width:100%;padding:14px 16px;min-height:60px;background:var(--s1);border-radius:var(--r)}
 .row .g{flex:1}.row strong{font-weight:600}
 
+.main{display:flex;align-items:center;gap:16px;width:100%;min-height:92px;padding:16px 18px;margin-top:14px;border-radius:26px;background:var(--lime);color:var(--on);transition:transform .12s}
+.main:active{transform:scale(.98)}.main .g{flex:1}.main strong{display:block;font-size:21px;font-weight:750;letter-spacing:-.015em;line-height:1.15}.main small{display:block;margin-top:3px;color:#2c3500}
+.main .ico{width:52px;height:52px;border-radius:17px;background:var(--on);color:var(--lime);display:grid;place-items:center;flex:none}.main .ico svg{width:28px;height:28px}
+#v-home>h1{font-size:27px;margin:4px 0 0}
+#v-home .tile{min-height:112px;gap:12px}
+.mini{flex:none;width:92px;height:56px;margin:-4px 0 -4px -6px;border-radius:16px;background:radial-gradient(120% 90% at 70% 0,#2f3526,#0d0f0a 75%);display:grid;place-items:center;overflow:hidden;container-type:inline-size}
+.row .g small{display:block}.row strong{line-height:1.25}.lk{color:var(--lime);font-weight:600;font-size:15px}
+.unsent .row{margin-top:12px;box-shadow:inset 0 0 0 2px var(--vio)}
+#nowJ .job{margin:0 0 10px}#nowJ:not(:empty){margin-bottom:14px}
+.secl{display:flex;justify-content:space-between;align-items:center;margin:20px 0 -2px}.secl button{min-height:44px;color:var(--lime);font-weight:600;font-size:15px}
+#how{margin-top:20px}#how ol{list-style:none;margin:0;padding:0;display:grid;gap:12px}#how li{display:flex;gap:12px;align-items:center}
+#how li b{flex:none;width:30px;height:30px;border-radius:50%;background:var(--s2);color:var(--lime);display:grid;place-items:center;font-size:15px}
+.none{padding:9vh 0 0;text-align:center}.none p{color:var(--mute);font-size:18px;margin:0 auto 22px;max-width:300px}
+nav b{position:absolute;top:9px;left:calc(50% + 9px);width:9px;height:9px;border-radius:50%;background:var(--vio);box-shadow:0 0 0 3px var(--bg)}nav button{position:relative}
+.two.three{grid-template-columns:repeat(3,minmax(0,1fr))}.two.three small{display:block;line-height:1.2;margin-top:2px}
+
 /* styles */
+.two2{background:var(--s1);margin-bottom:14px}#s-tune,#s-pick{display:none}.on1 #s-pick,.on2 #s-tune{display:block}
+.grp{background:var(--s1);border-radius:var(--r);margin-top:12px}.grp>button{display:flex;align-items:center;gap:12px;width:100%;min-height:68px;padding:12px 16px}
+.grp>button .g{flex:1}.grp>button strong{display:block;font-size:17px;font-weight:650}.grp>button small{display:block;color:var(--mute);margin-top:1px}
+.grp>button svg{transition:transform .2s;transform:rotate(90deg);color:var(--mute)}.grp.on>button svg{transform:rotate(-90deg)}
+.grp{scroll-margin:calc(var(--st) + 156px) 0 calc(var(--nav) + var(--sb) + 14px)}.grp .box{margin:0;border-radius:0;border-top:1px solid var(--line);background:none}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .card{position:relative;border-radius:var(--r);background:var(--s1);overflow:hidden;transition:transform .12s;box-shadow:inset 0 0 0 1px transparent}
 .card .pick{display:block;width:100%}
@@ -169,7 +187,7 @@ body.dirty #app{padding-bottom:calc(var(--nav) + var(--sb) + 104px)}
 .tg u::after{content:"";position:absolute;width:24px;height:24px;border-radius:50%;background:var(--mute);top:3px;left:3px;transition:transform .18s,background .18s}
 .tg[aria-checked=true] u{background:var(--lime)}.tg[aria-checked=true] u::after{transform:translateX(20px);background:var(--on)}
 .stick{position:sticky;top:var(--st);z-index:4;background:var(--bg);margin:0 -16px;padding:0 16px 10px}
-.stick .stage{height:172px;min-height:0;padding:20px 18px}
+.stick .stage{height:138px;min-height:0;padding:16px 18px}
 
 /* script */
 textarea{display:block;width:100%;min-height:172px;resize:none;border:0;border-radius:var(--r);background:var(--s1);padding:18px;font-size:19px;line-height:1.4}
@@ -185,9 +203,8 @@ textarea:focus{outline:2px solid var(--lime)}
 .cp{min-height:44px;margin:-10px -4px -10px 0;padding:0 4px;color:var(--lime);font-weight:600;font-size:15px}
 .job{display:block;width:100%;background:var(--s1);border-radius:var(--r);padding:15px 16px;margin-top:10px}
 .job .l{display:flex;align-items:center;gap:12px}.job .l .g{flex:1}.job b{display:block;font-weight:650;font-size:17px}.job small{color:var(--mute);display:block}
-.more{display:block;width:100%;min-height:48px;text-align:center;color:var(--mute);font-weight:600;font-size:15px}
-.head+#vids{margin-bottom:14px}.head+#vids .sec{margin-top:4px}#vids+.tiles{margin-top:22px}#vids[hidden]+.tiles{margin-top:12px}#off{margin:0 0 16px}
-.job.done b{color:var(--lime)}
+#off{margin:0 0 16px}
+.job.done b{color:var(--lime)}.job.bad b{color:#ffb4a6}
 .bar2{height:8px;border-radius:99px;background:var(--s2);overflow:hidden;margin-top:12px}.bar2 i{display:block;height:100%;background:var(--lime);border-radius:99px;transition:width .6s}
 .wr{display:flex;flex-direction:column;align-items:center;gap:22px;padding:14vh 0;text-align:center;color:var(--mute);font-size:18px}
 .wr div{display:flex;gap:7px;height:40px;align-items:center}.wr i{width:9px;border-radius:5px;background:var(--lime);height:14px;animation:wv 1s infinite ease-in-out}
@@ -229,6 +246,20 @@ body.dirty #save{transform:none;visibility:visible}
 .x{width:44px;height:44px;border-radius:50%;background:var(--s2);display:grid;place-items:center;flex:none}
 .bub{background:var(--s2);border-radius:20px 20px 20px 6px;padding:13px 16px;margin:16px 0;white-space:pre-line;max-width:92%;overflow-wrap:anywhere}
 .ghost{background:var(--s2);color:var(--ink)}
+.field{display:flex;gap:8px;margin:14px 0 12px}.field input{flex:1;min-width:0;height:58px;border:0;border-radius:18px;background:var(--s2);color:inherit;font:inherit;font-size:17px;padding:0 16px}
+.field input:focus,.ln textarea:focus{outline:2px solid var(--lime)}.field input::placeholder{color:#7d8374}
+.field button{flex:none;min-height:58px;padding:0 16px;border-radius:18px;background:var(--s2);color:var(--lime);font-weight:600}
+.err{color:#ffb4a6;margin:0 0 12px;white-space:pre-line}
+.fixv{position:sticky;top:-20px;z-index:2;background:var(--s1);margin:0 -16px;padding:2px 16px 10px}
+#sheet .fixv video{height:min(27vh,230px);object-fit:contain;margin:8px 0 0}
+.ln{display:flex;gap:6px;align-items:flex-start;margin-top:8px}
+.ln button{flex:none;width:62px;min-height:48px;display:flex;align-items:center;gap:3px;color:var(--mute);font-size:14px;font-variant-numeric:tabular-nums}.ln button .i{width:18px;height:18px}
+.ln button.on{color:var(--lime)}
+.ln textarea{flex:1;min-width:0;min-height:48px;border-radius:14px;background:var(--s2);padding:12px 14px;font-size:17px;line-height:1.4;overflow:hidden;scroll-margin:min(34vh,290px) 0 130px}
+.ln.ch textarea{box-shadow:inset 3px 0 0 var(--lime)}.ln.no textarea{box-shadow:inset 0 0 0 2px #ff8d78}
+.fixb{position:sticky;bottom:calc(-18px - var(--sb));background:var(--s1);margin:12px -16px 0;padding:10px 16px calc(var(--sb) + 18px)}
+.fixb small{display:block;text-align:center;margin-top:8px}
+#lines:focus-within~.fixb small{display:none}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 .tag small{display:block;font-weight:400;font-size:13px}
 .old{opacity:.45}
@@ -244,28 +275,39 @@ body.typing nav,body.typing #save{display:none}
   <div class="box" id="off" hidden><p id="offT"></p><button class="cta ghost gapv" id="retry"></button></div>
   <section class="view" id="v-home">
     <div class="head"><div class="logo"><b><i></i><i></i><i></i></b>Editor</div><button class="pill" data-go="bal" id="pill"></button></div>
-    <div class="mon"><div class="top"><span class="tag" id="hName"></span><button class="chipb" data-go="style" data-s="change"></button></div>
-      <div class="stage"><div id="hCap"></div></div>
-      <div class="tl"><div class="track" id="hTl"></div><div class="tlt" id="hTt"></div></div></div>
-    <button class="cta gapv" id="send"></button>
-    <button class="row gapv" id="tSaved" hidden></button>
-    <div id="vids" hidden><h2 class="sec" data-s="myVideos"></h2><div id="jobs"></div><button class="more" id="more"></button></div>
-    <div class="tiles" id="tiles"><button class="tile" data-go="script" id="tScr"></button><button class="tile vio" id="tTp"></button></div>
+    <div id="nowJ"></div>
+    <h1 data-s="startQ"></h1>
+    <button class="main" data-do="send" id="send"></button>
+    <div class="tiles" id="tiles"><button class="tile vio" id="tTp"></button><button class="tile" id="tLink"></button></div>
+    <button class="row gapv" data-go="style" id="tSty"><span class="mini"><span id="hCap"></span></span><span class="g"><small class="mute" data-s="styleNow"></small><strong id="hName"></strong></span><span class="lk" data-s="change"></span></button>
+    <div class="unsent"></div>
+    <div id="lastJ"></div>
+    <div class="box" id="how"></div>
+    <h2 class="sec" data-s="more"></h2>
+    <button class="row" data-go="script" id="tScr"></button>
     <button class="row gapv" id="tInv"></button>
+  </section>
+
+  <section class="view" id="v-vids">
+    <h1 data-s="vids"></h1><p class="mute" data-s="vidsSub"></p>
+    <div class="unsent"></div>
+    <div id="jobs"></div>
+    <div class="none" id="noVids"><p id="noVidsT"></p><button class="cta" data-do="send" id="noVidsB"></button></div>
   </section>
 
   <section class="view" id="v-style">
     <h1 data-s="style"></h1><p class="mute" data-s="styleSub"></p>
-    <button class="auto" id="auto" data-p="auto"></button>
-    <div class="grid" id="pro"></div>
-    <h2 class="sec" data-s="classic"></h2>
-    <div class="grid" id="classic"></div>
-  </section>
-
-  <section class="view" id="v-set">
-    <h1 style="margin-bottom:14px" data-s="set"></h1>
-    <div class="stick"><div class="mon"><div class="stage" id="sStage"><div id="sCap"></div></div></div></div>
-    <div id="set"></div>
+    <div class="sgm two2" id="subs"></div>
+    <div id="s-pick">
+      <button class="auto" id="auto" data-p="auto"></button>
+      <div class="grid" id="pro"></div>
+      <h2 class="sec" data-s="classic"></h2>
+      <div class="grid" id="classic"></div>
+    </div>
+    <div id="s-tune">
+      <div class="stick"><div class="mon"><div class="stage" id="sStage"><div id="sCap"></div></div></div></div>
+      <div id="set"></div>
+    </div>
   </section>
 
   <section class="view" id="v-script">
@@ -274,21 +316,22 @@ body.typing nav,body.typing #save{display:none}
     <div id="ask"><p class="mute" style="margin-bottom:18px" data-s="scriptSub"></p>
     <textarea id="topic" maxlength="600"></textarea>
     <div class="hint" id="hints"></div>
-    <div class="box"><h3 data-s="scriptLang"></h3><div class="chips" id="sl"></div></div>
     <button class="cta gapv" id="write" data-s="write" disabled></button>
     <small class="mute why" id="scLimit"></small>
+    <div class="box"><h3 data-s="scriptLang"></h3><div class="chips" id="sl"></div></div>
     <button class="row gapv" id="ownTp"></button></div>
   </section>
 
   <section class="view" id="v-bal">
     <h1 style="margin-bottom:16px" data-s="bal"></h1>
-    <div class="big"><div class="t"><span data-s="freeToday"></span><button id="ref"></button></div>
+    <div class="big"><div class="t"><span data-s="canEdit"></span><button id="ref"></button></div>
       <div class="n" id="free"></div><small id="fresh"></small>
-      <div class="two"><div><b id="bonus"></b><small data-s="bonus"></small></div><div><b id="paid"></b><small data-s="paid"></small></div></div></div>
+      <div class="two three"><div><b id="today"></b><small data-s="freeToday"></small></div><div><b id="bonus"></b><small data-s="bonus"></small></div><div><b id="paid"></b><small data-s="paid"></small></div></div></div>
     <small class="mute why" id="sub"></small>
     <div id="shop"><h2 class="sec" data-s="packs"></h2><div id="packs"></div>
     <button class="cta gapv" id="buy"></button></div>
     <div class="inv" id="inv"><h2 id="invH"></h2><p data-s="invP"></p><button class="cta" id="share" data-s="share"></button></div>
+    <div class="box" style="margin-top:26px"><h3 data-s="ui"></h3><div class="chips" id="uis"></div></div>
   </section>
 </main>
 <div id="save"><div><button class="un" id="undo"></button><button class="cta" id="saveB" data-s="save"></button></div></div>
@@ -311,84 +354,96 @@ const FRESH = 600; // seconds: numbers older than this are shown as old
 
 const L = {
 uz: {
+  videos: "{n} ta video", startQ: "Videoni tanlang", sendT: "Galereyadan tanlash", sendS: "Tayyor videoni montaj qilamiz", tpTile: "Kamerada olish", tpTileSub: "Matn ekranda yuradi", linkTile: "Linkdan yuklash", linkTileSub: "Instagram, TikTok, YouTube", styleNow: "Montaj uslubi", lastV: "Oxirgi videolar", allV: "Hammasi", howT: "Qanday ishlaydi", how1: "Videoni tanlang yoki oling", how2: "Bot pauzalarni kesadi, subtitr qo'yadi", how3: "Tayyor video shu yerda va chatda chiqadi", more: "Yana", scTile: "Ssenariy yozdirish", scTileSub: "Mavzuni ayting, matnini bot yozadi", vids: "Videolar", vidsSub: "Videolar bu yerda 24 soat turadi, tayyor montaj chatda ham qoladi.", noVids: "Hali video yo'q. Birinchisini tanlang, tayyor bo'lgach shu yerda chiqadi.", bal: "Profil", creds: "{n} ta video qoldi", canEdit: "Montaj uchun qolgan videolar", freeToday: "bugun bepul", styleSub: "Tanlaganingiz keyingi videolarga ishlatiladi.", sPick: "Tayyor uslublar", sTune: "O'zim sozlayman", gCut: "Kesish", gVid: "Video va ovoz", gText: "Sarlavha va fayllar", onN: "{n} tasi yoqilgan", jNeed: "Boshlash uchun bosing", againV: "«{s}» uslubida qayta montaj", otherS: "Uslubni almashtirish", scriptSub: "Mavzuni yozing. Bot 3 xil boshlanish va 30-60 soniyalik matn yozadi.", ownTpSub: "Matn ekranda yuradi, siz o'qib olasiz",
+  linkT: "Linkdan video yuklash", linkP: "Videoning linkini nusxalab, shu yerga qo'ying. Video shu ilovada chiqadi.", linkGo: "Yuklab olish", linkOk: "Yuklab olyapman", paste: "Qo'yish", gotV: "Linkdan yuklandi", badL: "Link yuklanmadi", otherL: "Boshqa link", editL: "Montaj qilish", longL: "Bu video montaj uchun juda uzun, lekin saqlab olsa bo'ladi.",
+  fixT: "Subtitrni tuzatish", fixP: "Xato so'zni bosib to'g'rilang. Vaqtini bossangiz, o'sha joyi eshitiladi.", fixCost: "Yangi video hisobingizdagi 1 ta videodan ketadi.", fixGo: "Videoni yangilash, {n} ta tuzatish", fixNone: "Hali tuzatish yo'q", fixLong: "Bu parchada ko'pi bilan {w} ta so'z bo'lsin",
   saved2: "Saqlandi", offline: "Bot bilan aloqa yo'q. Bot ishlayotgan kompyuter o'chiq bo'lishi mumkin. Yoniq bo'lsa, ilovani yopib, chatdagi «Editor» tugmasidan oching.", retry: "Qayta ulanish", noLink: "Bot bilan aloqa yo'q", linkOff: "Ilova botga hali to'g'ridan to'g'ri ulanmagan, shuning uchun bu ish ilova ichida bajarilmaydi.", linkAd: "Buni siz yoqasiz: botga /camera yozing, shartlarni o'qib rozi bo'ling, keyin ilovani qayta oching.", chatB: "Chat orqali yuborish", chatV: "Videoni chatga yuborish", chatS: "Bunda ilova yopiladi, javob chatga keladi.", failQ: "Sababi saqlanmagan. Videoni yana bir marta yuborib ko'ring.", subOk: "Obuna bo'ldim, davom etish", toFriend: "Do'stga yuborish", copyL: "Havolani nusxalash", oldTg: "Saqlash uchun Telegram'ni yangilang.",
-  myVideos: "Videolarim", allV: "Hammasi: {n} ta", jWait: "Navbatda, o'rni: {n}", jDone: "Tayyor", jFail: "Montaj bo'lmadi", jNeed: "Boshlash uchun video krediti kerak", videoOf: "{n} soniyalik video",
-  saveV: "Telefonga saqlash", againV: "Hozirgi uslubda qayta montaj", againOk: "Navbatga qo'yildi", cancelQ: "Navbatdan olish", startV: "Montajni boshlash", toPacks: "Paketlarni ko'rish", stillNo: "Hozircha boshlab bo'lmadi.", gone: "Bu video ilovada 24 soat turadi, keyin faqat chatda qoladi.",
+  jWait: "Navbatda, o'rni: {n}", jDone: "Tayyor", jFail: "Montaj bo'lmadi", videoOf: "{n} soniyalik video",
+  saveV: "Telefonga saqlash", againOk: "Navbatga qo'yildi", cancelQ: "Navbatdan olish", startV: "Montajni boshlash", toPacks: "Paketlarni ko'rish", stillNo: "Hozircha boshlab bo'lmadi.", gone: "Bu video ilovada 24 soat turadi, keyin faqat chatda qoladi.",
   writing: "Ssenariy yozilyapti…", hooksT: "Boshlanishi, birini tanlang", bodyT: "Matn, {n} soniya", postT: "Post matni", copy: "Nusxa olish", copied: "Nusxa olindi", filmIt: "Suflyor bilan olish", another: "Boshqa variant", newTopic: "Yangi mavzu", inLang: "Boshqa tilda", leftN: "Bugun yana {n} ta ssenariy", join: "Kanalga o'tish", subT: "Ssenariy yozish {ch} kanaliga obuna bo'lganlarga bepul. Obuna bo'lib, shu yerga qayting.", failT: "Hozir ssenariy yozib bo'lmadi, AI xizmatlari band. Bir daqiqadan keyin qayta urinib ko'ring, bu limitdan ketmadi.",
-  home: "Bosh", style: "Uslub", script: "Ssenariy", set: "Sozlama", bal: "Balans", change: "Almashtirish",
-  send: "Video yuborish", videos: "{n} ta video", endless: "Cheksiz", scTile: "Ssenariy yozdirish", scTileSub: "3 ta hook va matn",
-  tpTile: "Suflyor va kamera", tpTileSub: "o'qib video oling", savedV: "Yuborilmagan video: {n}", savedSub: "Hali yuborilmagan: ko'ring va montajga yuboring", w_off: "Montajga yuborish yoqilmagan edi, endi yuborib ko'ring", w_sending: "Yuborish uzilib qolgan, ochib davom ettiring", w_stopped: "Yuborish to'xtatilgan, ochib davom ettiring", w_net: "Bot javob bermagan, ochib qayta yuboring", w_busy: "Bot band edi, ochib qayta yuboring", w_big: "Yuborilmadi: video juda katta", w_long: "Yuborilmadi: video juda uzun", w_bad: "Yuborilmadi: bot videoni ocha olmadi", invTile: "Do'st chaqiring, {n} ta video oling", invPlain: "Do'st chaqirish",
-  autoName: "Avto uslub", own: "O'zingizniki", cutN: "{n} ta pauza qisqardi", cutNo: "Pauzalar qoladi", stateAt: "{t} dagi holat",
-  styleSub: "Subtitr va kesish birga tanlanadi.", classic: "Klassik", auto: "Avto", autoSub: "Bot mavzu va gapirish tezligiga qarab o'zi tanlaydi",
+  home: "Bosh", style: "Uslub", script: "Ssenariy", change: "Almashtirish",
+  endless: "Cheksiz", 
+  savedV: "Yuborilmagan video: {n}", savedSub: "Hali yuborilmagan: ko'ring va montajga yuboring", w_off: "Montajga yuborish yoqilmagan edi, endi yuborib ko'ring", w_sending: "Yuborish uzilib qolgan, ochib davom ettiring", w_stopped: "Yuborish to'xtatilgan, ochib davom ettiring", w_net: "Bot javob bermagan, ochib qayta yuboring", w_busy: "Bot band edi, ochib qayta yuboring", w_big: "Yuborilmadi: video juda katta", w_long: "Yuborilmadi: video juda uzun", w_bad: "Yuborilmadi: bot videoni ocha olmadi", invTile: "Do'st chaqiring, {n} ta video oling", invPlain: "Do'st chaqirish",
+  autoName: "Avto uslub", own: "O'zingizniki", cutN: "{n} ta pauza qisqardi", cutNo: "Pauzalar qoladi", 
+  classic: "Klassik", auto: "Avto", autoSub: "Bot mavzu va gapirish tezligiga qarab o'zi tanlaydi",
   sample: "Namuna: {n}", take: "Shu uslubni tanlash", close: "Yopish", save: "Saqlash", undo: "O'zgarishlarni qaytarish",
   look: "Subtitr", color: "So'z rangi", pos: "Matn joyi", size: "Matn o'lchami", font: "Shrift", motion: "Matn harakati", cut: "Pauzalar", format: "Format", audio: "Ovoz", vlang: "Videodagi til", ui: "Bot tili",
   noCap: "Subtitrsiz",
-  scriptSub: "Mavzuni yozing. Bot 3 ta hook va 30-60 soniyalik matn yozadi.", topicPh: "Masalan: kichik do'konga mijozni reklamasiz qanday olib kelish mumkin",
-  scriptLang: "Ssenariy tili", write: "Yozdirish", scLimit: "Har kuni {n} ta ssenariy bepul", ownTp: "O'z matnim bor", ownTpSub: "Teleprompterda ochish",
-  freeToday: "Bugungi bepul video", freshNow: "Hozirgi holat. Har kuni 00:00 da yangilanadi.", freshOld: "{t} dagi holat. Yangilash uchun ↻ ni bosing.", noState: "Balansni ko'rish uchun ↻ ni bosing.", refresh: "Yangilash",
+  topicPh: "Masalan: kichik do'konga mijozni reklamasiz qanday olib kelish mumkin",
+  scriptLang: "Ssenariy tili", write: "Yozdirish", scLimit: "Har kuni {n} ta ssenariy bepul", ownTp: "O'z matnim bor", 
+  freshNow: "Hozirgi holat. Har kuni 00:00 da yangilanadi.", freshOld: "{t} dagi holat. Yangilash uchun ↻ ni bosing.", noState: "Balansni ko'rish uchun ↻ ni bosing.", refresh: "Yangilash",
   bonus: "bonus", paid: "sotib olingan", needSub: "Bepul va bonus videolar uchun {ch} kanaliga obuna kerak.",
   packs: "Video paketlar", each: "bittasi {n} Stars", pay: "{n} Stars to'lash", payOk: "To'lov o'tdi. Bot chatda tasdiqlaydi.", payBad: "To'lov o'tmadi. Qayta urinib ko'ring.",
   invH: "Do'st chaqiring, ikkovingizga {n} tadan video", invP: "Unga darrov, sizga uning birinchi videosi tayyor bo'lgach beriladi.", share: "Havolani ulashish",
   onlyTg: "Bu sahifa Telegram'da, botdagi tugma orqali ochiladi.", tgSoon: "Telegram ulanmoqda, yana bir soniya.", tgLost: "Internet sust, Telegram ulanmadi. Ilovani yopib, qayta oching.", noSample: "Namuna yuklanmadi. Internetni tekshiring.", sendBad: "Botga yuborib bo'lmadi. Ilovani botdagi tugmadan qayta oching."
 },
 ru: {
+  videos: "{n} видео", startQ: "Выберите видео", sendT: "Выбрать из галереи", sendS: "Смонтируем готовое видео", tpTile: "Снять на камеру", tpTileSub: "Текст идёт по экрану", linkTile: "Скачать по ссылке", linkTileSub: "Instagram, TikTok, YouTube", styleNow: "Стиль монтажа", lastV: "Последние видео", allV: "Все", howT: "Как это работает", how1: "Выберите или снимите видео", how2: "Бот вырежет паузы и добавит субтитры", how3: "Готовое видео появится здесь и в чате", more: "Ещё", scTile: "Написать сценарий", scTileSub: "Назовите тему, текст напишет бот", vids: "Видео", vidsSub: "Видео хранятся здесь 24 часа, готовый монтаж остаётся и в чате.", noVids: "Видео пока нет. Выберите первое, готовое появится здесь.", bal: "Профиль", creds: "Осталось {n} видео", canEdit: "Осталось видео на монтаж", freeToday: "бесплатно сегодня", styleSub: "Ваш выбор применится к следующим видео.", sPick: "Готовые стили", sTune: "Настрою сам", gCut: "Монтаж", gVid: "Видео и звук", gText: "Заголовок и файлы", onN: "Включено: {n}", jNeed: "Нажмите, чтобы начать", againV: "Смонтировать снова в стиле «{s}»", otherS: "Сменить стиль", scriptSub: "Напишите тему. Бот напишет 3 варианта начала и текст на 30-60 секунд.", ownTpSub: "Текст идёт по экрану, вы читаете",
+  linkT: "Скачать видео по ссылке", linkP: "Скопируйте ссылку на видео и вставьте её сюда. Видео появится в этом приложении.", linkGo: "Скачать", linkOk: "Скачиваю", paste: "Вставить", gotV: "Скачано по ссылке", badL: "Не удалось скачать", otherL: "Другая ссылка", editL: "Смонтировать", longL: "Для монтажа это видео слишком длинное, но его можно сохранить.",
+  fixT: "Исправить субтитры", fixP: "Нажмите на слово с ошибкой и исправьте. Нажмите на время, чтобы услышать это место.", fixCost: "Новое видео спишет 1 видео с вашего баланса.", fixGo: "Обновить видео, правок: {n}", fixNone: "Правок пока нет", fixLong: "В этой фразе может быть не больше {w} слов",
   saved2: "Сохранено", offline: "Нет связи с ботом. Возможно, компьютер с ботом выключен. Если он включён, закройте приложение и откройте кнопкой «Editor» в чате.", retry: "Подключиться снова", noLink: "Нет связи с ботом", linkOff: "Приложение ещё не подключено к боту напрямую, поэтому здесь это пока не работает.", linkAd: "Включаете это вы: напишите боту /camera, прочитайте условия и согласитесь, потом откройте приложение снова.", chatB: "Отправить через чат", chatV: "Отправить видео в чат", chatS: "Приложение закроется, ответ придёт в чат.", failQ: "Причина не сохранилась. Попробуйте отправить видео ещё раз.", subOk: "Я подписался, продолжить", toFriend: "Отправить другу", copyL: "Скопировать ссылку", oldTg: "Чтобы сохранить, обновите Telegram.",
-  myVideos: "Мои видео", allV: "Все: {n}", jWait: "В очереди, место: {n}", jDone: "Готово", jFail: "Монтаж не удался", jNeed: "Чтобы начать, нужен кредит на видео", videoOf: "Видео на {n} сек",
-  saveV: "Сохранить в телефон", againV: "Смонтировать снова в этом стиле", againOk: "В очереди на монтаж", cancelQ: "Убрать из очереди", startV: "Начать монтаж", toPacks: "Посмотреть пакеты", stillNo: "Пока начать не удалось.", gone: "Видео хранится в приложении 24 часа, потом остаётся только в чате.",
+  jWait: "В очереди, место: {n}", jDone: "Готово", jFail: "Монтаж не удался", videoOf: "Видео на {n} сек",
+  saveV: "Сохранить в телефон", againOk: "В очереди на монтаж", cancelQ: "Убрать из очереди", startV: "Начать монтаж", toPacks: "Посмотреть пакеты", stillNo: "Пока начать не удалось.", gone: "Видео хранится в приложении 24 часа, потом остаётся только в чате.",
   writing: "Пишу сценарий…", hooksT: "Начало, выберите одно", bodyT: "Текст, {n} сек", postT: "Текст поста", copy: "Скопировать", copied: "Скопировано", filmIt: "Снять с суфлёром", another: "Другой вариант", newTopic: "Новая тема", inLang: "На другом языке", leftN: "Сегодня осталось сценариев: {n}", join: "Открыть канал", subT: "Сценарии бесплатны для подписчиков {ch}. Подпишитесь и вернитесь сюда.", failT: "Сейчас не получилось написать сценарий, AI-сервисы заняты. Попробуйте через минуту, лимит не потрачен.",
-  home: "Главная", style: "Стиль", script: "Сценарий", set: "Настройки", bal: "Баланс", change: "Сменить",
-  send: "Отправить видео", videos: "{n} видео", endless: "Без лимита", scTile: "Написать сценарий", scTileSub: "3 хука и текст",
-  tpTile: "Суфлёр и камера", tpTileSub: "читайте и снимайте", savedV: "Не отправлено видео: {n}", savedSub: "Ещё не отправлено: посмотрите и отправьте на монтаж", w_off: "Отправка была выключена, попробуйте сейчас", w_sending: "Отправка прервалась, откройте и продолжите", w_stopped: "Отправка остановлена, откройте и продолжите", w_net: "Бот не ответил, откройте и отправьте снова", w_busy: "Бот был занят, откройте и отправьте снова", w_big: "Не отправлено: видео слишком большое", w_long: "Не отправлено: видео слишком длинное", w_bad: "Не отправлено: бот не смог открыть видео", invTile: "Позовите друга, получите {n} видео", invPlain: "Позвать друга",
-  autoName: "Автостиль", own: "Свой стиль", cutN: "Сокращено пауз: {n}", cutNo: "Паузы остаются", stateAt: "Данные на {t}",
-  styleSub: "Субтитры и монтаж выбираются вместе.", classic: "Классика", auto: "Авто", autoSub: "Бот выберет сам по теме и темпу речи",
+  home: "Главная", style: "Стиль", script: "Сценарий", change: "Сменить",
+  endless: "Без лимита", 
+  savedV: "Не отправлено видео: {n}", savedSub: "Ещё не отправлено: посмотрите и отправьте на монтаж", w_off: "Отправка была выключена, попробуйте сейчас", w_sending: "Отправка прервалась, откройте и продолжите", w_stopped: "Отправка остановлена, откройте и продолжите", w_net: "Бот не ответил, откройте и отправьте снова", w_busy: "Бот был занят, откройте и отправьте снова", w_big: "Не отправлено: видео слишком большое", w_long: "Не отправлено: видео слишком длинное", w_bad: "Не отправлено: бот не смог открыть видео", invTile: "Позовите друга, получите {n} видео", invPlain: "Позвать друга",
+  autoName: "Автостиль", own: "Свой стиль", cutN: "Сокращено пауз: {n}", cutNo: "Паузы остаются", 
+  classic: "Классика", auto: "Авто", autoSub: "Бот выберет сам по теме и темпу речи",
   sample: "Пример: {n}", take: "Выбрать этот стиль", close: "Закрыть", save: "Сохранить", undo: "Отменить изменения",
   look: "Субтитры", color: "Цвет слова", pos: "Место текста", size: "Размер текста", font: "Шрифт", motion: "Движение текста", cut: "Паузы", format: "Формат", audio: "Звук", vlang: "Язык видео", ui: "Язык бота",
   noCap: "Без субтитров",
-  scriptSub: "Напишите тему. Бот напишет 3 хука и текст на 30-60 секунд.", topicPh: "Например: как привести клиентов в маленький магазин без рекламы",
-  scriptLang: "Язык сценария", write: "Написать", scLimit: "Бесплатных сценариев в день: {n}", ownTp: "У меня есть текст", ownTpSub: "Открыть в телесуфлёре",
-  freeToday: "Бесплатные видео сегодня", freshNow: "Данные на сейчас. Обновляется каждый день в 00:00.", freshOld: "Данные на {t}. Нажмите ↻, чтобы обновить.", noState: "Нажмите ↻, чтобы увидеть баланс.", refresh: "Обновить",
+  topicPh: "Например: как привести клиентов в маленький магазин без рекламы",
+  scriptLang: "Язык сценария", write: "Написать", scLimit: "Бесплатных сценариев в день: {n}", ownTp: "У меня есть текст", 
+  freshNow: "Данные на сейчас. Обновляется каждый день в 00:00.", freshOld: "Данные на {t}. Нажмите ↻, чтобы обновить.", noState: "Нажмите ↻, чтобы увидеть баланс.", refresh: "Обновить",
   bonus: "бонусных", paid: "куплено", needSub: "Для бесплатных и бонусных видео нужна подписка на {ch}.",
   packs: "Пакеты видео", each: "{n} Stars за видео", pay: "Оплатить {n} Stars", payOk: "Оплата прошла. Бот подтвердит в чате.", payBad: "Оплата не прошла. Попробуйте ещё раз.",
   invH: "Позовите друга: по {n} видео каждому", invP: "Другу сразу, вам после его первого готового видео.", share: "Поделиться ссылкой",
   onlyTg: "Эта страница открывается в Telegram кнопкой в боте.", tgSoon: "Подключаюсь к Telegram, ещё секунду.", tgLost: "Слабый интернет, Telegram не подключился. Закройте приложение и откройте снова.", noSample: "Пример не загрузился. Проверьте интернет.", sendBad: "Не удалось отправить боту. Откройте приложение снова кнопкой в боте."
 },
 kk: {
+  videos: "{n} бейне", startQ: "Бейнені таңдаңыз", sendT: "Галереядан таңдау", sendS: "Дайын бейнені монтаждаймыз", tpTile: "Камераға түсіру", tpTileSub: "Мәтін экранда жүреді", linkTile: "Сілтемеден жүктеу", linkTileSub: "Instagram, TikTok, YouTube", styleNow: "Монтаж стилі", lastV: "Соңғы бейнелер", allV: "Барлығы", howT: "Қалай жұмыс істейді", how1: "Бейнені таңдаңыз не түсіріңіз", how2: "Бот үзілістерді қиып, субтитр қосады", how3: "Дайын бейне осында және чатта шығады", more: "Тағы", scTile: "Сценарий жаздыру", scTileSub: "Тақырыпты айтыңыз, мәтінін бот жазады", vids: "Бейнелер", vidsSub: "Бейнелер мұнда 24 сағат тұрады, дайын монтаж чатта да қалады.", noVids: "Әзірге бейне жоқ. Біріншісін таңдаңыз, дайын болғаны осында шығады.", bal: "Профиль", creds: "{n} бейне қалды", canEdit: "Монтажға қалған бейнелер", freeToday: "бүгін тегін", styleSub: "Таңдағаныңыз келесі бейнелерге қолданылады.", sPick: "Дайын стильдер", sTune: "Өзім баптаймын", gCut: "Қию", gVid: "Бейне және дыбыс", gText: "Тақырып пен файлдар", onN: "Қосулы: {n}", jNeed: "Бастау үшін басыңыз", againV: "«{s}» стилінде қайта монтаж", otherS: "Стильді ауыстыру", scriptSub: "Тақырыпты жазыңыз. Бот 3 түрлі бастау және 30-60 секундтық мәтін жазады.", ownTpSub: "Мәтін экранда жүреді, сіз оқисыз",
+  linkT: "Сілтеме арқылы бейне жүктеу", linkP: "Бейненің сілтемесін көшіріп, осында қойыңыз. Бейне осы қолданбада шығады.", linkGo: "Жүктеп алу", linkOk: "Жүктеп жатырмын", paste: "Қою", gotV: "Сілтемеден жүктелді", badL: "Сілтеме жүктелмеді", otherL: "Басқа сілтеме", editL: "Монтаждау", longL: "Бұл бейне монтаж үшін тым ұзын, бірақ сақтап алуға болады.",
+  fixT: "Субтитрді түзету", fixP: "Қате сөзді басып түзетіңіз. Уақытын бассаңыз, сол жері естіледі.", fixCost: "Жаңа бейне теңгеріміңіздегі 1 бейнеден алынады.", fixGo: "Бейнені жаңарту, түзету: {n}", fixNone: "Әзірге түзету жоқ", fixLong: "Бұл үзіндіде ең көбі {w} сөз болсын",
   saved2: "Сақталды", offline: "Ботпен байланыс жоқ. Бот істеп тұрған компьютер өшірулі болуы мүмкін. Қосулы болса, қосымшаны жауып, қайта ашыңыз.", retry: "Қайта қосылу", noLink: "Ботпен байланыс жоқ", linkOff: "Қосымша ботқа әлі тікелей қосылмаған, сондықтан бұл іс қосымша ішінде орындалмайды.", linkAd: "Мұны сіз қосасыз: ботқа /camera жазыңыз, шарттарын оқып келісіңіз, сосын қосымшаны қайта ашыңыз.", chatB: "Чат арқылы жіберу", chatV: "Бейнені чатқа жіберу", chatS: "Бұл жағдайда қосымша жабылады, жауап чатқа келеді.", failQ: "Себебі сақталмаған. Бейнені тағы бір рет жіберіп көріңіз.", subOk: "Жазылдым, жалғастыру", toFriend: "Досқа жіберу", copyL: "Сілтемені көшіру", oldTg: "Сақтау үшін Telegram-ды жаңартыңыз.",
-  myVideos: "Бейнелерім", allV: "Барлығы: {n}", jWait: "Кезекте, орны: {n}", jDone: "Дайын", jFail: "Монтаж болмады", jNeed: "Бастау үшін бейне кредиті керек", videoOf: "{n} секундтық бейне",
-  saveV: "Телефонға сақтау", againV: "Қазіргі стильде қайта монтаж", againOk: "Кезекке қойылды", cancelQ: "Кезектен алу", startV: "Монтажды бастау", toPacks: "Пакеттерді көру", stillNo: "Әзірге бастау мүмкін болмады.", gone: "Бейне қосымшада 24 сағат тұрады, сосын тек чатта қалады.",
+  jWait: "Кезекте, орны: {n}", jDone: "Дайын", jFail: "Монтаж болмады", videoOf: "{n} секундтық бейне",
+  saveV: "Телефонға сақтау", againOk: "Кезекке қойылды", cancelQ: "Кезектен алу", startV: "Монтажды бастау", toPacks: "Пакеттерді көру", stillNo: "Әзірге бастау мүмкін болмады.", gone: "Бейне қосымшада 24 сағат тұрады, сосын тек чатта қалады.",
   writing: "Сценарий жазылып жатыр…", hooksT: "Басталуы, біреуін таңдаңыз", bodyT: "Мәтін, {n} секунд", postT: "Пост мәтіні", copy: "Көшіру", copied: "Көшірілді", filmIt: "Суфлёрмен түсіру", another: "Басқа нұсқа", newTopic: "Жаңа тақырып", inLang: "Басқа тілде", leftN: "Бүгін тағы {n} сценарий", join: "Арнаға өту", subT: "Сценарий {ch} арнасына жазылғандарға тегін. Жазылып, осында оралыңыз.", failT: "Қазір сценарий жазу мүмкін болмады, AI қызметтері бос емес. Бір минуттан кейін қайталап көріңіз, лимит жұмсалған жоқ.",
-  home: "Басты", style: "Стиль", script: "Сценарий", set: "Баптау", bal: "Баланс", change: "Ауыстыру",
-  send: "Бейне жіберу", videos: "{n} бейне", endless: "Шексіз", scTile: "Сценарий жаздыру", scTileSub: "3 хук және мәтін",
-  tpTile: "Суфлёр мен камера", tpTileSub: "оқып түсіріңіз", savedV: "Жіберілмеген бейне: {n}", savedSub: "Әлі жіберілмеген: көріп, монтажға жіберіңіз", w_off: "Жіберу өшірулі болған, енді байқап көріңіз", w_sending: "Жіберу үзіліп қалған, ашып жалғастырыңыз", w_stopped: "Жіберу тоқтатылған, ашып жалғастырыңыз", w_net: "Бот жауап бермеді, ашып қайта жіберіңіз", w_busy: "Бот бос болмады, ашып қайта жіберіңіз", w_big: "Жіберілмеді: бейне тым үлкен", w_long: "Жіберілмеді: бейне тым ұзақ", w_bad: "Жіберілмеді: бот бейнені аша алмады", invTile: "Дос шақырыңыз, {n} бейне алыңыз", invPlain: "Дос шақыру",
-  autoName: "Авто стиль", own: "Өз стиліңіз", cutN: "{n} кідіріс қысқарды", cutNo: "Кідірістер қалады", stateAt: "{t} кездегі күй",
-  styleSub: "Субтитр мен монтаж бірге таңдалады.", classic: "Классика", auto: "Авто", autoSub: "Бот тақырып пен сөйлеу қарқынына қарай өзі таңдайды",
+  home: "Басты", style: "Стиль", script: "Сценарий", change: "Ауыстыру",
+  endless: "Шексіз", 
+  savedV: "Жіберілмеген бейне: {n}", savedSub: "Әлі жіберілмеген: көріп, монтажға жіберіңіз", w_off: "Жіберу өшірулі болған, енді байқап көріңіз", w_sending: "Жіберу үзіліп қалған, ашып жалғастырыңыз", w_stopped: "Жіберу тоқтатылған, ашып жалғастырыңыз", w_net: "Бот жауап бермеді, ашып қайта жіберіңіз", w_busy: "Бот бос болмады, ашып қайта жіберіңіз", w_big: "Жіберілмеді: бейне тым үлкен", w_long: "Жіберілмеді: бейне тым ұзақ", w_bad: "Жіберілмеді: бот бейнені аша алмады", invTile: "Дос шақырыңыз, {n} бейне алыңыз", invPlain: "Дос шақыру",
+  autoName: "Авто стиль", own: "Өз стиліңіз", cutN: "{n} кідіріс қысқарды", cutNo: "Кідірістер қалады", 
+  classic: "Классика", auto: "Авто", autoSub: "Бот тақырып пен сөйлеу қарқынына қарай өзі таңдайды",
   sample: "Үлгі: {n}", take: "Осы стильді таңдау", close: "Жабу", save: "Сақтау", undo: "Өзгерістерді қайтару",
   look: "Субтитр", color: "Сөз түсі", pos: "Мәтін орны", size: "Мәтін өлшемі", font: "Қаріп", motion: "Мәтін қозғалысы", cut: "Кідірістер", format: "Формат", audio: "Дыбыс", vlang: "Бейне тілі", ui: "Бот тілі",
   noCap: "Субтитрсіз",
-  scriptSub: "Тақырыпты жазыңыз. Бот 3 хук және 30-60 секундтық мәтін жазады.", topicPh: "Мысалы: шағын дүкенге клиентті жарнамасыз қалай әкелуге болады",
-  scriptLang: "Сценарий тілі", write: "Жаздыру", scLimit: "Күн сайын {n} сценарий тегін", ownTp: "Өз мәтінім бар", ownTpSub: "Телесуфлёрде ашу",
-  freeToday: "Бүгінгі тегін бейне", freshNow: "Қазіргі күй. Күн сайын 00:00-де жаңарады.", freshOld: "{t} кездегі күй. Жаңарту үшін ↻ басыңыз.", noState: "Балансты көру үшін ↻ басыңыз.", refresh: "Жаңарту",
+  topicPh: "Мысалы: шағын дүкенге клиентті жарнамасыз қалай әкелуге болады",
+  scriptLang: "Сценарий тілі", write: "Жаздыру", scLimit: "Күн сайын {n} сценарий тегін", ownTp: "Өз мәтінім бар", 
+  freshNow: "Қазіргі күй. Күн сайын 00:00-де жаңарады.", freshOld: "{t} кездегі күй. Жаңарту үшін ↻ басыңыз.", noState: "Балансты көру үшін ↻ басыңыз.", refresh: "Жаңарту",
   bonus: "бонус", paid: "сатып алынған", needSub: "Тегін және бонус бейнелер үшін {ch} арнасына жазылу керек.",
   packs: "Бейне пакеттері", each: "біреуі {n} Stars", pay: "{n} Stars төлеу", payOk: "Төлем өтті. Бот чатта растайды.", payBad: "Төлем өтпеді. Қайталап көріңіз.",
   invH: "Дос шақырыңыз, екеуіңізге {n} бейнеден", invP: "Оған бірден, сізге оның бірінші бейнесі дайын болғанда беріледі.", share: "Сілтемені бөлісу",
   onlyTg: "Бұл бет Telegram-да боттағы батырмамен ашылады.", tgSoon: "Telegram қосылып жатыр, тағы бір секунд.", tgLost: "Интернет нашар, Telegram қосылмады. Қосымшаны жауып, қайта ашыңыз.", noSample: "Үлгі жүктелмеді. Интернетті тексеріңіз.", sendBad: "Ботқа жіберілмеді. Қосымшаны боттағы батырмадан қайта ашыңыз."
 },
 en: {
+  videos: "{n} videos", startQ: "Choose a video", sendT: "Pick from gallery", sendS: "We edit a video you have", tpTile: "Film now", tpTileSub: "Your text runs on the screen", linkTile: "From a link", linkTileSub: "Instagram, TikTok, YouTube", styleNow: "Editing style", lastV: "Latest videos", allV: "See all", howT: "How it works", how1: "Pick or film a video", how2: "The bot cuts the pauses and adds subtitles", how3: "The finished video comes here and to the chat", more: "More", scTile: "Write a script", scTileSub: "Give a topic, the bot writes the text", vids: "Videos", vidsSub: "Videos stay here for 24 hours, a finished edit also stays in the chat.", noVids: "No videos yet. Pick your first one, it will appear here when ready.", bal: "Profile", creds: "{n} videos left", canEdit: "Videos left to edit", freeToday: "free today", styleSub: "Your choice is used for your next videos.", sPick: "Ready styles", sTune: "Tune it myself", gCut: "Cutting", gVid: "Video and sound", gText: "Title and files", onN: "{n} on", jNeed: "Tap to start", againV: "Edit again in “{s}”", otherS: "Change the style", scriptSub: "Type a topic. The bot writes 3 openings and a 30-60 second text.", ownTpSub: "The text runs on the screen while you read",
+  linkT: "Download a video from a link", linkP: "Copy the video's link and paste it here. The video will appear in this app.", linkGo: "Download", linkOk: "Downloading", paste: "Paste", gotV: "Downloaded from a link", badL: "The link didn't download", otherL: "Another link", editL: "Edit this video", longL: "This video is too long to edit, but you can save it.",
+  fixT: "Fix the subtitles", fixP: "Tap a wrong word and correct it. Tap the time to hear that part.", fixCost: "The new video uses 1 video from your balance.", fixGo: "Update the video, edits: {n}", fixNone: "No edits yet", fixLong: "This part can have up to {w} words",
   saved2: "Saved", offline: "No connection to the bot. The computer it runs on may be off. If it is on, close the app and open it again.", retry: "Connect again", noLink: "No connection to the bot", linkOff: "The app isn't connected to the bot directly yet, so this can't be done inside it.", linkAd: "You switch this on: send /camera to the bot, read the terms and agree, then open the app again.", chatB: "Send through the chat", chatV: "Send the video to the chat", chatS: "The app will close and the answer comes to the chat.", failQ: "The reason was not kept. Try sending the video once more.", subOk: "I subscribed, go on", toFriend: "Send to a friend", copyL: "Copy the link", oldTg: "Update Telegram to save the video.",
-  myVideos: "My videos", allV: "All {n}", jWait: "In line, place {n}", jDone: "Ready", jFail: "Editing failed", jNeed: "A video credit is needed to start", videoOf: "{n} second video",
-  saveV: "Save to phone", againV: "Edit again in the current style", againOk: "In line for editing", cancelQ: "Take out of the line", startV: "Start editing", toPacks: "See the packs", stillNo: "It couldn't start yet.", gone: "A video stays in the app for 24 hours, then only in the chat.",
+  jWait: "In line, place {n}", jDone: "Ready", jFail: "Editing failed", videoOf: "{n} second video",
+  saveV: "Save to phone", againOk: "In line for editing", cancelQ: "Take out of the line", startV: "Start editing", toPacks: "See the packs", stillNo: "It couldn't start yet.", gone: "A video stays in the app for 24 hours, then only in the chat.",
   writing: "Writing the script…", hooksT: "The opening, pick one", bodyT: "Text, {n} seconds", postT: "Post text", copy: "Copy", copied: "Copied", filmIt: "Film with the teleprompter", another: "Another version", newTopic: "New topic", inLang: "In another language", leftN: "Scripts left today: {n}", join: "Open the channel", subT: "Scripts are free for subscribers of {ch}. Subscribe and come back here.", failT: "The script could not be written now, the AI services are busy. Try again in a minute, it did not use your limit.",
-  home: "Home", style: "Style", script: "Script", set: "Settings", bal: "Balance", change: "Change",
-  send: "Send a video", videos: "{n} videos", endless: "Unlimited", scTile: "Write a script", scTileSub: "3 hooks and the text",
-  tpTile: "Teleprompter and camera", tpTileSub: "read the text and film", savedV: "Videos not sent yet: {n}", savedSub: "Not sent yet: look and send to editing", w_off: "Sending was switched off, try it now", w_sending: "Sending was cut off, open it to go on", w_stopped: "Sending was stopped, open it to go on", w_net: "The bot didn't answer, open it to send again", w_busy: "The bot was busy, open it to send again", w_big: "Not sent: the video is too big", w_long: "Not sent: the video is too long", w_bad: "Not sent: the bot couldn't open the video", invTile: "Invite a friend, get {n} videos", invPlain: "Invite a friend",
-  autoName: "Auto style", own: "Your own style", cutN: "Pauses shortened: {n}", cutNo: "Pauses stay", stateAt: "As of {t}",
-  styleSub: "Subtitles and cuts are picked together.", classic: "Classic", auto: "Auto", autoSub: "The bot picks by your topic and speaking pace",
+  home: "Home", style: "Style", script: "Script", change: "Change",
+  endless: "Unlimited", 
+  savedV: "Videos not sent yet: {n}", savedSub: "Not sent yet: look and send to editing", w_off: "Sending was switched off, try it now", w_sending: "Sending was cut off, open it to go on", w_stopped: "Sending was stopped, open it to go on", w_net: "The bot didn't answer, open it to send again", w_busy: "The bot was busy, open it to send again", w_big: "Not sent: the video is too big", w_long: "Not sent: the video is too long", w_bad: "Not sent: the bot couldn't open the video", invTile: "Invite a friend, get {n} videos", invPlain: "Invite a friend",
+  autoName: "Auto style", own: "Your own style", cutN: "Pauses shortened: {n}", cutNo: "Pauses stay", 
+  classic: "Classic", auto: "Auto", autoSub: "The bot picks by your topic and speaking pace",
   sample: "Sample: {n}", take: "Use this style", close: "Close", save: "Save", undo: "Undo changes",
   look: "Subtitles", color: "Word color", pos: "Text position", size: "Text size", font: "Font", motion: "Text motion", cut: "Pauses", format: "Format", audio: "Sound", vlang: "Language in the video", ui: "Bot language",
   noCap: "No subtitles",
-  scriptSub: "Type a topic. The bot writes 3 hooks and a 30-60 second text.", topicPh: "For example: how a small shop can get customers without ads",
-  scriptLang: "Script language", write: "Write it", scLimit: "Free scripts per day: {n}", ownTp: "I have my own text", ownTpSub: "Open in the teleprompter",
-  freeToday: "Free videos today", freshNow: "Up to date. Renews every day at 00:00.", freshOld: "As of {t}. Tap ↻ to update.", noState: "Tap ↻ to see your balance.", refresh: "Update",
+  topicPh: "For example: how a small shop can get customers without ads",
+  scriptLang: "Script language", write: "Write it", scLimit: "Free scripts per day: {n}", ownTp: "I have my own text", 
+  freshNow: "Up to date. Renews every day at 00:00.", freshOld: "As of {t}. Tap ↻ to update.", noState: "Tap ↻ to see your balance.", refresh: "Update",
   bonus: "bonus", paid: "bought", needSub: "Free and bonus videos need a subscription to {ch}.",
   packs: "Video packs", each: "{n} Stars each", pay: "Pay {n} Stars", payOk: "Payment done. The bot confirms in the chat.", payBad: "The payment didn't go through. Try again.",
   invH: "Invite a friend, you both get {n} videos", invP: "Your friend right away, you after their first finished video.", share: "Share the link",
@@ -442,7 +497,7 @@ const LANGS = ["uz", "ru", "kk", "en"], UI = { uz: "O'zbek", ru: "Русский
 const FAMILY = { "Montserrat Black": "cMontBlack", "Montserrat ExtraBold": "cMontX", "Montserrat Bold": "cMont", "Manrope ExtraBold": "cManrope", "Inter Display": "cInter", "Editor Serif": "cSerif", Onest: "cOnest", Oswald: "cOswald" };
 const S = JSON.parse($("style-data").textContent); // from styles.py
 
-const I = { home: "M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z", style: "M4 7V5h16v2M12 5v14M9 19h6", set: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5", script: "M5 19h4L19.500 8.500a2.100 2.100 0 0 0-3-3L6 16zM13 20h7", bal: "M4 8a2 2 0 0 1 2-2h12v4M4 8v9a2 2 0 0 0 2 2h14V10H6a2 2 0 0 1-2-2M16 14.500h.01", up: "M12 19V5M6 11l6-6 6 6", tp: "M5 5h14M5 10h14M8 15h8M10 20h4", gift: "M4 12h16v8H4zM3 8h18v4H3zM12 8v12M12 8C9 8 7 6.800 7 5.200 7 3 11 3 12 8c1-5 5-5 5-2.800C17 6.800 15 8 12 8", go: "M9 6l6 6-6 6", ok: "M5 13l4.500 4.500L19 7", x: "M6 6l12 12M18 6 6 18", re: "M20 11a8 8 0 1 0-2.300 6.300M20 5v6h-6", un: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" };
+const I = { vids: "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM10 9v6l5-3z", me: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 20.500c.8-3.700 3.800-5.500 7.500-5.500s6.700 1.800 7.500 5.500", pic: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3.500 17l5-5 4 4 3-3 5 5M15.500 9h.010", cam: "M4 7h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM16 11l6-3v8l-6-3", link: "M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1", play: "M9 6v12l9-6z", home: "M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z", style: "M4 7V5h16v2M12 5v14M9 19h6", set: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5", script: "M5 19h4L19.500 8.500a2.100 2.100 0 0 0-3-3L6 16zM13 20h7", bal: "M4 8a2 2 0 0 1 2-2h12v4M4 8v9a2 2 0 0 0 2 2h14V10H6a2 2 0 0 1-2-2M16 14.500h.01", up: "M12 19V5M6 11l6-6 6 6", tp: "M5 5h14M5 10h14M8 15h8M10 20h4", gift: "M4 12h16v8H4zM3 8h18v4H3zM12 8v12M12 8C9 8 7 6.800 7 5.200 7 3 11 3 12 8c1-5 5-5 5-2.800C17 6.800 15 8 12 8", go: "M9 6l6 6-6 6", ok: "M5 13l4.500 4.500L19 7", x: "M6 6l12 12M18 6 6 18", re: "M20 11a8 8 0 1 0-2.300 6.300M20 5v6h-6", un: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" };
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${I[n]}"/></svg>`;
 const STAR = '<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.900 6.600 7.100.700-5.400 4.800 1.600 7L12 17.400 5.800 21l1.600-7L2 9.300l7.100-.700z"/></svg>';
 
@@ -478,12 +533,13 @@ clean(base);
 let baseUi = LANGS.includes(st.l) ? st.l : "uz";
 
 let ui = baseUi, li = LANGS.indexOf(ui), T = L[ui];
+let tune = false, unsaved = false; // the style screen's second half; a choice the bot has not got
 let preset = null, fields = {}, tab = "home", tick = 0, topic = "", busy = false;
 let scriptLang = st.sl || "auto", pack = 0, bought = 0;
 let packs = Array.isArray(st.pk) ? st.pk : [];
 if (packs.length) pack = packs[Math.min(1, packs.length - 1)][0];
 
-const say = (key, v) => T[key].replace(/\{(\w+)\}/g, (_, k) => v[k]).replace(/^1 videos$/, "1 video");
+const say = (key, v) => T[key].replace(/\{(\w+)\}/g, (_, k) => v[k]).replace(/^1 videos/, "1 video");
 const name = k => Array.isArray(P[k][0]) ? P[k][0][li] : P[k][0];
 const about = k => P[k][li + 1][0];
 const sample = k => P[k][li + 1].length > 1 ? P[k][li + 1].slice(1) : DAILY[li];
@@ -529,7 +585,7 @@ function pick(k) {
   const keep = {};
   for (const f of Object.keys(fields)) if (KEEPS.includes(f) || (f === "highlight" && S.classic.includes(k))) keep[f] = fields[f];
   fields = keep;
-  draw();
+  draw(); soon();
 }
 
 // --- Talking to the bot -------------------------------------------------------------------
@@ -595,7 +651,7 @@ function sync() {
     try { adopt(await hello()); live = true; } catch (e) { live = false; }
     down = !live; syncing = null;
     if (live) report();
-    draw(); again();
+    draw(); again(); soon(); // a choice made before the bot was found is saved now
     if (live && !busy && writing()) recover();
   })();
   return syncing;
@@ -609,47 +665,157 @@ function offline() {
 let missed = 0;
 function again() {
   clearTimeout(poll);
-  if (!live || document.hidden || !jobs.some(j => j.st === "wait" || j.st === "run")) return;
+  if (!live || document.hidden || !jobs.some(j => j.st === "wait" || j.st === "run" || j.st === "get")) return;
   poll = setTimeout(async () => {
-    const done = () => jobs.filter(j => j.st === "done").length, before = done();
+    const done = () => jobs.filter(j => j.st === "done" || j.st === "got").length, before = done();
     try { jobs = (await api("GET", "/app/jobs")).jobs || []; missed = 0; } catch (e) { missed++; }
     if (done() > before) { haptic("success"); sync(); }
     drawJobs(); again();
   }, missed ? 10000 : 3000);
 }
-let allJobs = false;
-const jobTitle = j => ({ wait: say("jWait", { n: j.n }), run: `${String(j.w || "").replace(/^[^\p{L}]+/u, "")} ${Number(j.p) || 0}%`, done: T.jDone, fail: T.jFail, need: T.jNeed })[j.st] || "";
-function drawJobs() {
-  $("vids").hidden = !jobs.length;
-  // Something is going on or waits for a tap: it comes first, and stays there while the page is open.
-  if (jobs.some(j => j.st !== "done" && j.st !== "fail")) $("v-home").querySelector(".mon").before($("vids"));
-  // Only a percent moved: the row stays, so its bar glides and a finger on it isn't lost.
-  // The newest two are enough beside the other tiles; the button opens the rest.
-  const list = allJobs ? jobs : jobs.slice(0, 2);
-  $("more").hidden = jobs.length <= list.length; $("more").textContent = say("allV", { n: jobs.length });
-  const shape = ui + list.map(j => [j.id, j.st, j.v]).join();
-  if (shape === drawJobs.shape) return list.forEach((j, i) => {
-    const row = $("jobs").children[i], bar = row.querySelector("i");
-    row.querySelector("b").textContent = jobTitle(j);
-    if (bar) bar.style.width = (Number(j.p) || 0) + "%";
+const jobTitle = j => ({ wait: say("jWait", { n: j.n }), run: `${String(j.w || "").replace(/^[^\p{L}]+/u, "")} ${Number(j.p) || 0}%`, done: T.jDone, fail: T.jFail, need: T.jNeed,
+  get: String(j.w || "") + (Number(j.p) ? ` ${Number(j.p)}%` : ""), got: T.gotV, bad: T.badL })[j.st] || "";
+const moving = j => j.st === "run" || j.st === "get", over = j => ["done", "fail", "got", "bad"].includes(j.st);
+const jobRow = (j, i) => {
+  const d = new Date(j.t * 1000), two = x => String(x).padStart(2, "0"), at = two(d.getHours()) + ":" + two(d.getMinutes());
+  return `<button class="job ${j.st === "done" || j.st === "got" ? "done" : j.st === "fail" || j.st === "bad" ? "bad" : ""}" data-j="${i}"><span class="l"><span class="g"><b>${esc(jobTitle(j))}</b><small>${esc([at, j.d === undefined ? "" : say("videoOf", { n: j.d }), j.s].filter(Boolean).join(" · "))}</small></span>${moving(j) ? "" : ic("go")}</span>${moving(j) ? `<span class="bar2" style="display:block"><i style="width:${Number(j.p) || 0}%"></i></span>` : ""}</button>`;
+};
+// Only a percent moved: the row stays, so its bar glides and a finger on it isn't lost.
+function drawRows(box, list, head) {
+  const shape = ui + list.map(i => [jobs[i].id, jobs[i].st, jobs[i].v, i]).join();
+  if (box.shape === shape) return list.forEach((i, n) => {
+    const row = box.querySelectorAll(".job")[n], bar = row.querySelector("i");
+    row.querySelector("b").textContent = jobTitle(jobs[i]);
+    if (bar) bar.style.width = (Number(jobs[i].p) || 0) + "%";
   });
-  drawJobs.shape = shape;
-  $("jobs").innerHTML = list.map((j, i) => {
-    const d = new Date(j.t * 1000), two = x => String(x).padStart(2, "0"), at = two(d.getHours()) + ":" + two(d.getMinutes());
-    return `<button class="job ${j.st === "done" ? "done" : ""}" data-j="${i}"><span class="l"><span class="g"><b>${esc(jobTitle(j))}</b><small>${esc(at + " · " + say("videoOf", { n: j.d }) + (j.s ? " · " + j.s : ""))}</small></span>${j.st !== "run" ? ic("go") : ""}</span>${j.st === "run" ? `<span class="bar2" style="display:block"><i style="width:${Number(j.p) || 0}%"></i></span>` : ""}</button>`;
-  }).join("");
+  box.shape = shape;
+  box.innerHTML = list.length ? (head || "") + list.map(i => jobRow(jobs[i], i)).join("") : "";
 }
+function drawJobs() {
+  const all = jobs.map((_, i) => i), now = all.filter(i => !over(jobs[i])), past = all.filter(i => over(jobs[i]));
+  drawRows($("jobs"), all);
+  // On the home screen: what is going on comes first, the newest finished ones below the ways to start.
+  drawRows($("nowJ"), now.slice(0, 2));
+  drawRows($("lastJ"), past.slice(0, 2), `<div class="secl"><h2>${esc(T.lastV)}</h2><button data-go="vids">${esc(T.allV)}</button></div>`);
+  $("noVids").hidden = jobs.length > 0 || kept() > 0; $("noVidsT").textContent = T.noVids;
+  $("how").hidden = jobs.length > 0 || kept() > 0;
+  dot();
+}
+function dot() { const b = $("nav").querySelector("[data-go=vids]"), on = kept() > 0 || jobs.some(j => !over(j)); if (b && !!b.querySelector("b") !== on) on ? b.insertAdjacentHTML("beforeend", "<b></b>") : b.querySelector("b").remove(); }
 function openJob(i) {
   const j = jobs[i];
-  if (!j || j.st === "run") return;
+  if (!j || moving(j)) return;
   const b = balance(), empty = b.known && !b.unlimited && b.free + b.bonus + b.paid <= 0;
-  const url = j.v && j.st === "done" ? link.u + "/app/video/" + j.v : "";
+  const url = j.v && (j.st === "done" || j.st === "got") ? link.u + "/app/video/" + j.v : "";
   const head = t => `<div class="sh"><h2>${esc(t)}</h2><button class="x" data-x aria-label="${esc(T.close)}">${ic("x")}</button></div>`;
-  if (j.st === "fail") return sheet(head(T.jFail) + `<p class="bub">${esc(j.y || T.failQ)}</p><button class="cta" data-do="packed">${esc(T.send)}</button>`);
+  const player = `<video src="${esc(url)}" controls playsinline preload="metadata"></video>`;
+  if (j.st === "bad") return sheet(head(T.badL) + `<p class="bub">${esc(j.y || "")}</p><button class="cta" data-do="linkS">${esc(T.otherL)}</button>`);
+  if (j.st === "got") return sheet(head(T.gotV) + player + (j.x === 1 ? `<button class="cta" data-do="linkE" data-v="${esc(j.id)}">${esc(T.editL)}</button>` : j.x === 0 ? `<p class="mute" style="margin:0 0 12px">${esc(T.longL)}</p>` : "") +
+    `<button class="cta${j.x === 1 ? " ghost gapv" : ""}" data-do="save" data-u="${esc(url)}" data-n="video.mp4">${esc(T.saveV)}</button>`);
+  if (j.st === "fail") return sheet(head(T.jFail) + `<p class="bub">${esc(j.y || T.failQ)}</p><button class="cta" data-do="packed">${esc(T.sendT)}</button>`);
   if (j.st === "wait") return sheet(head(say("jWait", { n: j.n })) + `<button class="cta ghost" style="margin-top:16px" data-do="cancel">${esc(T.cancelQ)}</button>`);
   if (j.st === "need") return sheet(head(T.jNeed) + (st.ch && !(D.p > 0) ? `<p class="mute" style="margin:10px 0 0">${esc(say("needSub", { ch: st.ch }))}</p>` : "") + (empty ? `<button class="cta" style="margin-top:16px" data-do="packs">${esc(T.toPacks)}</button>` : "") + `<button class="cta${empty ? " ghost gapv" : ""}" style="${empty ? "" : "margin-top:16px"}" data-do="start" data-v="${esc(j.v)}">${esc(T.startV)}</button>`);
-  sheet(head(T.jDone) + (url ? `<video src="${esc(url)}" controls playsinline preload="metadata"></video><button class="cta" data-do="save" data-u="${esc(url)}" data-n="video-${Number(j.id)}.mp4">${esc(T.saveV)}</button>` : `<p class="mute" style="margin:14px 0">${esc(T.gone)}</p>`) +
-    `<button class="cta ghost gapv" data-do="again" data-id="${Number(j.id)}">${esc(T.againV)}</button>`);
+  sheet(head(T.jDone) + (url ? player + `<button class="cta" data-do="save" data-u="${esc(url)}" data-n="video-${Number(j.id)}.mp4">${esc(T.saveV)}</button>` : `<p class="mute" style="margin:14px 0">${esc(T.gone)}</p>`) +
+    (j.c ? `<button class="cta ghost gapv" data-do="fix" data-id="${Number(j.id)}" data-u="${esc(url)}">${esc(T.fixT)}</button>` : "") +
+    `<button class="cta ghost gapv" data-do="again" data-id="${Number(j.id)}">${esc(say("againV", { s: styleName() }))}</button><button class="cta ghost gapv" data-do="restyle">${esc(T.otherS)}</button>`);
+}
+// A link is pasted here; the download goes on in the list of videos.
+function linkSheet(text, why) {
+  sheet(`<div class="sh"><h2>${esc(T.linkT)}</h2><button class="x" data-x aria-label="${esc(T.close)}">${ic("x")}</button></div><p class="mute" style="margin:10px 0 0">${esc(T.linkP)}</p>` +
+    `<div class="field"><input id="linkI" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2000" placeholder="https://" aria-label="${esc(T.linkT)}"><button data-do="paste" hidden>${esc(T.paste)}</button></div>` +
+    `<p class="err" id="linkW" role="alert" hidden></p><button class="cta" data-do="linkGo">${esc(T.linkGo)}</button>`);
+  $("linkI").value = text || "";
+  $("sin").querySelector("[data-do=paste]").hidden = !(navigator.clipboard && navigator.clipboard.readText);
+  linkWhy(why);
+}
+function linkWhy(why) { const w = $("linkW"); if (w) { w.hidden = !why; w.textContent = why || ""; } }
+async function paste() {
+  try { const text = (await navigator.clipboard.readText()).trim(); if (text && $("linkI")) { $("linkI").value = text; linkWhy(""); } }
+  catch (e) { const i = $("linkI"); if (i) i.focus(); } // Telegram doesn't let the page read it: a long tap pastes
+}
+async function linkGo() {
+  const text = $("linkI").value.trim();
+  if (!text) return $("linkI").focus();
+  if (busy) return;
+  if (!live && !(await ready())) return noBot(null, () => linkSheet(text));
+  if (busy) return;
+  busy = true;
+  const cta = $("sin").querySelector("[data-do=linkGo]"); if (cta) cta.disabled = true;
+  try {
+    const r = await api("POST", "/app/link", { t: text }, 20000);
+    jobs = r.jobs || jobs; drawJobs(); again();
+    haptic(r.ok ? "success" : "error");
+    if (r.ok) { shut(); toast(T.linkOk); scrollTo(0, 0); } else linkWhy(r.text);
+  } catch (e) { linkWhy(T.offline); } finally { busy = false; if (cta) cta.disabled = false; }
+}
+
+// The words on a finished video, corrected line by line. What was typed stays on the phone until
+// the bot has it, so closing the app loses nothing.
+let subs = null;
+const fixes = v => { try { return v === undefined ? JSON.parse(localStorage.getItem("app.subs")) || {} : v ? localStorage.setItem("app.subs", JSON.stringify(v)) : localStorage.removeItem("app.subs"); } catch (e) { return {}; } };
+const flat = text => text.replace(/\s+/g, " ").trim();
+async function openSubs(id, url) {
+  if (busy) return;
+  if (!live && !(await ready())) return noBot(null, () => openSubs(id, url));
+  if (busy) return;
+  busy = true;
+  let d;
+  try { d = await api("POST", "/app/subs", { job: id }); } catch (e) { return toast(T.offline); } finally { busy = false; }
+  if (!Array.isArray(d.lines)) return toast(d.text || T.offline);
+  const kept = fixes(), b = balance();
+  subs = { id, url, w: d.w, lines: d.lines, c: {} };
+  if (kept.id === id) for (const i in kept.c || {}) if (d.lines[i] && kept.c[i] !== d.lines[i][2]) subs.c[i] = String(kept.c[i]);
+  sheet(`<div class="sh"><h2>${esc(T.fixT)}</h2><button class="x" data-x aria-label="${esc(T.close)}">${ic("x")}</button></div>` +
+    (url ? `<div class="fixv"><video src="${esc(url)}" playsinline controls preload="metadata"></video></div>` : "") +
+    `<p class="mute" style="margin:8px 0 6px">${esc(T.fixP)}</p><div id="lines">` +
+    d.lines.map((l, i) => `<div class="ln${i in subs.c ? " ch" : ""}">${url ? `<button data-do="hear" data-i="${i}" aria-label="${esc(mmss(l[0]))}">${ic("play")}${mmss(l[0])}</button>` : ""}<textarea rows="1" data-ln="${i}" maxlength="${Number(d.c) || 240}" autocapitalize="off" aria-label="${esc(mmss(l[0]))}"></textarea></div>`).join("") +
+    `</div><div class="fixb"><p class="err" id="fixW" role="alert" hidden></p><button class="cta" data-do="subfix"></button>${b.unlimited ? "" : `<small class="mute">${esc(T.fixCost)}</small>`}</div>`);
+  document.querySelectorAll("#lines textarea").forEach(a => { a.value = a.dataset.ln in subs.c ? subs.c[a.dataset.ln] : d.lines[a.dataset.ln][2]; grow(a); });
+  fixCount();
+}
+const grow = a => { a.style.height = "auto"; a.style.height = a.scrollHeight + "px"; };
+function fixCount() {
+  const n = Object.keys(subs.c).length, cta = $("sin").querySelector("[data-do=subfix]");
+  if (cta) { cta.disabled = !n; cta.textContent = n ? say("fixGo", { n }) : T.fixNone; }
+}
+function fixWhy(why, i) {
+  const w = $("fixW"); if (!w) return;
+  w.hidden = !why; w.textContent = why || "";
+  document.querySelectorAll("#lines .ln").forEach((row, k) => row.classList.toggle("no", !!why && k === i));
+  if (why && i !== undefined) document.querySelectorAll("#lines .ln")[i].scrollIntoView({ block: "center" });
+}
+function typed(a) {
+  const i = Number(a.dataset.ln), text = flat(a.value);
+  if (text && text !== subs.lines[i][2]) subs.c[i] = text; else delete subs.c[i];
+  a.parentNode.classList.toggle("ch", i in subs.c);
+  grow(a); fixCount(); fixWhy("");
+  fixes(Object.keys(subs.c).length ? { id: subs.id, c: subs.c } : null);
+}
+// Plays only that line.
+let hearing = 0;
+function hear(i) {
+  const v = $("sin").querySelector(".fixv video"), l = subs.lines[i];
+  if (!v) return;
+  const mine = ++hearing, row = $("lines").children[i].querySelector("button");
+  const end = () => { v.removeEventListener("timeupdate", at); row.classList.remove("on"); };
+  const at = () => { if (mine !== hearing || !v.isConnected) return end(); if (v.currentTime >= l[1] + .15) { v.pause(); end(); } };
+  v.currentTime = Math.max(0, l[0] - .1); row.classList.add("on"); v.addEventListener("timeupdate", at);
+  Promise.resolve(v.play()).catch(end);
+}
+async function subfix() {
+  if (busy || !subs) return;
+  const long = Object.keys(subs.c).find(i => subs.c[i].split(" ").length > subs.w);
+  if (long !== undefined) { haptic("error"); return fixWhy(say("fixLong", { w: subs.w }), Number(long)); }
+  busy = true;
+  const cta = $("sin").querySelector("[data-do=subfix]"); if (cta) cta.disabled = true;
+  try {
+    const r = await api("POST", "/app/subfix", { job: subs.id, c: subs.c }, 30000);
+    jobs = r.jobs || jobs; drawJobs();
+    haptic(r.ok ? "success" : "error"); busy = false;
+    if (r.ok) { fixes(null); subs = null; shut(); toast(T.againOk); scrollTo(0, 0); await sync(); }
+    else if (r.bad !== undefined) fixWhy(r.text, Number(r.bad));
+    else { await sync(); refused(r.text, { do: "subfix" }); }
+  } catch (e) { if ($("fixW")) fixWhy(T.offline); else toast(T.offline); } finally { busy = false; if (cta) cta.disabled = false; }
 }
 // Why the bot didn't start it, and what can be done about it, both here.
 function refused(why, d) {
@@ -667,26 +833,41 @@ async function act(d) {
   if (d.do === "retry") { await sync(); if (!live) return toast(T.noLink); shut(); return pressed.again && pressed.again(); }
   if (d.do === "rewrite") { shut(); return write(lastAsk); }
   if (d.do === "friend") return toFriend();
+  if (d.do === "linkS") return linkSheet();
+  if (d.do === "paste") return paste();
+  if (d.do === "linkGo") return linkGo();
+  if (d.do === "fix") return openSubs(Number(d.id), d.u);
+  if (d.do === "hear") return hear(Number(d.i));
+  if (d.do === "subfix") return subfix();
   if (d.do === "copyL") return copyText(inviteLink());
   if (busy) return;
   busy = true;
   try {
-    const r = d.do === "cancel" ? await api("POST", "/app/cancel", {}) : d.do === "start" ? await api("POST", "/app/start", { v: d.v }, 30000) : await api("POST", "/app/again", { job: Number(d.id) }, 30000);
+    const r = d.do === "cancel" ? await api("POST", "/app/cancel", {}) : d.do === "start" ? await api("POST", "/app/start", { v: d.v }, 30000) : d.do === "linkE" ? await api("POST", "/app/linkedit", { v: d.v }, 30000) : await api("POST", "/app/again", { job: Number(d.id) }, 30000);
     jobs = r.jobs || jobs; shut(); drawJobs();
     if (d.do !== "cancel" && r.ok) toast(T.againOk);
     haptic(r.ok ? "success" : "error"); busy = false; await sync();
     if (d.do !== "cancel" && !r.ok) refused(r.text, d);
   } catch (e) { toast(T.offline); } finally { busy = false; }
 }
-async function saveAll() {
-  if (busy) return;
-  if (!live && !(await ready())) return noBot(changes(), saveAll);
-  if (busy || !dirty()) return;
-  busy = true;
-  try {
-    const d = await api("POST", "/app/set", changes());
-    preset = null; fields = {}; ui = LANGS.includes(d.l) ? d.l : ui; baseUi = ui; adopt(d); draw(); haptic("success"); toast(T.saved2);
-  } catch (e) { live = false; noBot(changes(), saveAll); } finally { busy = false; }
+// While the bot answers, a choice is saved by itself a moment after the tap; without it the
+// "Save" bar stays, and that press goes through the chat.
+let saveT = 0, saving = null;
+function soon() { clearTimeout(saveT); if (live && dirty()) saveT = setTimeout(saveAll, 700); }
+function saveAll() {
+  clearTimeout(saveT);
+  return saving = (saving || Promise.resolve()).then(async () => {
+    if (!dirty()) return;
+    if (!live && !(await ready())) return noBot(changes(), saveAll);
+    const p = preset, f = fields, u = ui;
+    try {
+      const d = await api("POST", "/app/set", changes());
+      // Something else was tapped meanwhile: that stays, and is saved next.
+      if (p === preset && f === fields && u === ui) { preset = null; fields = {}; }
+      const was = ui; adopt(d); if (was !== u) ui = was;
+      unsaved = false; draw(); toast(T.saved2); soon();
+    } catch (e) { live = false; unsaved = true; draw(); noBot(changes(), saveAll); }
+  });
 }
 // The bot writes on while the phone sleeps or Telegram is closed: "app.writing" remembers to ask.
 const mark = v => { try { v ? localStorage.setItem("app.writing", v) : localStorage.removeItem("app.writing"); } catch (e) { /* private mode */ } };
@@ -770,6 +951,7 @@ function throughChat() {
 }
 const haptic = kind => { try { kind === "pick" ? tg.HapticFeedback.selectionChanged() : tg.HapticFeedback.notificationOccurred(kind); } catch (e) { /* old Telegram */ } };
 
+const styleName = () => { const k = matching(now()); return k === "auto" ? T.autoName : k ? name(k) : T.own; };
 // --- Drawing ------------------------------------------------------------------------------
 function cap(o, words, accent, scale, t) {
   const [font, px, mode, upper, white] = S.looks[o.captions] || S.looks.viral;
@@ -785,9 +967,9 @@ function cap(o, words, accent, scale, t) {
 }
 function captions() {
   const o = now(), k = matching(o), [w, a] = sample(k && k !== "auto" ? k : "premium");
-  if (tab === "home") $("hCap").innerHTML = cap(o, w, a, 1.12, tick);
-  if (tab === "set") $("sCap").innerHTML = cap(o, w, a, .92, tick);
-  if (tab === "style") document.querySelectorAll("[data-face]").forEach(e => {
+  if (tab === "home") $("hCap").innerHTML = cap(o, w, a, 1.3, tick);
+  if (tab === "style" && tune) $("sCap").innerHTML = cap(o, w, a, .92, tick);
+  if (tab === "style" && !tune) document.querySelectorAll("[data-face]").forEach(e => {
     const s = sample(e.dataset.face);
     e.innerHTML = cap(applyChanges(o, e.dataset.face, {}), s[0], s[1], e.dataset.face === "talking_head" ? 1.7 : 1.38, tick);
   });
@@ -807,6 +989,7 @@ function timeline(el, note, cut) {
   const n = PAUSES.filter(p => p > limit).length;
   note.innerHTML = n ? `<span>${esc(say("cutN", { n }))}</span><span>${mmss(all)} → <b>${mmss(sum(SPEECH) + sum(kept))}</b></span>` : `<span>${esc(T.cutNo)}</span><b>${mmss(all)}</b>`;
 }
+let grp = "";
 function settingsHtml() {
   const o = now();
   const btn = (f, v, text, style) => `<button data-f="${f}" data-v="${v}" aria-pressed="${o[f] === v}" class="${o[f] === v ? "on" : ""}"${style ? ` style="${style}"` : ""}>${text}</button>`;
@@ -815,16 +998,21 @@ function settingsHtml() {
   const box = (title, body, side) => `<div class="box"><h3>${esc(title)}${side ? ` <span>${esc(side)}</span>` : ""}</h3>${body}</div>`;
   const text = o.captions !== "none", mode = (S.looks[o.captions] || [])[2], accent = !["plain", "none"].includes(mode);
   const toggles = Object.keys(TOGGLE).filter(k => k !== "hook" || st.ai);
+  const tog = keys => `<div class="box" style="padding-block:6px">${keys.filter(k => toggles.includes(k)).map(k => `<button class="tg" role="switch" aria-checked="${!!o[k]}" data-t="${k}"><span class="g"><strong>${esc(TOGGLE[k][li][0])}</strong><small>${esc(TOGGLE[k][li][1])}</small></span><u></u></button>`).join("")}</div>`;
+  const onN = keys => say("onN", { n: keys.filter(k => toggles.includes(k) && o[k]).length });
+  // Four groups instead of one long list; the line under a name says what is chosen in it.
+  const group = (id, title, sum, body) => `<div class="grp${grp === id ? " on" : ""}"><button data-grp="${id}" aria-expanded="${grp === id}"><span class="g"><strong>${esc(title)}</strong><small>${esc(sum.filter(Boolean).map((x, i) => i ? x.charAt(0).toLowerCase() + x.slice(1) : x).join(", "))}</small></span>${ic("go")}</button>${grp === id ? body : ""}</div>`;
   $("set").innerHTML =
-    (text && accent ? box(T.color, `<div class="sw">${Object.keys(N.highlight).map(v => `<button data-f="highlight" data-v="${v}" aria-label="${esc(label("highlight", v))}" aria-pressed="${o.highlight === v}" class="${o.highlight === v ? "on" : ""}"><i style="--c:${S.colors[v]}"></i></button>`).join("")}</div>`, label("highlight", o.highlight)) : "") +
-    (text ? box(T.pos, seg("position")) + box(T.size, seg("size")) + box(T.font, chips("font", v => v === "auto" ? "" : `font-family:${FAMILY[S.fonts[v]]}`)) + box(T.motion, chips("motion")) : "") +
-    box(T.cut, seg("cut") + `<p class="note">${esc(HINT.cut[o.cut][li])}</p><div style="margin-top:12px"><div class="track" id="sTl"></div><div class="tlt" id="sTt"></div></div>`) +
-    box(T.format, `<div class="fmt">${Object.keys(N.aspect).map(v => btn("aspect", v, `<i style="--a:${v.replace(":", "/")}"></i><span>${v}<small>${esc(label("aspect", v))}</small></span>`)).join("")}</div>`) +
-    box(T.audio, seg("audio_mode") + `<p class="note">${esc(HINT.audio_mode[o.audio_mode][li])}</p>`) +
-    box(T.vlang, chips("language")) +
-    `<div class="box" style="padding-block:6px">${toggles.map(k => `<button class="tg" role="switch" aria-checked="${!!o[k]}" data-t="${k}"><span class="g"><strong>${esc(TOGGLE[k][li][0])}</strong><small>${esc(TOGGLE[k][li][1])}</small></span><u></u></button>`).join("")}</div>` +
-    box(T.ui, `<div class="chips">${LANGS.map(c => `<button data-ui="${c}" aria-pressed="${ui === c}" class="${ui === c ? "on" : ""}">${UI[c]}</button>`).join("")}</div>`);
-  timeline($("sTl"), $("sTt"), o.cut);
+    group("look", T.look, text ? [accent && label("highlight", o.highlight), label("position", o.position), label("size", o.size)] : [T.noCap],
+      (text && accent ? box(T.color, `<div class="sw">${Object.keys(N.highlight).map(v => `<button data-f="highlight" data-v="${v}" aria-label="${esc(label("highlight", v))}" aria-pressed="${o.highlight === v}" class="${o.highlight === v ? "on" : ""}"><i style="--c:${S.colors[v]}"></i></button>`).join("")}</div>`, label("highlight", o.highlight)) : "") +
+      (text ? box(T.pos, seg("position")) + box(T.size, seg("size")) + box(T.font, chips("font", v => v === "auto" ? "" : `font-family:${FAMILY[S.fonts[v]]}`)) + box(T.motion, chips("motion")) : "")) +
+    group("cut", T.gCut, [T.cut + ": " + label("cut", o.cut).toLowerCase(), onN(["smart_cut", "fillers"])],
+      box(T.cut, seg("cut") + `<p class="note">${esc(HINT.cut[o.cut][li])}</p><div style="margin-top:12px"><div class="track" id="sTl"></div><div class="tlt" id="sTt"></div></div>`) + tog(["smart_cut", "fillers"])) +
+    group("vid", T.gVid, [o.aspect, label("audio_mode", o.audio_mode), T.vlang + ": " + label("language", o.language)],
+      box(T.format, `<div class="fmt">${Object.keys(N.aspect).map(v => btn("aspect", v, `<i style="--a:${v.replace(":", "/")}"></i><span>${v}<small>${esc(label("aspect", v))}</small></span>`)).join("")}</div>`) +
+      box(T.audio, seg("audio_mode") + `<p class="note">${esc(HINT.audio_mode[o.audio_mode][li])}</p>`) + box(T.vlang, chips("language")) + tog(["zoom", "color"])) +
+    group("text", T.gText, [onN(["hook", "srt"])], tog(["hook", "srt"]));
+  if (grp === "cut") timeline($("sTl"), $("sTt"), o.cut);
 }
 function balance() {
   const t = Date.now() / 1000, known = !!D, age = known ? t - D.t : Infinity, z = (D && D.z || 0) * 3600;
@@ -842,22 +1030,28 @@ function draw() {
   const o = now(), k = matching(o), b = balance(), show = v => v === null ? "–" : String(v);
   document.querySelectorAll("[data-s]").forEach(e => { e.textContent = T[e.dataset.s]; });
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + tab));
-  $("nav").innerHTML = ["home", "style", st.sc ? "script" : "", "set", "bal"].filter(Boolean).map(n => `<button data-go="${n}" class="${tab === n ? "on" : ""}"${tab === n ? ' aria-current="page"' : ""}>${ic(n)}${esc(T[n])}</button>`).join("");
-  document.body.classList.toggle("dirty", dirty());
+  const at = tab === "script" ? "home" : tab;
+  $("nav").innerHTML = [["home", "home"], ["vids", "vids"], ["style", "style"], ["bal", "me"]].map(([n, i]) => `<button data-go="${n}" class="${at === n ? "on" : ""}"${at === n ? ' aria-current="page"' : ""}>${ic(i)}${esc(T[n])}</button>`).join("");
+  document.body.classList.toggle("dirty", dirty() && !(live && !unsaved));
 
-  const title = k === "auto" ? T.autoName : k ? name(k) : T.own;
-  $("hName").innerHTML = esc(title) + (b.known && !b.fresh && !dirty() ? `<small>${esc(say("stateAt", { t: b.when }))}</small>` : "");
-  timeline($("hTl"), $("hTt"), o.cut);
-  $("pill").textContent = b.unlimited ? T.endless : b.fresh ? say("videos", { n: b.free + b.bonus + b.paid }) : T.bal;
-  $("send").innerHTML = ic("up") + esc(T.send);
-  $("tScr").innerHTML = ic("script") + `<span><strong>${esc(T.scTile)}</strong><small>${esc(T.scTileSub)}</small></span>`;
-  $("tTp").innerHTML = ic("tp") + `<span><strong>${esc(T.tpTile)}</strong><small>${esc(T.tpTileSub)}</small></span>`;
-  $("tScr").hidden = !st.sc; $("tTp").hidden = $("ownTp").hidden = !st.tp;
-  $("tiles").hidden = !st.sc && !st.tp;
-  $("tiles").style.gridTemplateColumns = st.sc && st.tp ? "" : "minmax(0,1fr)";
-  $("tSaved").hidden = !kept();
-  $("tSaved").innerHTML = ic("up") + `<span class="g"><strong>${esc(say("savedV", { n: kept() }))}</strong><br><small class="mute">${esc(T["w_" + keptWhy()] || T.savedSub)}</small></span>` + ic("go");
+  $("hName").textContent = styleName();
+  $("pill").textContent = b.unlimited ? T.endless : b.fresh ? say("creds", { n: b.free + b.bonus + b.paid }) : T.bal;
+  $("send").innerHTML = `<span class="ico">${ic("pic")}</span><span class="g"><strong>${esc(T.sendT)}</strong><small>${esc(T.sendS)}</small></span>`;
+  $("noVidsB").textContent = T.sendT;
+  $("tTp").innerHTML = ic("cam") + `<span><strong>${esc(T.tpTile)}</strong><small>${esc(T.tpTileSub)}</small></span>`;
+  $("tLink").innerHTML = ic("link") + `<span><strong>${esc(T.linkTile)}</strong><small>${esc(T.linkTileSub)}</small></span>`;
+  $("tTp").hidden = $("ownTp").hidden = !st.tp; $("tLink").hidden = !st.dl;
+  $("tiles").hidden = !st.tp && !st.dl;
+  $("tiles").style.gridTemplateColumns = st.tp && st.dl ? "" : "minmax(0,1fr)";
+  document.querySelectorAll(".unsent").forEach(e => { e.innerHTML = kept() ? `<button class="row" data-do="saved">${ic("up")}<span class="g"><strong>${esc(say("savedV", { n: kept() }))}</strong><small class="mute">${esc(T["w_" + keptWhy()] || T.savedSub)}</small></span>${ic("go")}</button>` : ""; });
+  $("how").innerHTML = `<h3>${esc(T.howT)}</h3><ol>${[T.how1, T.how2, T.how3].map((x, i) => `<li><b>${i + 1}</b><span>${esc(x)}</span></li>`).join("")}</ol>`;
+  $("tScr").hidden = !st.sc;
+  $("tScr").innerHTML = ic("script") + `<span class="g"><strong>${esc(T.scTile)}</strong><small class="mute">${esc(T.scTileSub)}</small></span>` + ic("go");
+  $("tInv").className = "row" + (st.sc ? " gapv" : "");
   $("tInv").innerHTML = ic("gift") + `<span class="g"><strong>${esc(st.rb ? say("invTile", { n: st.rb }) : T.invPlain)}</strong></span>` + ic("go");
+  $("v-style").classList.toggle("on1", !tune); $("v-style").classList.toggle("on2", tune);
+  $("subs").innerHTML = [[0, T.sPick], [1, T.sTune]].map(([v, x]) => `<button data-sub="${v}" aria-pressed="${tune === !!v}" class="${tune === !!v ? "on" : ""}">${esc(x)}</button>`).join("");
+  $("uis").innerHTML = LANGS.map(c => `<button data-ui="${c}" aria-pressed="${ui === c}" class="${ui === c ? "on" : ""}">${UI[c]}</button>`).join("");
 
   $("auto").innerHTML = ic("style") + `<span class="g"><strong style="font-size:18px;font-weight:650">${esc(T.auto)}</strong><small>${esc(T.autoSub)}</small></span>`;
   $("auto").classList.toggle("on", k === "auto"); $("auto").setAttribute("aria-pressed", k === "auto");
@@ -873,9 +1067,10 @@ function draw() {
   $("scLimit").textContent = b.unlimited ? "" : say("scLimit", { n: st.sc || 0 });
   $("ownTp").innerHTML = ic("tp") + `<span class="g"><strong>${esc(T.ownTp)}</strong><br><small class="mute">${esc(T.ownTpSub)}</small></span>` + ic("go");
 
-  $("free").textContent = b.unlimited ? "∞" : show(b.free);
+  $("free").textContent = b.unlimited ? "∞" : b.known ? show(b.free + b.bonus + b.paid) : "–";
+  $("today").textContent = b.unlimited ? "∞" : show(b.free);
   $("bonus").textContent = show(b.bonus); $("paid").textContent = show(b.paid);
-  for (const i of ["free", "bonus", "paid"]) $(i).classList.toggle("old", !b.fresh);
+  for (const i of ["free", "today", "bonus", "paid"]) $(i).classList.toggle("old", !b.fresh);
   $("fresh").textContent = !b.known ? (link && !down ? "" : T.noState) : b.fresh ? T.freshNow : say("freshOld", { t: b.when });
   $("ref").innerHTML = ic("re"); $("ref").setAttribute("aria-label", T.refresh);
   $("sub").textContent = st.ch ? say("needSub", { ch: st.ch }) : "";
@@ -885,7 +1080,7 @@ function draw() {
   const chosen = packs.find(p => p[0] === pack);
   if (chosen) $("buy").textContent = say("pay", { n: chosen[1] });
   $("inv").hidden = !st.rb; $("invH").textContent = say("invH", { n: st.rb });
-  if (tab === "set") settingsHtml();
+  if (tab === "style" && tune) settingsHtml();
   captions();
   chrome();
 }
@@ -898,7 +1093,7 @@ function chrome() {
     dirty() ? tg.enableClosingConfirmation() : tg.disableClosingConfirmation();
   } catch (e) { /* old Telegram */ }
 }
-function go(t) { tab = t; draw(); scrollTo(0, 0); }
+function go(t) { if (t === "set") { t = "style"; tune = true; } tab = t; draw(); scrollTo(0, 0); }
 // An error that stopped the page before it was drawn is the only one shown, for a screenshot.
 let drawn = false;
 window.addEventListener("error", e => { if (!drawn && e.lineno && e.message) toast("⚠️ " + e.message + " (" + e.lineno + ")"); });
@@ -946,6 +1141,12 @@ function toFriend() {
 const keptWhy = () => { try { return localStorage.getItem("tp.why") || ""; } catch (e) { return ""; } };
 const kept = () => { try { return Math.max(0, parseInt(localStorage.getItem("tp.saved"), 10) || 0); } catch (e) { return 0; } };
 const b64 = x => { let bin = ""; new TextEncoder().encode(JSON.stringify(x)).forEach(c => { bin += String.fromCharCode(c); }); return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+// Unsaved changes go to the bot first, so the video gets them. Then the gallery, or the chat.
+async function sendVideo() {
+  if (dirty()) { await saveAll(); if (dirty()) return; }
+  if (!live) await ready();
+  link && !down ? prompter("pick") : noBot(null, () => prompter("pick"));
+}
 function prompter(extra, script) {
   if (!inTelegram && !opened) return toast(T.onlyTg);
   const hooks = script ? { h: [script.hooks[script.h], ...script.hooks.filter((_, i) => i !== script.h)] } : {};
@@ -964,6 +1165,9 @@ document.addEventListener("click", e => {
   if ("x" in d) return shut();
   if (d.do === "join") return openChannel(); // the sheet stays: the person comes back to it
   if (d.do === "packed") { shut(); return prompter("pick"); }
+  if (d.do === "send") return void sendVideo();
+  if (d.do === "saved") return prompter("saved");
+  if (d.do === "restyle") { shut(); tune = false; return go("style"); }
   if ("do" in d) return void act({ ...d });
   if (d.j) return openJob(Number(d.j));
   if (d.hk) { haptic("pick"); result.h = Number(d.hk); keepResult(); return drawResult(); }
@@ -973,34 +1177,35 @@ document.addEventListener("click", e => {
   if (d.demo) return demo(d.demo);
   if (d.take) { haptic("pick"); shut(); return pick(d.take); }
   if (d.p) { haptic("pick"); return pick(d.p); }
-  if (d.f) { haptic("pick"); fields = { ...fields, [d.f]: d.v }; draw(); return keepFocus(`[data-f="${d.f}"][data-v="${d.v}"]`); }
-  if (d.t) { haptic("pick"); fields = { ...fields, [d.t]: !now()[d.t] }; draw(); return keepFocus(`[data-t="${d.t}"]`); }
-  if (d.ui) { ui = d.ui; draw(); return keepFocus(`[data-ui="${d.ui}"]`); }
+  if (d.f) { haptic("pick"); fields = { ...fields, [d.f]: d.v }; draw(); soon(); return keepFocus(`[data-f="${d.f}"][data-v="${d.v}"]`); }
+  if (d.t) { haptic("pick"); fields = { ...fields, [d.t]: !now()[d.t] }; draw(); soon(); return keepFocus(`[data-t="${d.t}"]`); }
+  if (d.ui) { ui = d.ui; draw(); soon(); return; }
+  if (d.sub) { haptic("pick"); tune = d.sub === "1"; draw(); return scrollTo(0, 0); }
+  if (d.grp) { grp = grp === d.grp ? "" : d.grp; settingsHtml(); keepFocus(`[data-grp="${d.grp}"]`); return $("set").querySelector(`[data-grp="${d.grp}"]`).parentNode.scrollIntoView({ block: "nearest" }); }
   if (d.pk) { haptic("pick"); pack = Number(d.pk); return draw(); }
   if (d.sl) { scriptLang = d.sl; return draw(); }
   if (d.h) { $("topic").value = topic = d.h; draft(topic); return draw(); }
   switch (b.id) {
     case "undo": preset = null; fields = {}; ui = baseUi; return draw();
     case "saveB": return void saveAll();
-    case "more": allJobs = true; return drawJobs();
     case "retry": return void sync();
     case "film": return prompter("", result);
     case "newT": result = null; keepResult(); draw(); return scrollTo(0, 0);
-    // Unsaved changes go to the bot first, so the video gets them. Then the gallery, or the chat.
-    case "send": return void (async () => {
-      if (dirty()) { await saveAll(); if (dirty()) return; }
-      if (!live) await ready();
-      link && !down ? prompter("pick") : noBot(null, () => prompter("pick"));
-    })();
     case "write": return void write();
     case "ref": return void sync().then(() => { if (live) toast(T.freshNow); else noBot({ a: "state" }, () => toast(T.freshNow)); });
     case "buy": return buy();
+    case "tLink": return linkSheet();
     case "tInv": case "share": return invite();
     case "tTp": case "ownTp": return prompter();
-    case "tSaved": return prompter("saved");
   }
 });
 $("topic").addEventListener("input", e => { topic = e.target.value; draft(topic); drawWrite(); });
+$("sin").addEventListener("input", e => { if (e.target.dataset.ln && subs) typed(e.target); else if (e.target.id === "linkI") linkWhy(""); });
+$("sin").addEventListener("focusout", e => { const i = e.target.dataset.ln; if (i && subs && !flat(e.target.value)) { e.target.value = subs.lines[i][2]; typed(e.target); } });
+$("sin").addEventListener("focusin", e => { const v = e.target.dataset.ln && subs && $("sin").querySelector(".fixv video"); if (v && v.paused) v.currentTime = subs.lines[e.target.dataset.ln][0] + .05; });
+$("sin").addEventListener("keydown", e => { if (e.key !== "Enter") return; if (e.target.id === "linkI") linkGo(); else if (e.target.dataset.ln) { e.preventDefault(); e.target.blur(); } });
+// The keyboard takes half of the screen: the line being typed stays between the video and the button.
+(window.visualViewport || window).addEventListener("resize", () => { const a = document.activeElement; if (a && a.dataset.ln) a.scrollIntoView({ block: "nearest" }); });
 $("topic").addEventListener("focus", () => document.body.classList.add("typing"));
 $("topic").addEventListener("blur", () => document.body.classList.remove("typing"));
 document.addEventListener("keydown", e => { if (e.key === "Escape") shut(); });
@@ -1011,7 +1216,8 @@ draft();
 $("topic").value = topic;
 // "&go=bal": a button in the chat opened one of the screens.
 const want = (location.hash.match(/[#&]go=(\w+)/) || [])[1];
-if (["style", "script", "set", "bal"].includes(want)) tab = want;
+if (["vids", "style", "script", "bal"].includes(want)) tab = want;
+if (want === "set") { tab = "style"; tune = true; }
 function connect() {
   const t = window.Telegram && window.Telegram.WebApp;
   if (inTelegram || !t || !t.platform || t.platform === "unknown") return;
