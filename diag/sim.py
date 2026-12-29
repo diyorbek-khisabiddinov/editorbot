@@ -44,7 +44,9 @@ async def api(req):
     if m == "getMe":
         r = ME
         if blip[0]: down_until[0], blip[0] = time.time() + blip[0], 0.0
-    elif m == "getChatMember": r = {"status": "creator", "user": ME, "is_anonymous": False}
+    elif m == "getChatMember":
+        await asyncio.sleep(25)  # a slow check after the start
+        r = {"status": "creator", "user": ME, "is_anonymous": False}
     elif m == "setMyCommands":
         if "chat_admin" in str(p.get("scope")): marks[:] = json.loads(p["commands"]); say("  MARK", marks)
     elif m == "getMyCommands": r = marks[:]
@@ -90,10 +92,13 @@ def since(t, *methods): return [c for c in calls if c[0] > t and (not methods or
 
 async def up(sha, t):
     """The bot answers /version with this version."""
-    await until("the bot polls again", lambda: [c for c in since(t, "getMe")] and since(t, "getUpdates"), 100)
-    t2 = time.time(); text("/version")
+    me = (await until("the bot starts again", lambda: since(t, "getMe"), 100))[0][0]
+    t2 = time.time(); text("/version"); text("/start")
     await until(f"/version says {sha[:7]}", lambda: any(sha[:7] in (c[2].get("text") or "") for c in since(t2, "sendMessage")), 60)
-    say(f"=== UP on {sha[:7]}")
+    first = [c for c in since(t2, "sendMessage") if sha[:7] in (c[2].get("text") or "")][0][0]
+    say(f"=== UP on {sha[:7]}, first answer {first - me:.1f} s after getMe")
+    await asyncio.sleep(35); say("--- told in the first 35 s:")
+    for c in since(t, "sendMessage"): print("     *", (c[2].get("text") or "")[:110].replace("\n", " | "))
 
 async def update(sha):
     say(f"=== /update to {sha[:7]}")
