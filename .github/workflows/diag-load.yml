@@ -1,0 +1,21 @@
+name: diag-load
+on:
+  push:
+    branches: [diag-update-restart]
+jobs:
+  load:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: always-on-server}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - shell: bash
+        run: |
+          choco install ffmpeg -y --no-progress >/dev/null; python -m pip install -q -r requirements.txt
+          for i in 1 2 3 4 5 6 7 8; do (timeout 1500 python -c "while True: pass" &) ; done
+          bad=0
+          for i in $(seq 12); do python -m unittest tests.test_server_move tests.test_start tests.test_told tests.test_links tests.test_big_files 2>&1 | grep -E "^(ERROR|FAIL):|^Ran|^OK|^FAILED|^Assert"; [ ${PIPESTATUS[0]} = 0 ] || bad=1; done
+          python -m unittest discover -s tests 2>&1 | grep -E "^(ERROR|FAIL):|^Ran|^OK|^FAILED|^Assert"; [ ${PIPESTATUS[0]} = 0 ] || bad=1
+          exit $bad
