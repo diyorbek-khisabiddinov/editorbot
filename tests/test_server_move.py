@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -192,13 +193,13 @@ class MoveTests(TmpCase):
     def test_server_that_never_comes_back(self) -> None:
         old = self.old()
         first = self.fetch(old.code)
-        with patch.object(server_move, "WAIT_FOR_SERVER", 0.3):
-            with patch.object(first, "_done", side_effect=MoveError("net")), self.assertRaises(MoveError):
-                first.run()
-            for _ in range(500):
-                if old.result is not None:
-                    break
-                threading.Event().wait(0.02)
+        with patch.object(first, "_done", side_effect=MoveError("net")), self.assertRaises(MoveError):
+            first.run()
+        old.handover._clock = lambda: time.monotonic() + server_move.WAIT_FOR_SERVER  # the wait is over
+        for _ in range(500):
+            if old.result is not None:
+                break
+            threading.Event().wait(0.02)
         self.assertIs(old.result, False)
         self.assertIn("davom etadi", old.told[0])
         self.assertEqual(Home(old.folder / "data").why_not(), "")
