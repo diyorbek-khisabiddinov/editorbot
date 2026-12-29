@@ -153,9 +153,9 @@ def reminder_text(lang: str, kind: str, tip: str | None = None) -> str:
     return text
 
 
-def off_keyboard(lang: str) -> InlineKeyboardMarkup:
+def off_keyboard(lang: str, first: InlineKeyboardButton | None = None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text=t(lang, "rm.btn_off"), callback_data=OFF_CALLBACK)]]
+        inline_keyboard=[*([[first]] if first is not None else []), [InlineKeyboardButton(text=t(lang, "rm.btn_off"), callback_data=OFF_CALLBACK)]]
     )
 
 
@@ -243,7 +243,7 @@ async def deliver(db: JobDatabase, user_id: int, send: Send, *, sleep=asyncio.sl
 
 
 async def send_reminders(db: JobDatabase, bot, rs: RetentionSettings, *, now: float | None = None,  # type: ignore[no-untyped-def]
-                         sleep=asyncio.sleep, check_hours: bool = True) -> dict[str, int]:
+                         sleep=asyncio.sleep, check_hours: bool = True, app: Any = None) -> dict[str, int]:
     """One reminder run. Returns counts: sent, blocked, error."""
     now = time.time() if now is None else now
     counts = {"sent": 0, "blocked": 0, "error": 0}
@@ -267,8 +267,10 @@ async def send_reminders(db: JobDatabase, bot, rs: RetentionSettings, *, now: fl
         count = int(rows[0]["reminder_count"] or 0) if rows else 0
         text = reminder_text(lang, kind, pick_tip(lang, user_id, count, rs.referral_bonus, now))
 
-        async def send(uid: int, text: str = text, lang: str = lang) -> None:
-            await bot.send_message(uid, text, parse_mode="HTML", reply_markup=off_keyboard(lang))
+        button = await app.open_button(lang) if app is not None else None
+
+        async def send(uid: int, text: str = text, lang: str = lang, button: Any = button) -> None:
+            await bot.send_message(uid, text, parse_mode="HTML", reply_markup=off_keyboard(lang, button))
 
         result = await deliver(db, user_id, send, sleep=sleep)
         if result == "retry":
@@ -287,12 +289,12 @@ async def send_reminders(db: JobDatabase, bot, rs: RetentionSettings, *, now: fl
 
 
 async def reminder_loop(db: JobDatabase, bot, rs: RetentionSettings, *, first_delay: float = 600.0,  # type: ignore[no-untyped-def]
-                        every: float = 3600.0) -> None:
+                        every: float = 3600.0, app: Any = None) -> None:
     """Once an hour (first run 10 minutes after the start), send the reminders that are due."""
     await asyncio.sleep(first_delay)
     while True:
         try:
-            await send_reminders(db, bot, rs)
+            await send_reminders(db, bot, rs, app=app)
         except Exception:  # noqa: BLE001 - reminders must never stop the bot
             logger.warning("Reminder run failed.", exc_info=True)
         await asyncio.sleep(every)

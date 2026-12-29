@@ -56,6 +56,21 @@ class SubtitlesTests(Base):
 
         self.go(body)
 
+    def test_one_video_by_its_number(self) -> None:
+        """The button under a finished video names it, however old it is."""
+        async def body(env) -> None:  # type: ignore[no-untyped-def]
+            job, theirs = await self.edited(env), await self.edited(env, 6)
+            await env.db._require_conn().execute("UPDATE jobs SET created_at = 5;")  # long out of the list
+            self.assertEqual((await env.ask("GET", "/app/jobs"))[1]["jobs"], [])
+            got = (await env.ask("POST", "/app/job", {"job": job}))[1]["job"]
+            self.assertEqual((got["id"], got["st"], got["c"], "v" in got), (job, "done", 1, False))
+            for number in (theirs, 999):
+                self.assertEqual(await env.ask("POST", "/app/job", {"job": number}), (200, {"job": None}))
+            for bad in ({}, {"job": str(job)}, {"job": True}, {"job": 0}, {"job": 1 << 80}):
+                self.assertEqual((await env.ask("POST", "/app/job", bad))[0], 400, str(bad))
+
+        self.go(body)
+
     def test_what_does_not_fit_is_refused(self) -> None:
         async def body(env) -> None:  # type: ignore[no-untyped-def]
             job, theirs = await self.edited(env), await self.edited(env, 6)

@@ -55,6 +55,7 @@ from admins import AdminRegistry, has_unlimited_edits
 from menu import ADMIN_COMMANDS, APP_COMMANDS, USER_COMMANDS, CommandMenu, menu_commands
 from app_buttons import AppButtons
 from miniapp import MiniApp, answer_with_app, create_miniapp_router, introduce_app
+from app_chat import after_video, create_chat_routers, limit_markup
 from app_links import AppLinks
 from app_upload import APP_KEEP_HOURS, APP_VIDEO, app_video_id
 from app_api import LiveApi
@@ -155,6 +156,7 @@ class PendingSelection:
     lang: str = "uz"
     screen: str = "main"  # main | classic | more | text | extras | uilang | pick:<field>
     media_kind: str | None = None  # video | video_note | document
+    from_app: bool = False  # no panel: it starts in the style that is saved (in the app) at that moment
 
 
 def media_of(job: Row) -> SimpleNamespace:
@@ -711,7 +713,22 @@ def create_router(
             await _log(user.id, "pay_use", str(left))
             return job_id, position, "\n\n" + t(item.lang, "pay.used", left=left)
 
-    async def _welcome(user: User, lang: str) -> str:
+    async def _app_button(chat_id: int, user_id: int, lang: str, go: str = "", key: str = "app.open_btn") -> InlineKeyboardButton | None:
+        """A button to the app's screen, in private chats while the app is connected to the bot."""
+        return await app.open_button(lang, go, t(lang, key)) if app is not None and chat_id == user_id else None
+
+    async def _short_welcome(user: User, lang: str) -> str:
+        limits = t(lang, "edits.unlimited").capitalize() + "." if await _unlimited_edits(user) else t(
+            lang, "chat.free", daily=settings.user_daily_limit)
+        text = t(lang, "chat.start", limits=limits)
+        bonus = await db.get_bonus_videos(user.id)
+        if bonus and await db.is_fresh_invitee(user.id):
+            return t(lang, "inv.gift", bonus=bonus) + "\n\n" + text
+        return f"{text} {t(lang, 'chat.bonus', left=bonus)}" if bonus else text
+
+    async def _welcome(user: User, lang: str, chat_id: int = 0) -> str:
+        if await _app_button(chat_id, user.id, lang) is not None:
+            return await _short_welcome(user, lang)
         if await _unlimited_edits(user):
             limits = t(lang, "edits.unlimited")
         else:
@@ -769,7 +786,7 @@ def create_router(
             await _ask_language(message)
             return
         lang = await _lang(message.from_user)
-        await answer_with_app(app, message, message.from_user, lang, await _welcome(message.from_user, lang))
+        await answer_with_app(app, message, message.from_user, lang, await _welcome(message.from_user, lang, message.chat.id))
 
     @router.message(Command("language", "lang"))
     async def cmd_language(message: Message) -> None:
@@ -790,7 +807,7 @@ def create_router(
         if callback.message is not None:
             with contextlib.suppress(Exception):
                 await callback.message.edit_text(t(code, "lang.saved"))  # type: ignore[union-attr]
-            welcome = await _welcome(callback.from_user, code)
+            welcome = await _welcome(callback.from_user, code, getattr(event_chat(callback), "id", 0))
             await answer_with_app(app, callback.message, callback.from_user, code, welcome)
 
     @router.message(Command("settings"))
@@ -947,7 +964,9 @@ def create_router(
             caption=message.caption,
             reply=message.reply,
         )
-        await introduce_app(app, message, message.from_user, await _lang(message.from_user))
+        lang = await _lang(message.from_user)
+        if await _app_button(message.chat.id, message.from_user.id, lang) is None:  # its messages have the button already
+            await introduce_app(app, message, message.from_user, lang)
 
     async def _offer_edit(*, user: User, chat_id: int, media, media_kind: str, caption: str | None, reply,  # type: ignore[no-untyped-def]
                           direct: bool = False) -> bool:
@@ -975,7 +994,7 @@ def create_router(
 
         rejection, _credit = await _check_limits(user, lang)
         if rejection:
-            await reply(rejection, reply_markup=reply_markup_of(rejection))
+            await reply(rejection, reply_markup=await _limit_markup(rejection, chat_id, user_id, lang))
             return False
 
         options = await _user_options(user_id)
@@ -1012,9 +1031,24 @@ def create_router(
 
         token = secrets.token_urlsafe(6)
         pending[token] = item
+        if (style := await _app_button(chat_id, user_id, lang, "style", "chat.style_btn")) is not None:
+            # The style and the rest are chosen in the app; what is saved there counts at the tap on Start.
+            item.from_app = True
+            rows = [[InlineKeyboardButton(text=t(lang, "btn.start"), callback_data=f"go:{token}")], [style]]
+            if duration > PREVIEW_SEC:
+                rows.append([InlineKeyboardButton(text=t(lang, "btn.try_clip"), callback_data=f"clip:{token}")])
+            await reply(t(lang, "chat.video", dur=f" ({fmt_dur(duration)})" if duration else ""), parse_mode="HTML",
+                        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+            return True
         text, markup = render_panel(token, item, has_ai=has_ai)
         await reply(text, parse_mode="HTML", reply_markup=markup)
         return True
+
+    async def _limit_markup(rejection: str, chat_id: int, user_id: int, lang: str):  # type: ignore[no-untyped-def]
+        """The refusal's own buttons, with the way to the packs where a video more would help."""
+        markup = reply_markup_of(rejection)
+        helps = markup is not None or "/buy" in rejection
+        return await limit_markup(app, markup, lang) if helps and chat_id == user_id else markup
 
     # --- Videos filmed in the Mini App (app_upload.py brings them here) ----------------------
     async def _edit_app_video(user: User, token: str, path: Path, seconds: float, reply) -> bool:  # type: ignore[no-untyped-def]
@@ -1204,12 +1238,14 @@ def create_router(
             await callback.answer(t(item.lang, "err.expired"), show_alert=True)
             return
         # Freeze choices at the instant of the tap and leave the original controls usable.
+        if item.from_app:
+            item.options = await _user_options(item.user_id)
         snapshot = dataclasses.replace(item)
         await callback.answer(t(item.lang, "clip.queue"))
         msg = await callback.message.answer(t(item.lang, "clip.queue"))
         result = await _enqueue(callback.from_user, snapshot, msg.message_id, preview=True)
         if isinstance(result, str):
-            await msg.edit_text(result, reply_markup=reply_markup_of(result))
+            await msg.edit_text(result, reply_markup=await _limit_markup(result, item.chat_id, item.user_id, item.lang))
         else:
             job_id, position, _note = result
             await msg.edit_text(t(item.lang, "clip.wait", job_id=job_id, position=position))
@@ -1297,7 +1333,10 @@ def create_router(
             return
         lang = item.lang
 
-        await db.save_user_prefs(item.user_id, item.options.to_json())
+        if item.from_app:
+            item.options = await _user_options(item.user_id)
+        else:
+            await db.save_user_prefs(item.user_id, item.options.to_json())
         if item.file_id is None:
             pending.pop(token, None)
             await callback.answer(t(lang, "saved"))
@@ -1330,6 +1369,8 @@ def create_router(
             if token is not None:
                 pending[token] = item
             markup = reply_markup_of(result)
+            if markup is not None or item.from_app:
+                markup = await _limit_markup(result, item.chat_id, item.user_id, lang)
             if markup is None:
                 await callback.answer(result, show_alert=True)
                 return
@@ -1809,6 +1850,9 @@ async def _run(early_logs: list[str]) -> int:
         )
     )
     app = MiniApp(settings, db, has_ai=ai.has_any)
+    # While the app is connected, commands and links lead to its screens; otherwise these say no.
+    chat_first, chat_last = create_chat_routers(app)
+    dp.include_router(chat_first)
     buttons = AppButtons(db)
     bot.session.middleware(buttons.middleware)
     if app.settings.enabled and app.settings.check:
@@ -1848,18 +1892,19 @@ async def _run(early_logs: list[str]) -> int:
 
     camera.on_address = menu_button
     worker.keep_output = lambda: bool(camera.address)
+    worker.app_markup = lambda lang, job_id, private: after_video(app, lang, job_id, private=private)
     dp.include_router(create_camera_router(camera=camera, admin_ids=settings.admin_ids))
     app.upload_for = camera.info_for
     app.address = lambda: camera.app_address
 
     async def reply_with_app(message: Message, user: User, lang: str, text: str) -> None:
-        await answer_with_app(app, message, user, lang, text)
+        await answer_with_app(app, message, user, lang, text, "bal")
 
     # Before the main router, so a finished payment is never taken for an ordinary message.
     dp.include_router(
         create_payments_router(db=db, ps=settings.payments, admin_ids=settings.admin_ids, reply=reply_with_app)
     )
-    dp.include_router(create_bonus_router(db=db, admin_ids=settings.admin_ids, ai=ai))
+    dp.include_router(create_bonus_router(db=db, admin_ids=settings.admin_ids, ai=ai, app=app))
     sync = DashboardSync(db, settings.admin_ids, lambda: worker.busy or worker.paused)
     dp.include_router(dashboard_router(db, settings.admin_ids, sync))
     dp.include_router(
@@ -1897,6 +1942,8 @@ async def _run(early_logs: list[str]) -> int:
 
         app.links = AppLinks(downloader=links, settings=settings, log=log_link, in_use=db.file_in_use)
 
+    dp.include_router(chat_last)
+
     if await app.available():  # everything is inside the app: people's menu holds only the way in
         menu.user_commands = APP_COMMANDS
     await set_bot_commands(bot, menu.user_commands)
@@ -1925,13 +1972,13 @@ async def _run(early_logs: list[str]) -> int:
         else None
     )
     remind_task = (
-        asyncio.create_task(reminder_loop(db, bot, settings.retention), name="reminders")
+        asyncio.create_task(reminder_loop(db, bot, settings.retention, app=app), name="reminders")
         if settings.retention.reminders
         else None
     )
     # /bonus messages a restart cut off; the list is taken before polling, so new ones are not in it.
     bonus_task = asyncio.create_task(
-        resume_gifts(db, bot, await db.unsent_gift_batches()), name="bonus-messages")
+        resume_gifts(db, bot, await db.unsent_gift_batches(), app=app), name="bonus-messages")
     links_task = (
         asyncio.create_task(ytdlp_maintenance(links, notify_admins), name="ytdlp-check")
         if settings.links.enabled

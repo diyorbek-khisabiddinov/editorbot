@@ -246,6 +246,7 @@ editorbot/
 ├── app_buttons.py    # App buttons in old messages get the bot's new address
 ├── app_upload.py     # The receiver for those videos (signed pass, pieces, checks)
 ├── app_links.py      # Videos from links inside the Mini App
+├── app_chat.py       # The chat leads to the app's screens while the app is connected
 ├── app_api.py        # The live side of the Mini App: settings, scripts, editing progress, finished videos
 ├── tunnel.py         # Its free https address (Cloudflare Quick Tunnel)
 ├── docs/app/         # The Mini App page (styles, settings, scripts, balance)
@@ -497,7 +498,8 @@ Server kerak emas, hamma buyruqlar avvalgidek ishlayveradi.
 
 - **Ekranlar:** «Bosh» (galereyadan, kameradan yoki linkdan video, hozir ketayotgan montaj, ssenariy), «Videolar»,
   «Uslub» (tayyor uslublar va 4 guruhli nozik sozlash), «Profil» (balans, paketlar, taklif, bot tili). Tugma
-  manzilidagi `&go=` kerakli ekranni ochadi: `vids`, `style`, `set`, `script`, `bal`.
+  manzilidagi `&go=` kerakli ekranni ochadi: `vids`, `style`, `set`, `script`, `bal`, `inv` (taklif), `cam`
+  (kamera), `v12` (12-video).
 - **Tanlov o'zi saqlanadi**, bot bilan aloqa bor paytda «Saqlash» bosish kerak emas.
 - **Ssenariy** ilovada chiqadi: hook tanlash, nusxa olish, boshqa variant, boshqa til, bir bosishda suflyorga.
 - **Videolarim**: navbat, montaj foizi, tayyor videoni ko'rish, telefonga saqlash, qayta montaj, navbatdan olish.
@@ -519,6 +521,19 @@ Server kerak emas, hamma buyruqlar avvalgidek ishlayveradi.
   videoni saqlash. Kanalga obuna bo'lish uchun kanal ochiladi, ilova yopilmaydi.
 - Odamlarning buyruqlar menyusida faqat `/start` va `/app` qoladi. Qolgan buyruqlar yozilsa ishlayveradi, adminlar
   o'z buyruqlarini ko'radi. Sahifa ochilmayotgan bo'lsa (bot yonganda tekshiriladi), menyu to'liq chiqadi.
+
+### Chat ilovaga olib boradi
+
+Ilova botga ulangan paytda (`/camera` yoqilgan, manzil bor) shaxsiy chat qisqa javob beradi va kerakli ekranni
+ochadigan tugma chiqaradi (`app_chat.py`). Ulanmagan bo'lsa yoki guruhda hammasi avvalgi ko'rinishda ishlaydi.
+
+- `/start` qisqa. `/settings`, `/buy`, `/invite`, `/language`, `/teleprompter`, `/script` ilovaning o'z ekranini ochadi.
+- **Chatga yuborilgan video** hali ham qabul qilinadi: «Boshlash», «Uslubni almashtirish» (ilovada) va 10 soniyalik
+  namuna. Uslub «Boshlash» bosilgan paytda ilovada saqlangani bo'ladi.
+- **Chatga yuborilgan link** ilovadagi «Videolar»ga yuklanadi. Boshqa matnga ilova tugmasi chiqadi.
+- Tayyor video ostidagi tugma o'sha videoni ilovada ochadi (subtitr, uslub). Limit xabari paketlarga, eslatma va
+  bonus xabari ilovaga olib boradi.
+- Chatda qoladi: ssenariy mavzusini ovozda aytish, `/notify`, `/terms`, `/paysupport` va admin buyruqlari.
 
 ## Ilovadan montajga yuborish (/camera)
 
