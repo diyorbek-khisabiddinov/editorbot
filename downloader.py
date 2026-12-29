@@ -629,6 +629,7 @@ class LinkDownloader:
         self.clock = clock
         self.version: str | None = None
         self.version_checked = False
+        self.version_error = ""  # why it doesn't start; "" with version None = not known (yet)
         self.impersonate = impersonation_available(settings)
         self._slots = asyncio.Semaphore(settings.concurrency)
         self._pending = 0
@@ -646,10 +647,15 @@ class LinkDownloader:
     def available(self) -> bool:
         return self.settings.enabled and (self.version is not None or not self.version_checked)
 
-    async def check_version(self) -> str | None:
-        code, out, err = await self.run([*self.settings.command, "--version"], 30)
+    async def check_version(self, timeout: float = 30) -> str | None:
+        code, out, err = await self.run([*self.settings.command, "--version"], timeout)
+        if code == -9:
+            # No answer in time says nothing about yt-dlp: a PC that was just switched on is slow.
+            logger.warning("yt-dlp --version gave no answer in %d s.", timeout)
+            return self.version
         self.version_checked = True
         self.version = out.strip().splitlines()[0] if code == 0 and out.strip() else None
+        self.version_error = "" if self.version else (error_tail(err) or f"exit {code}")
         if self.version is None:
             logger.error("yt-dlp is not available (%s). Link downloads are off until it is installed: %s",
                          error_tail(err) or code, self.update_hint())
@@ -668,11 +674,14 @@ class LinkDownloader:
         if not self.settings.enabled:
             return None
         if self.version is None:
-            return f"yt-dlp o'rnatilmagan, linkdan yuklash ishlamaydi. O'rnatish: {self.update_hint()}"
+            if not self.version_checked:
+                return None  # not known yet
+            return (f"Linkdan yuklash ishlamayapti, yt-dlp dasturi ochilmadi ({self.version_error[:200]}). "
+                    "Tuzatish uchun /ytdlp update yuboring.")
         age = version_age_days(self.version)
         if age is not None and age > self.settings.max_age_days:
             return (f"yt-dlp eskirgan ({self.version}, {age} kun). Instagram/TikTok buzilishi mumkin. "
-                    f"Yangilash: /ytdlp update yoki {self.update_hint()}")
+                    "Yangilash: /ytdlp update")
         return None
 
     async def update(self) -> tuple[bool, str]:
@@ -1009,14 +1018,30 @@ class LinkDownloader:
             with contextlib.suppress(Exception):
                 await self.notify(text)
 
+    async def make_ready(self, waits: tuple[float, ...] = (30, 120, 300)) -> str | None:
+        """At start, beside the running bot: is yt-dlp there? A missing or broken one is installed
+        again right away. Returns what the admins have to know, None when links work."""
+        if not self.settings.enabled:
+            return None
+        for wait in waits:
+            await self.check_version(wait)
+            if self.version_checked:
+                break
+        if self.version is None and self.version_checked and self.settings.auto_update and self.settings.uses_module:
+            logger.info("yt-dlp does not start; installing it again.")
+            ok, info = await self.update()
+            if not ok:
+                return f"{self.version_problem() or 'yt-dlp o‘rnatilmadi.'}\nO'zim o'rnatib ko'rdim, bo'lmadi: {info[-300:]}"
+        return self.version_problem()
+
     async def startup_update(self, delay_sec: float = 60.0) -> None:
         """With auto-update on, bring an old yt-dlp up to date soon after start (not at once:
         the bot answers first). Sites change every few days, so 3+ days old is worth a check."""
         if not (self.settings.enabled and self.settings.auto_update and self.settings.uses_module):
             return
         age = version_age_days(self.version)
-        if self.version is not None and age is not None and age < 3:
-            return
+        if self.version is None or (age is not None and age < 3):
+            return  # a missing one is make_ready's
         await asyncio.sleep(delay_sec)
         ok, info = await self.update()
         if not ok and self.notify is not None:
@@ -1029,7 +1054,7 @@ class LinkDownloader:
         cookies = [p for p in PLATFORMS if s.cookies_for(p) is not None]
         lines = [
             f"Link yuklash: {'yoqilgan' if s.enabled else 'o`chirilgan'}",
-            f"yt-dlp: {self.version or 'o`rnatilmagan'}" + (f" ({age} kun oldin chiqqan)" if age is not None else ""),
+            f"yt-dlp: {self.version or ('ishlamayapti' if self.version_checked else 'tekshirilmoqda')}" + (f" ({age} kun oldin chiqqan)" if age is not None else ""),
             f"Brauzer niqobi (curl_cffi): {'bor' if self.impersonate else 'yo`q'}",
             f"Cookie: {', '.join(PLATFORM_TITLES[c] for c in cookies) or ('brauzerdan: ' + s.cookies_from_browser if s.cookies_from_browser else 'yo`q (Instagram uchun: /cookies)')}",
             f"YouTube uchun JS (deno): {self.js_runtime.split(':', 1)[0] if self.js_runtime else 'yo`q (pip install -r requirements.txt)'}",

@@ -73,6 +73,8 @@ KNOWN_PROVIDERS: dict[str, str] = {
     "cloudflare": "https://api.cloudflare.com/client/v4/accounts",
 }
 
+# Alerts about how things are, not about one video: not said again at every start.
+_LASTING = {"keys", "keys-some", "noquota", "gone", "startup-check"}
 # Providers whose /models list does not include their speech models: not checked at start.
 _NO_MODEL_LIST = {"elevenlabs", "gladia", "deepgram", "cloudflare"}
 
@@ -600,6 +602,8 @@ class AiRouter:
         self.cache_hits = 0
         self._notifier: Notifier | None = None
         self._alerted: dict[str, float] = {}
+        # told.Told.is_new: does this still have to be said, also after a restart?
+        self.is_new: Callable[[str, str], bool] | None = None
         # A step whose retries all failed is not retried again for a while: the next parts of
         # the same video then fall back at once instead of each waiting again.
         self._gave_up_until: dict[str, float] = {}
@@ -621,12 +625,15 @@ class AiRouter:
         self._notifier = notifier
 
     async def alert(self, key: str, text: str) -> None:
-        """Log an error and tell the admins, at most once per `alert_cooldown_sec` per key."""
+        """Log an error and tell the admins, at most once per `alert_cooldown_sec` per key. A lasting
+        state (a refused key, a retired model) is not repeated at every start."""
         logger.error("AI alert: %s", text)
         now = time.monotonic()
         if now - self._alerted.get(key, -1e18) < self.cfg.alert_cooldown_sec:
             return
         self._alerted[key] = now
+        if key.split(":")[0] in _LASTING and self.is_new is not None and not self.is_new("ai:" + key, text):
+            return
         if self._notifier is not None:
             try:
                 await self._notifier(text)
@@ -723,7 +730,7 @@ class AiRouter:
         for provider, result in zip(providers, results):
             if isinstance(result, BaseException):  # cannot verify: keep its models, but say so
                 listed[provider.name] = None
-                problems.append(f"{provider.name}: could not list models ({result})")
+                problems.append(f"{provider.name}: modellar ro'yxatini bermadi ({result})")
             else:
                 listed[provider.name] = result
         for job in JOBS:
@@ -731,13 +738,13 @@ class AiRouter:
                 ids = listed.get(ref.provider)
                 if ids and ref.model not in ids:
                     ref.dead_reason = "not served by provider"
-                    problems.append(f"{ref.label} is not available (retired or misspelled), skipped for {job}")
+                    problems.append(f"{ref.label} modeli yo'q (o'chirilgan yoki nomi xato), «{job}» uchun o'tkazib yuborildi")
             if not self.enabled(job) and any(r.provider in self.providers for r in self.chains[job]):
-                problems.append(f"no working model for '{job}': this step runs locally")
+                problems.append(f"«{job}» uchun ishlaydigan model yo'q: uni kompyuterning o'zi bajaradi")
         summary = "; ".join(problems) if problems else "all configured models are available"
         self.last_check = summary
         if problems:
-            await self.alert("startup-check", "⚠️ AI startup check:\n• " + "\n• ".join(problems))
+            await self.alert("startup-check", "⚠️ AI tekshiruvi:\n• " + "\n• ".join(problems))
         else:
             logger.info("AI startup check: %s", summary)
         return summary
@@ -794,16 +801,17 @@ class AiRouter:
         provider = self.providers.get(provider_name)
         source = self.cfg.key_sources.get(provider_name) or f"{provider_name.upper()}_API_KEYS"
         if rejected is None:
-            head = f"⚠️ {provider_name} rejected every API key (HTTP 401/403)."
+            head = f"⚠️ {provider_name}: hamma API kalitlar rad etildi (HTTP 401/403), bu xizmat ishlamayapti."
             keys = provider.keys.describe_keys() if provider else ""
         else:
-            head = f"⚠️ {provider_name}: some API keys were rejected (HTTP 401/403); the others work."
+            head = f"⚠️ {provider_name}: ba'zi API kalitlar rad etildi (HTTP 401/403), qolganlari ishlayapti."
             keys = ", ".join(rejected)
         return (
             f"{head}\n🔑 Rad etilgan: {keys}\n📄 Qayerdan o'qildi: {source}\n"
             "Oxirgi 4 belgi yangi kalitingiznikiga mos kelmasa, bot eski kalitni o'qiyapti. "
             "Mos kelsa, kalit xizmat saytida o'chirilgan yoki noto'g'ri nusxalangan: yangisini "
-            "olib qo'ying va /restart qiling."
+            f"olib, botga yuboring: /setkey {provider_name.upper()}_API_KEYS kalit (bir nechta bo'lsa, hammasini "
+            "vergul bilan)."
         )
 
     async def _model_gone(self, ref: ModelRef, job: str, exc: Exception) -> None:
@@ -811,15 +819,15 @@ class AiRouter:
             ref.dead_reason = "no free quota on this account"
             await self.alert(
                 f"noquota:{ref.label}",
-                f"ℹ️ {ref.label} has no quota on your API key (free tier gives 0 requests for it). "
-                f"Skipped; the next model is used for '{job}'.",
+                f"ℹ️ {ref.label}: kalitingizda bu model uchun limit yo'q (bepul tarifda 0 ta so'rov). "
+                f"«{job}» ishini keyingi model bajaradi.",
             )
             return
         ref.dead_reason = "retired or unknown"
         await self.alert(
             f"gone:{ref.label}",
-            f"⚠️ AI model {ref.label} is no longer available ({exc}). Using the next model for '{job}'. "
-            "Update the AI_* chain in .env.",
+            f"⚠️ {ref.label} modeli endi yo'q ({exc}). «{job}» ishini keyingi model bajaradi. "
+            ".env dagi AI_... ro'yxatini yangilash kerak.",
         )
 
     # -- chat -----------------------------------------------------------------
@@ -869,8 +877,8 @@ class AiRouter:
                 break
         if rounds or again:
             self._give_up(job, again)
-        note = f" (after {rounds} retr{'y' if rounds == 1 else 'ies'})" if rounds else ""
-        await self.alert(f"failed:{job}", f"⚠️ AI step '{name}' failed on every model{note}, local fallback used: "
+        note = f" ({rounds} marta qayta urinildi)" if rounds else ""
+        await self.alert(f"failed:{job}", f"⚠️ AI «{name}» ishini hech bir model bajara olmadi{note}, kompyuterning o'zi bajardi: "
                          + " | ".join(errors)[:900])
         return None
 
@@ -1124,9 +1132,9 @@ class AiRouter:
                 break
         if rounds or again:
             self._give_up("transcribe", again)
-        note = f" (after {rounds} retr{'y' if rounds == 1 else 'ies'})" if rounds else ""
-        await self.alert("failed:transcribe", f"⚠️ Cloud transcription failed on every model{note}, local whisper "
-                         "used: " + " | ".join(errors)[:900])
+        note = f" ({rounds} marta qayta urinildi)" if rounds else ""
+        await self.alert("failed:transcribe", f"⚠️ Nutqni hech bir AI xizmati taniy olmadi{note}, kompyuterning o'zi "
+                         "(whisper) tanidi: " + " | ".join(errors)[:900])
         return None
 
     async def _scribe(

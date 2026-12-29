@@ -268,6 +268,7 @@ editorbot/
 ├── server_move.py    # Moves database, settings and keys from the old computer to the server
 ├── server_bot.py     # /server and /autostart
 ├── home.py           # One token, one running copy
+├── told.py           # Which admin warnings were said already, so a start does not repeat them
 ├── autostart.py      # Windows: start.bat opens after signing in
 ├── start.bat / start.sh  # Start the bot through run.py (Windows / Linux, macOS)
 ├── fonts/            # Bundled caption families and their SIL OFL licenses

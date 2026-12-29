@@ -106,9 +106,8 @@ async def connect(
             await session.close()
         cloud = settings.as_cloud()
         text = (
-            f"Local Bot API server ({settings.bot_api_url}) did not answer: "
-            f"{type(problem).__name__}: {problem}. Working through Telegram's cloud server for now, "
-            f"so videos over {cloud.max_file_mb} MB can't be taken. Restart the bot once the server runs."
+            f"Katta videolar serveri ({settings.bot_api_url}) javob bermadi: {type(problem).__name__}: {problem}. "
+            f"Hozircha chatga {cloud.max_file_mb} MB gacha video yuborsa bo'ladi. Keyinroq /restart yuborib ko'ring."
         )
         logger.error(text)
         notes.append(text)

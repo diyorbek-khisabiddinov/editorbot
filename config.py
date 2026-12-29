@@ -402,10 +402,14 @@ def load_settings(env_file: str | Path | None = ".env", require_token: bool = Tr
         # Telegram's cloud server refuses bigger files whatever .env says ("file is too big"),
         # so an old MAX_FILE_MB=150 only let big videos into the queue to fail there.
         limit_note = (
-            f"MAX_FILE_MB={max_file_mb} / MAX_OUTPUT_MB={max_output_mb} in .env are over what the cloud "
-            f"Bot API allows ({CLOUD_API_DOWNLOAD_MB} / {CLOUD_API_OUTPUT_MB} MB); using those. "
-            "Set up the local Bot API server (README, \"Large videos\") for files up to 2 GB."
+            f"Chatga hozir {CLOUD_API_DOWNLOAD_MB} MB gacha video yuborsa bo'ladi: Telegram botlarga shuncha "
+            f"ruxsat beradi, .env dagi MAX_FILE_MB={max_file_mb} buni o'zgartirmaydi. Ilovadan kattaroq video ham ketadi."
         )
+        if not (os.getenv("TELEGRAM_API_ID", "").strip() and os.getenv("TELEGRAM_API_HASH", "").strip()):
+            limit_note += (
+                " Chatda ham 2 GB gacha ochish uchun my.telegram.org saytidan ikkita kalit olib, botga yuboring:\n"
+                "/setkey TELEGRAM_API_ID raqam\n/setkey TELEGRAM_API_HASH kalit"
+            )
         max_file_mb = min(max_file_mb, CLOUD_API_DOWNLOAD_MB)
         max_output_mb = min(max_output_mb, CLOUD_API_OUTPUT_MB)
 

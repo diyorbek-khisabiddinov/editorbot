@@ -145,7 +145,7 @@ class RouterTests(unittest.TestCase):
     def test_all_fail_returns_none_and_alerts(self) -> None:
         router, _, alerts = make_router(lambda c: HttpResponse(500, "boom"))
         self.assertIsNone(asyncio.run(router.chat_json("edit", "s", "u")))
-        self.assertTrue(any("failed on every model" in a for a in alerts))
+        self.assertTrue(any("hech bir model bajara olmadi" in a for a in alerts))
 
     def test_no_keys_means_disabled(self) -> None:
         router, transport, _ = make_router(lambda c: chat_ok({}), keys={})
@@ -302,7 +302,7 @@ class AdaptiveRequestTests(unittest.IsolatedAsyncioTestCase):
         router, _t, alerts = make_router(handler, keys={"gemini": ["bad"]},
                                          chains={"edit": "gemini:gemini-3.5-flash-lite"})
         self.assertIsNone(await router.chat_json("edit", "s", "u"))
-        self.assertTrue(any("rejected every API key" in a for a in alerts))
+        self.assertTrue(any("hamma API kalitlar rad etildi" in a for a in alerts))
 
 
 class StartupTests(unittest.IsolatedAsyncioTestCase):

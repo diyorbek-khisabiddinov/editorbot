@@ -282,7 +282,44 @@ class QueueTests(unittest.TestCase):
         d.version = None
         self.assertFalse(d.available)
         self.assertEqual(d.admit(1).reason, "off")
-        self.assertIn("pip install", d.version_problem())
+        self.assertIn("/ytdlp update", d.version_problem())
+
+    def starting(self, answers: list[tuple[int, str, str]], **kw) -> LinkDownloader:
+        """Before the first check; `answers` are what `yt-dlp --version` says, one after another."""
+        d = self.make(**kw)
+        d.version, d.version_checked = None, False
+        fallback = d.run
+
+        async def runner(cmd: list[str], timeout: float):
+            self.cmds.append(list(cmd))
+            return answers.pop(0) if "--version" in cmd else await fallback(cmd, timeout)
+
+        d.run = runner
+        return d
+
+    def test_slow_start_is_not_missing(self) -> None:
+        """A PC that was just switched on answers late: no alarm, no pip, links stay on."""
+        d = self.starting([(-9, "", ""), (0, "2026.12.20\n", "")])
+        self.assertIsNone(run(d.make_ready()))
+        self.assertEqual(d.version, "2026.12.20")
+        self.assertFalse(any("pip" in cmd for cmd in self.cmds))
+        d = self.starting([(-9, "", "")] * 3)
+        self.assertIsNone(run(d.make_ready()))
+        self.assertTrue(d.available)
+        self.assertFalse(any("pip" in cmd for cmd in self.cmds))
+
+    def test_missing_one_is_installed_by_itself(self) -> None:
+        missing = (1, "", "No module named yt_dlp")
+        d = self.starting([missing, (0, "2026.12.20\n", "")])
+        self.assertIsNone(run(d.make_ready()))
+        self.assertTrue(d.available)
+        self.assertTrue(any("pip" in cmd for cmd in self.cmds))
+        d = self.starting([missing, missing])
+        self.assertIn("/ytdlp update", run(d.make_ready()))
+        self.assertFalse(d.available)
+        d = self.starting([missing], auto_update=False)  # the owner doesn't want pip: only say it
+        self.assertIn("No module named yt_dlp", run(d.make_ready()))
+        self.assertFalse(any("pip" in cmd for cmd in self.cmds))
 
     def test_old_version_warning(self) -> None:
         d = self.make(max_age_days=30)

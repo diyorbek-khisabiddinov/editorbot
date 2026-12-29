@@ -221,7 +221,7 @@ class JobWorker:
 
     async def _notify_admins(self, job: Job, detail: str, stage: str) -> None:
         """Tell admins (other than the sender, who already sees it) why a video failed."""
-        text = f"⚠️ Video #{job.id} (user {job.user_id}) failed at step '{stage}':\n{detail}"
+        text = f"⚠️ {job.id}-video (foydalanuvchi {job.user_id}) tayyor bo'lmadi, bosqich: {stage}.\n{detail}"
         for admin_id in list(self.settings.admin_ids):  # a copy: admins can be added meanwhile
             if admin_id == job.user_id:
                 continue
@@ -409,7 +409,7 @@ class JobWorker:
             limit = self.settings.timeout_for(job.duration_sec)
             await self.db.mark_failed(job.id, f"Job timed out after {limit}s.", current_stage[0])
             await self._safe_edit_status(job, self._tell_app(job.id, t(lang, "timeout", job_id=job.id, limit=limit)))
-            await self._notify_admins(job, f"timed out after {limit}s", current_stage[0])
+            await self._notify_admins(job, f"{limit} soniyada tugamadi", current_stage[0])
         except FileTooBig as exc:
             # Telegram's limit, not a fault of the bot: the user gets a way around it.
             logger.warning("Job #%d: %s", job.id, exc)

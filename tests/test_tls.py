@@ -332,7 +332,7 @@ class ErrorTextTests(unittest.TestCase):
         tls_alerts = [a for a in alerts if a.startswith("🔒")]
         self.assertEqual(len(tls_alerts), 1)
         self.assertIn("CA_BUNDLE", tls_alerts[0])
-        self.assertFalse(any("rejected every API key" in a for a in alerts))
+        self.assertFalse(any("hamma API kalitlar rad etildi" in a for a in alerts))
         self.assertFalse(any("cooling down" in a for a in alerts))  # the second try reached the network
 
     def test_advice_when_system_store_is_off(self) -> None:

@@ -87,6 +87,12 @@ class StartTests(unittest.TestCase):
         with self.assertRaises(TelegramUnauthorizedError):
             asyncio.run(bot.reach_telegram(FakeBot(), sleep=sleep))  # type: ignore[arg-type]
 
+    def test_ffmpeg_that_does_not_open_is_a_note_not_the_end(self) -> None:
+        text = bot.ffmpeg_problems(SimpleNamespace(ffmpeg_bin="no-such-ffmpeg"))  # type: ignore[arg-type]
+        self.assertIn("FFmpeg ochilmadi", text)
+        with patch.object(bot, "check_ffmpeg", side_effect=ValueError("odd output")):
+            self.assertEqual(bot.ffmpeg_problems(SimpleNamespace()), "")  # type: ignore[arg-type]
+
 
 if __name__ == "__main__":
     unittest.main()

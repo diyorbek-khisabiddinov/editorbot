@@ -301,7 +301,7 @@ class ConnectTests(unittest.TestCase):
             self.assertIsNone(conn.session)
             self.assertEqual(conn.settings.max_file_mb, 20)
             self.assertNotIn("logOut", calls)  # never leave the cloud while the local server is down
-            self.assertIn("did not answer", conn.notes[-1])
+            self.assertIn("javob bermadi", conn.notes[-1])
 
     def test_waits_for_a_server_that_is_still_starting(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

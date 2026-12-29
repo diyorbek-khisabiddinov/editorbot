@@ -111,7 +111,7 @@ class RejectedKeyAlertTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_rejected_shows_last4_and_source_only(self) -> None:
         router, alerts, _sent = self.make_router(good=set())
         self.assertIsNone(await router.chat_json("edit", "s", "u"))
-        text = next(a for a in alerts if "rejected every API key" in a)
+        text = next(a for a in alerts if "hamma API kalitlar rad etildi" in a)
         self.assertIn("...OLD1", text)
         self.assertIn("...WXYZ", text)
         self.assertIn("GROQ_API_KEYS (.env)", text)
@@ -122,7 +122,7 @@ class RejectedKeyAlertTests(unittest.IsolatedAsyncioTestCase):
     async def test_startup_finds_dead_key_next_to_good_one(self) -> None:
         router, alerts, sent = self.make_router(good={GOOD})
         await router.verify_models()
-        text = next(a for a in alerts if "some API keys were rejected" in a)
+        text = next(a for a in alerts if "ba'zi API kalitlar rad etildi" in a)
         self.assertIn("...OLD1", text)
         self.assertNotIn("...WXYZ", text)
         self.assertNotIn(OLD, text)
