@@ -114,7 +114,7 @@ class RouterTests(unittest.TestCase):
         data = asyncio.run(router.chat_json("edit", "sys", "user"))
         self.assertEqual(data, {"cut": [2]})
         self.assertEqual(router.chains["edit"][0].dead_reason, "retired or unknown")
-        self.assertTrue(any("no longer available" in a for a in alerts))
+        self.assertTrue(any("modeli endi yo'q" in a for a in alerts))
         # The dead model is not tried again.
         transport.calls.clear()
         asyncio.run(router.chat_json("edit", "sys", "other"))
@@ -145,7 +145,7 @@ class RouterTests(unittest.TestCase):
     def test_all_fail_returns_none_and_alerts(self) -> None:
         router, _, alerts = make_router(lambda c: HttpResponse(500, "boom"))
         self.assertIsNone(asyncio.run(router.chat_json("edit", "s", "u")))
-        self.assertTrue(any("failed on every model" in a for a in alerts))
+        self.assertTrue(any("hech bir model bajara olmadi" in a for a in alerts))
 
     def test_no_keys_means_disabled(self) -> None:
         router, transport, _ = make_router(lambda c: chat_ok({}), keys={})
@@ -173,7 +173,7 @@ class RouterTests(unittest.TestCase):
 
         router, _, alerts = make_router(handler)
         summary = asyncio.run(router.verify_models())
-        self.assertIn("groq:openai/gpt-oss-120b is not available", summary)
+        self.assertIn("groq:openai/gpt-oss-120b modeli yo'q", summary)
         self.assertEqual([r.label for r in router.usable("edit")], ["gemini:gemini-3.5-flash-lite"])
         self.assertEqual(len(alerts), 1)
 
@@ -302,7 +302,7 @@ class AdaptiveRequestTests(unittest.IsolatedAsyncioTestCase):
         router, _t, alerts = make_router(handler, keys={"gemini": ["bad"]},
                                          chains={"edit": "gemini:gemini-3.5-flash-lite"})
         self.assertIsNone(await router.chat_json("edit", "s", "u"))
-        self.assertTrue(any("rejected every API key" in a for a in alerts))
+        self.assertTrue(any("hamma API kalitlar rad etildi" in a for a in alerts))
 
 
 class StartupTests(unittest.IsolatedAsyncioTestCase):

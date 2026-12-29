@@ -74,16 +74,16 @@ class TransientRetryTests(unittest.TestCase):
         self.assertEqual(sleeps, [20.0])
         # The best model answered on the retry, not a weaker one.
         self.assertEqual(transport.calls[-1]["body"]["model"], "gemini-3.6-flash")
-        self.assertFalse(any("failed on every model" in a for a in alerts))
+        self.assertFalse(any("hech bir model bajara olmadi" in a for a in alerts))
 
     def test_still_busy_after_retries_alerts_once_and_falls_back(self) -> None:
         router, transport, alerts, sleeps = make(lambda c: BUSY)
         self.assertIsNone(listen(router))
         self.assertEqual(sleeps, [20.0, 40.0])  # backoff grows
         self.assertEqual(len(transport.calls), 9)  # 3 models x (1 try + 2 retries)
-        failed = [a for a in alerts if "failed on every model" in a]
+        failed = [a for a in alerts if "hech bir model bajara olmadi" in a]
         self.assertEqual(len(failed), 1)
-        self.assertIn("after 2 retries", failed[0])
+        self.assertIn("2 marta qayta urinildi", failed[0])
 
     def test_next_part_after_giving_up_falls_back_at_once(self) -> None:
         router, transport, _, sleeps = make(lambda c: BUSY)
@@ -130,7 +130,7 @@ class TransientRetryTests(unittest.TestCase):
         self.assertIsNone(listen(router))
         self.assertEqual(sleeps, [])
         self.assertEqual(len(transport.calls), 3)
-        self.assertTrue(any("failed on every model, local" in a for a in alerts))
+        self.assertTrue(any("hech bir model bajara olmadi, kompyuterning" in a for a in alerts))
 
     def test_only_busy_models_are_retried(self) -> None:
         # The lite model is gone (404); the two busy ones are tried again, the gone one is not.
@@ -173,7 +173,7 @@ class TransientRetryTests(unittest.TestCase):
         out = asyncio.run(router.transcribe(b"wav", "a.wav", language="uz", prompt=None))
         self.assertIsNotNone(out)
         self.assertEqual(sleeps, [20.0])
-        self.assertFalse(any("failed on every model" in a for a in alerts))
+        self.assertFalse(any("hech bir model bajara olmadi" in a for a in alerts))
 
 
 class ClassifyTests(unittest.TestCase):

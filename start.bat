@@ -7,4 +7,4 @@ where python >nul 2>nul || set "PY=py"
 if exist "venv\Scripts\python.exe" set "PY=venv\Scripts\python.exe"
 if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
 "%PY%" run.py %*
-pause
+if not defined EDITORBOT_AUTOSTART pause

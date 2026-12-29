@@ -13,7 +13,7 @@ bot when all of these hold:
 The server listens on 127.0.0.1 only, keeps its files in data/bot-api-server and is started
 again if it stops. When BOT_API_URL is empty the bot is pointed at it automatically.
 
-On Windows a missing program is downloaded by itself (get_bot_api.py: this repository's own
+A missing program (Windows, 64-bit Linux) is downloaded by itself (get_bot_api.py: this repository's own
 build, SHA-256 checked). If run.py did not start the server (an older run.py that was running
 when /update installed this), bot.py starts it instead, so nothing has to be restarted by hand.
 
@@ -245,10 +245,20 @@ class LocalServer:
             self._console = None
 
 
+def _has_download() -> bool:
+    try:
+        from get_bot_api import release_for
+    except Exception:  # noqa: BLE001 - a separate file that could be missing
+        return sys.platform == "win32"
+    return release_for() is not None
+
+
 def can_download(server_plan: ServerPlan, env: dict[str, str]) -> bool:
-    """True when only the program is missing and this PC can use the Windows download."""
+    """True when only the program is missing and there is a download for this computer."""
     return (not server_plan.start and server_plan.reason.startswith(NOT_FOUND)
-            and sys.platform == "win32" and not env.get("BOT_API_BIN", "").strip())
+            and _has_download() and not env.get("BOT_API_BIN", "").strip()
+            # On Linux an address of its own means Docker (docker-compose.yml): leave that alone.
+            and (sys.platform == "win32" or not env.get("BOT_API_URL", "").strip()))
 
 
 def download_program(root: Path, log=print) -> tuple[bool, str]:  # noqa: ANN001

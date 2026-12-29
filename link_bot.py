@@ -395,9 +395,11 @@ async def link_report(db: JobDatabase, days: int, now: float | None = None) -> s
 
 
 async def ytdlp_maintenance(downloader: LinkDownloader, notify, every_sec: float = 86400.0) -> None:  # type: ignore[no-untyped-def]
-    """Soon after start (if yt-dlp is 3+ days old), then once a day: auto-update yt-dlp
+    """Right after start: is yt-dlp there (make_ready)? Then, if it is 3+ days old, and once a day: auto-update yt-dlp
     (YTDLP_AUTO_UPDATE=1, the default) or warn admins when it is old or missing."""
     try:
+        if problem := await downloader.make_ready():
+            await notify("⚠️ " + problem)
         await downloader.startup_update()
     except Exception:  # noqa: BLE001
         logger.warning("yt-dlp startup update failed.", exc_info=True)

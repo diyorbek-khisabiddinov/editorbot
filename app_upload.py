@@ -169,6 +169,9 @@ class AppUploads:
         # address -> (file, its name).
         self.api: Callable[[int, str, str, bytes], Awaitable[dict]] | None = None
         self.video: Callable[[str], tuple[Path, str] | None] = lambda signed: None
+        # server_move.Handover: (method, path) -> (status, answer) for /move/..., when the bot moves to a server.
+        self.move: Callable[[str, str], tuple[int, dict | bytes]] | None = None
+        self.closed = False  # the bot is leaving this computer: nothing new comes in
         self.instance = secrets.token_hex(8)  # /up/ping answers it: is this address really ours?
 
     # --- The pass -------------------------------------------------------------------------
@@ -468,6 +471,13 @@ async def serve(uploads: AppUploads, port: int = 0) -> tuple[Any, int]:
     from aiohttp import web
 
     async def answer(request: web.Request) -> web.StreamResponse:
+        if request.path.startswith("/move/") and uploads.move is not None:
+            status, told = uploads.move(request.method, request.path)
+            if isinstance(told, bytes):
+                return web.Response(body=told, content_type="application/octet-stream")
+            return web.json_response(told, status=status)
+        if uploads.closed and request.path != "/up/ping":
+            return web.json_response({"e": "busy"}, status=503, headers=uploads.cors(request.headers.get("Origin")))
         if request.method == "GET" and request.path.startswith("/app/video/"):
             found = uploads.video(request.path.removeprefix("/app/video/"))
             if found is None:

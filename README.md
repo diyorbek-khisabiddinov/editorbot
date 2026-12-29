@@ -264,6 +264,12 @@ editorbot/
 ├── update_bot.py     # /update, /restart, /version admin commands and the after-restart report
 ├── setkey_bot.py     # /setkey: admins write keys into .env from Telegram (env_edit.py edits the file)
 ├── run.py            # Supervisor: restarts the bot after /update, /restart or a crash; rolls back
+├── install.sh        # One command: the bot on a fresh Linux server, systemd (README, "Doim yoniq serverga")
+├── server_move.py    # Moves database, settings and keys from the old computer to the server
+├── server_bot.py     # /server and /autostart
+├── home.py           # One token, one running copy
+├── told.py           # Which admin warnings were said already, so a start does not repeat them
+├── autostart.py      # Windows: start.bat opens after signing in
 ├── start.bat / start.sh  # Start the bot through run.py (Windows / Linux, macOS)
 ├── fonts/            # Bundled caption families and their SIL OFL licenses
 ├── font_widths.py    # Advance widths for the new static fonts
@@ -677,7 +683,9 @@ server for about 10 minutes after the move.
 2. In `.env` set `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `BOT_API_URL=http://localhost:8081`
    and `BOT_API_FILES_DIR=./data/bot-api`. Remove any old `MAX_FILE_MB=20` / `MAX_OUTPUT_MB=48` lines.
 3. `docker compose up -d`, then start the bot. File limits become 2000 MB automatically.
-   (A `telegram-bot-api` program on PATH or in `bot-api/` is started by `run.py` like on Windows.)
+
+Without Docker (64-bit Linux, also a server set up by `install.sh`): leave `BOT_API_URL` empty. The bot
+downloads the program from the release `bot-api-linux` and starts it by itself, like on Windows.
 
 If the bot logs `Permission denied` when reading a download, make `data/bot-api` readable
 for the user running the bot (e.g. `sudo chmod -R a+rX data/bot-api`).
@@ -687,36 +695,45 @@ result upload that times out is tried once more.
 
 ## 24/7 Production Deployment
 
-### Linux (`systemd`)
+### Doim yoniq serverga ko'chirish (`/server`)
 
-Create `/etc/systemd/system/editorbot.service`:
+Bot universitet yoki uydagi kompyuterga bog'liq bo'lmasligi uchun. Ubuntu 24.04 (yoki Debian 12) server
+kerak: 4 yadro, 8 GB xotira yetadi. Dasturlash kerak emas, telefondan ham bo'ladi.
 
-```ini
-[Unit]
-Description=Reels & Stories Auto-Editor Telegram Bot
-After=network-online.target
-Wants=network-online.target
+1. Eski kompyuterda bot ishlab tursin va yangi versiyada bo'lsin (`/update`). `/camera` yoqilgan bo'lsin:
+   yangi server eski botga shu manzil orqali ulanadi.
+2. Botga `/server` yuboring. U bitta qator beradi (3 soat ishlaydi, hech kimga bermang).
+3. Serverga kiring (telefonda SSH ilovasi, masalan Termius: server manzili, `root`, parol), qatorni
+   qo'ying va Enter bosing. Qolganini `install.sh` qiladi.
+4. "✅ Bot shu serverda ishlayapti" chiqqach, botga bir marta `/camera` yuboring: Mini App uchun server
+   yangi manzil oladi (Cloudflare shartlarini server uchun ham egasi qabul qiladi).
 
-[Service]
-Type=simple
-User=ubuntu
-WorkingDirectory=/opt/editorbot
-ExecStart=/opt/editorbot/.venv/bin/python /opt/editorbot/run.py
-Restart=always
-RestartSec=5
-Environment=PYTHONUNBUFFERED=1
+Nima bo'ladi: server hamma dasturni o'rnatadi, shundan keyingina eski bot yangi xabar olishni to'xtatadi,
+navbatdagi videolarni tugatadi va bazani (foydalanuvchilar, bonuslar, Stars paketlari), `.env` ni,
+Windows'da turgan kalitlarni va cookies'ni shifrlangan bitta faylda beradi. Kalit faqat o'sha qatorda,
+Cloudflare faylni ocha olmaydi. Shu payt yozilgan xabarlar Telegram'da kutadi va yangi serverga keladi.
+Eski kompyuterdagi baza joyida qoladi. Server oxirigacha yetmasa, eski bot 20 daqiqadan keyin o'zi davom
+etadi. Uzilib qolsa, xuddi shu qatorni qayta yuboring.
 
-[Install]
-WantedBy=multi-user.target
-```
+Bitta tokenda ikki nusxa ishlamaydi (`home.py`): ko'chgan nusxa o'chadi va kompyuter keyin yonsa ham
+yonmaydi. Baribir o'sha yerda yoqish uchun `start.bat --here` (Linux: `./start.sh --here`), shunda serverdagisi
+o'zi o'chadi. `data` papkasini qo'lda nusxalamang, `/server` dan foydalaning.
 
-Enable and start:
+Ko'chmaydigani: ilovadan yuborilgan, lekin hali montaj qilinmagan va qayta montajga saqlangan videolar
+(24 soatlik nusxalar).
+
+Serverda foydali buyruqlar:
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now editorbot
-sudo journalctl -u editorbot -f
+sudo systemctl status editorbot
+sudo journalctl -u editorbot -n 50
 ```
+
+Kodsiz `install.sh` yangi, bo'sh bot o'rnatadi va tokenni so'raydi (yozilganda ko'rinmaydi).
+
+Nimasi boshqacha: YouTube va Instagram server manzillarini ko'proq bloklaydi, link orqali yuklash uchun
+`/cookies` kerak bo'lishi mumkin. AI kalitlari ishlamay qolsa, serverda nutqni tanish ham protsessorda
+bajariladi va sekin.
 
 ### macOS (`launchd`)
 
@@ -725,6 +742,13 @@ Create `~/Library/LaunchAgents/com.editorbot.plist` pointing `ProgramArguments` 
 ```bash
 launchctl load -w ~/Library/LaunchAgents/com.editorbot.plist
 ```
+
+### Windows (o'zi yonishi: `/autostart`)
+
+Botga `/autostart` yuborib, **Yoqish** ni bosing: Windows'ning Startup papkasiga kichik fayl qo'yiladi va
+kompyuter qayta yonib, shu foydalanuvchi bilan kirilganda `start.bat` o'zi ochiladi. Administrator huquqi
+kerak emas; Task Manager → Startup apps da ko'rinadi. Kirish oynasida turgan kompyuterda bot yonmaydi,
+buning uchun quyidagi xizmat (NSSM) yoki server kerak.
 
 ### Windows (NSSM / Task Scheduler)
 

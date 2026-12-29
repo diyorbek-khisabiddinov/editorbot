@@ -12,7 +12,9 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import time
+import traceback
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -20,7 +22,7 @@ from sqlite3 import Row
 from types import SimpleNamespace
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter, TelegramServerError
 from aiogram.filters import Command
 from aiogram.types import (
     BotCommand,
@@ -59,7 +61,11 @@ from app_chat import after_video, create_chat_routers, limit_markup
 from app_links import AppLinks
 from app_upload import APP_KEEP_HOURS, APP_VIDEO, app_video_id
 from app_api import LiveApi
+import autostart
 from camera_bot import AppCamera, create_camera_router
+from home import ELSEWHERE, Home
+from server_bot import autostart_hint, create_server_router, jobs_left, pack_for_move
+from server_move import Handover
 from ai_router import AiRouter
 from net_tls import setup_tls
 import bot_api_server
@@ -97,6 +103,7 @@ from styles import (
 )
 from worker import JobWorker
 from downloader import LinkDownloader, cleanup_stale_link_dirs, find_kept, find_link, keep_for_a_day
+from told import Told
 from subtitle_edit import MAX_CHARS, MAX_WORDS, SubtitleDraft
 from link_bot import EDIT_CALLBACK, create_link_router, link_report, ytdlp_maintenance
 from update_bot import create_update_router, report_last_run
@@ -1601,6 +1608,22 @@ def check_ffmpeg(settings: Settings) -> list[str]:
     return problems
 
 
+def ffmpeg_problems(settings: Settings) -> str:
+    """check_ffmpeg for a thread beside the running bot: what the admins should know, or ""."""
+    try:
+        problems = check_ffmpeg(settings)
+    except SystemExit as exc:
+        logger.error("%s", exc)
+        return f"⚠️ FFmpeg ochilmadi, videolar montaj qilinmaydi: {exc}"
+    except Exception:  # noqa: BLE001 - videos must not wait for a check that broke
+        logger.warning("The FFmpeg check failed.", exc_info=True)
+        return ""
+    if not problems:
+        return ""
+    return ("⚠️ FFmpeg'ning ba'zi filtrlari bu kompyuterda ishlamaydi, videolar ularsiz montaj qilinadi:\n"
+            + "\n".join(problems))
+
+
 def ffmpeg_version(ffmpeg_bin: str) -> str:
     try:
         first = subprocess.run(
@@ -1653,8 +1676,8 @@ def describe_file_limit(settings: Settings) -> str:
     if settings.local_bot_api:
         return f"{settings.max_file_mb} MB gacha (mahalliy Bot API server)"
     return (
-        f"{settings.max_file_mb} MB gacha (Telegram bulut serveri). 2 GB gacha uchun mahalliy "
-        "serverni sozlang: README, \"Large videos\""
+        f"{settings.max_file_mb} MB gacha (Telegram bulut serveri). 2 GB gacha ochish: my.telegram.org dagi "
+        "ikkita kalitni /setkey TELEGRAM_API_ID va /setkey TELEGRAM_API_HASH bilan yuboring"
     )
 
 
@@ -1709,18 +1732,41 @@ async def program_download_loop(notify, worker, request_exit, *, every: float = 
     return False
 
 
+HOME = Home(ROOT / "data")
+
+
+async def reach_telegram(bot: Bot, *, sleep=asyncio.sleep) -> User:  # noqa: ANN001
+    """The bot's own account. Waits as long as the internet or Telegram is away: at that moment a
+    start must not fail (after /update a failed start would even go back to the old version)."""
+    wait = 3.0
+    while True:
+        try:
+            return await bot.get_me()
+        except (TelegramNetworkError, TelegramServerError, TelegramRetryAfter) as exc:
+            logger.warning("Telegram can't be reached yet (%s); trying again in %d s.", type(exc).__name__, wait)
+        await sleep(wait)
+        wait = min(wait * 2, 30.0)
+
+
 async def main() -> int:
     """Run the bot; stop the local Bot API server it started (if any) on the way out."""
     early_logs: list[str] = []
+    opened: list[JobDatabase] = []
+    if problem := HOME.why_not():  # already running here, or moved to a server
+        print(f"\n{problem}\n", file=sys.stderr)
+        return 0
     server = await start_local_server(early_logs)
     try:
-        return await _run(early_logs)
+        return await _run(early_logs, opened)
     finally:
+        for db in opened:  # still open when the start failed half-way; its thread would keep the process alive
+            with contextlib.suppress(Exception):
+                await db.close()
         if server is not None:
             await asyncio.to_thread(server.stop)
 
 
-async def _run(early_logs: list[str]) -> int:
+async def _run(early_logs: list[str], opened: list[JobDatabase]) -> int:
     """Initialize services, clean stale temp dirs, and run bot + worker.
 
     Returns the process exit code: 0, or EXIT_UPDATE / EXIT_RESTART for run.py to start it again.
@@ -1735,10 +1781,18 @@ async def _run(early_logs: list[str]) -> int:
     # Local Bot API server (videos up to 2 GB) when it is set up and answers, else the cloud API.
     telegram = await connect_telegram(settings)
     settings = telegram.settings
-    ffmpeg_problems = check_ffmpeg(settings)
+    probe = Bot(token=settings.bot_token, session=telegram.session)
+    me = await reach_telegram(probe)
+    if not await HOME.may_run(probe):
+        print(f"\n{ELSEWHERE}\n", file=sys.stderr)
+        await probe.session.close()
+        return 0
+    if telegram.session is None:
+        await probe.session.close()
     cleanup_stale_tmp(settings.tmp_dir)
 
     db = JobDatabase(settings.db_path)
+    opened.append(db)
     await db.connect()
     crashed = await db.fail_crash_looping_jobs()
     await db.recover_stale_processing_jobs()
@@ -1759,30 +1813,23 @@ async def _run(early_logs: list[str]) -> int:
 
     dp = Dispatcher()
     pending: dict[str, PendingSelection] = {}
-    async def notify_admins(text: str, parse_mode: str | None = None) -> None:
+    async def notify_admins(text: str, parse_mode: str | None = None) -> bool:
+        reached = False
         for admin_id in list(settings.admin_ids):  # a copy: admins can be added meanwhile
             with contextlib.suppress(Exception):
                 await bot.send_message(admin_id, text[:4000], parse_mode=parse_mode)
+                reached = True
+        return reached
 
     ai.set_notifier(notify_admins)
-    if tls.problems:
-        await notify_admins("⚠️ Sertifikat sozlamasi: " + "; ".join(tls.problems))
-    for note in settings.ai.key_notes:
-        await notify_admins("ℹ️ " + note)
-    for note in telegram.notes:
-        await notify_admins("⚠️ " + note)
+    told = Told(HOME.folder / "told.json", env_file=ROOT / ".env")  # nothing is repeated at every start
+    ai.is_new = told.is_new
+
+    async def tell(key: str, text: str, days: float = 30.0) -> None:
+        if settings.admin_ids and told.is_new(key, text, days) and not await notify_admins(text):
+            told.forget(key)
+
     program_missing = await asyncio.to_thread(bot_api_server.waiting_for_download, ROOT)
-    if program_missing:
-        await notify_admins(
-            "⏳ Katta videolar (2 GB gacha) uchun server dasturini hali yuklab bo'lmadi (GitHub uni "
-            "yig'ayotgan bo'lishi mumkin). Bot har 10 daqiqada qayta urinadi va tayyor bo'lgach o'zi "
-            f"qayta yonadi. Hozircha videolar {settings.max_file_mb} MB gacha."
-        )
-    if ffmpeg_problems:
-        await notify_admins(
-            "⚠️ Some FFmpeg filters do not work on this PC; videos are still edited without them:\n"
-            + "\n".join(ffmpeg_problems)
-        )
     links = LinkDownloader(
         settings.links,
         tmp_dir=settings.tmp_dir,
@@ -1791,15 +1838,6 @@ async def _run(early_logs: list[str]) -> int:
         ffprobe_bin=settings.ffprobe_bin,
         notify=notify_admins,
     )
-    if settings.links.enabled:
-        await links.check_version()
-        problem = links.version_problem()
-        if problem:
-            await notify_admins("⚠️ " + problem)
-    if ai.providers and settings.ai.check_models:
-        # Catch retired or misspelled models now instead of failing silently on every video.
-        await ai.verify_models()
-
     admin_menu = tuple(c for c in ADMIN_COMMANDS if c != "ytdlp" or settings.links.enabled)
 
     async def set_chat_menu(commands: list[BotCommand], scope: object) -> object:
@@ -1822,8 +1860,6 @@ async def _run(early_logs: list[str]) -> int:
         checker = SubscriptionChecker(
             settings.subscription, fetch_member, exempt_ids=settings.admin_ids, notify=notify_admins
         )
-        me = await bot.get_me()
-        await checker.verify_bot_access(me.id)
         # No middleware any more: the bot, /buy and bought videos work for everyone; only a
         # free video asks for the channel (create_router's _check_limits).
         dp.include_router(create_subscription_router(db, checker))
@@ -1890,6 +1926,16 @@ async def _run(early_logs: list[str]) -> int:
             await asyncio.sleep(60)
         logger.warning("The menu button still opens the list of commands: the page or Telegram didn't answer.")
 
+    # /server: the bot moves to an always-on server with everything it knows (server_move.py).
+    handover = Handover(
+        data_dir=HOME.folder, worker=worker, notify=notify_admins,
+        jobs_left=partial(jobs_left, db), make_pack=partial(pack_for_move, settings),
+        stop_polling=lambda: (setattr(camera.uploads, "closed", True), request_exit(0)),
+    )
+    camera.uploads.move = handover.handle
+    dp.include_router(create_server_router(
+        admin_ids=settings.admin_ids, handover=handover, address=lambda: camera.address))
+
     camera.on_address = menu_button
     worker.keep_output = lambda: bool(camera.address)
     worker.app_markup = lambda lang, job_id, private: after_video(app, lang, job_id, private=private)
@@ -1944,15 +1990,58 @@ async def _run(early_logs: list[str]) -> int:
 
     dp.include_router(chat_last)
 
-    if await app.available():  # everything is inside the app: people's menu holds only the way in
-        menu.user_commands = APP_COMMANDS
-    await set_bot_commands(bot, menu.user_commands)
     if app.settings.enabled:
         await camera.start()
-        if note := camera.hint():
-            await notify_admins(note)
 
-    worker_task = asyncio.create_task(worker.run(), name="job-worker")
+    async def ffmpeg_first() -> None:
+        """Videos wait until it is known which filters FFmpeg can run here; answers don't."""
+        problems = await asyncio.to_thread(ffmpeg_problems, settings)
+        if problems:
+            await tell("ffmpeg", problems)
+        await worker.run()
+
+    async def start_checks() -> None:
+        """What takes a while, or is only told to the admins: beside the running bot, one after another.
+        On a PC that was just switched on these took minutes, and nobody got an answer until then."""
+        async def menus() -> None:
+            if await app.available():  # everything is inside the app: people's menu holds only the way in
+                menu.user_commands = APP_COMMANDS
+            await set_bot_commands(bot, menu.user_commands)
+
+        async def notes() -> None:
+            if tls.problems:
+                await tell("tls", "⚠️ Sertifikat sozlamasi: " + "; ".join(tls.problems), 1)
+            for i, note in enumerate(settings.ai.key_notes):
+                await tell(f"key-note:{i}", "ℹ️ " + note)
+            for i, note in enumerate(telegram.notes):
+                lasting = note == settings.file_limit_note
+                await tell(f"telegram:{i}", ("ℹ️ " if lasting else "⚠️ ") + note, 30 if lasting else 0)
+            if program_missing:
+                await tell("bot-api-program", (
+                    "⏳ Katta videolar (2 GB gacha) uchun server dasturini hali yuklab bo'lmadi (GitHub uni "
+                    "yig'ayotgan bo'lishi mumkin). Bot har 10 daqiqada qayta urinadi va tayyor bo'lgach o'zi "
+                    f"qayta yonadi. Hozircha videolar {settings.max_file_mb} MB gacha."), 1)
+            if app.settings.enabled and (note := camera.hint()):
+                await notify_admins(note)
+            if note := autostart_hint(HOME.folder):
+                await notify_admins(note)
+
+        async def channel() -> None:
+            if checker is not None:
+                await checker.verify_bot_access(me.id)
+
+        async def models() -> None:
+            # Catch retired or misspelled models now instead of failing silently on every video.
+            if ai.providers and settings.ai.check_models:
+                await ai.verify_models()
+
+        for check in (menus, notes, channel, models):
+            try:
+                await check()
+            except Exception:  # noqa: BLE001 - a check must never stop the bot
+                logger.warning("A check after the start failed (%s).", check.__name__, exc_info=True)
+
+    worker_task = asyncio.create_task(ffmpeg_first(), name="job-worker")
     sync_task = asyncio.create_task(sync.run(), name="dashboard-sync")
     async def notify_with_app(text: str, parse_mode: str | None = None) -> None:
         """"Updated" comes with a fresh Mini App button: after a restart the old one is out of date."""
@@ -1998,9 +2087,25 @@ async def _run(early_logs: list[str]) -> int:
         "Bot polling started (AI providers: %s, transcribe=%s, ffmpeg=%s).",
         ", ".join(ai.providers) or "none", settings.transcribe_backend, settings.ffmpeg_bin,
     )
+
+    async def leave_home() -> None:
+        await notify_admins("🏠 Bot endi boshqa kompyuterda yoki serverda ishlaydi, shu nusxasi o'chdi.")
+        request_exit(0)
+
+    home_task = asyncio.create_task(HOME.watch(bot, leave_home), name="home-watch")
+    checks_task = asyncio.create_task(start_checks(), name="start-checks")
+    logger.info("Ready to answer %.1f s after the start.", time.time() - started_at)
     try:
-        await dp.start_polling(bot)
+        await dp.start_polling(bot, close_bot_session=False)  # closed below, after the last videos
+        if handover.started:
+            moved = await handover.run([home_task, checks_task, remind_task, bonus_task, daily_task, links_task, program_task, sync_task])
+            exit_code[0] = 0 if moved else EXIT_RESTART
+            if moved:
+                with contextlib.suppress(OSError):
+                    autostart.turn_off()
     finally:
+        home_task.cancel()
+        checks_task.cancel()
         logger.info("Shutting down bot and worker...")
         await camera.stop(restart=exit_code[0] != 0)
         if daily_task is not None:
@@ -2028,5 +2133,25 @@ async def _run(early_logs: list[str]) -> int:
     return exit_code[0]
 
 
+def run_main() -> int:
+    try:
+        return asyncio.run(main())
+    except KeyboardInterrupt:
+        return 130
+    except BaseException:  # noqa: BLE001 - run.py shows it to the admins and starts the bot again
+        traceback.print_exc()
+        return 1
+
+
+def leave(code: int) -> None:
+    """End the process now. A thread that never finishes would otherwise keep a dead bot's process
+    alive, and run.py starts the bot again only once the process has ended."""
+    logging.shutdown()
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(Exception):
+            stream.flush()
+    os._exit(code)
+
+
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    leave(run_main())
