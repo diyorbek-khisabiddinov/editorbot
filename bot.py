@@ -70,6 +70,7 @@ from ai_router import AiRouter
 from net_tls import setup_tls
 import bot_api_server
 from bot_api_client import connect as connect_telegram
+from start_view import StartView, describe
 from stats import (
     collect,
     collect_invites,
@@ -581,6 +582,7 @@ def create_router(
     router = Router()
 
     drafts: dict[tuple[int, int], SubtitleDraft] = {}
+    start_view = StartView(app) if app is not None else None
 
     def _prune_pending() -> None:
         cutoff = time.monotonic() - PENDING_TTL_SEC
@@ -724,18 +726,12 @@ def create_router(
         """A button to the app's screen, in private chats while the app is connected to the bot."""
         return await app.open_button(lang, go, t(lang, key)) if app is not None and chat_id == user_id else None
 
-    async def _short_welcome(user: User, lang: str) -> str:
-        limits = t(lang, "edits.unlimited").capitalize() + "." if await _unlimited_edits(user) else t(
-            lang, "chat.free", daily=settings.user_daily_limit)
-        text = t(lang, "chat.start", limits=limits)
-        bonus = await db.get_bonus_videos(user.id)
-        if bonus and await db.is_fresh_invitee(user.id):
-            return t(lang, "inv.gift", bonus=bonus) + "\n\n" + text
-        return f"{text} {t(lang, 'chat.bonus', left=bonus)}" if bonus else text
+    async def _hello(message: Message, user: User, lang: str) -> None:
+        """/start: the clip and one button while the app is connected (start_view.py), else the long text."""
+        if start_view is None or message.chat.id != user.id or not await start_view.send(message.bot, message.chat.id, user, lang):
+            await answer_with_app(app, message, user, lang, await _welcome(user, lang))
 
-    async def _welcome(user: User, lang: str, chat_id: int = 0) -> str:
-        if await _app_button(chat_id, user.id, lang) is not None:
-            return await _short_welcome(user, lang)
+    async def _welcome(user: User, lang: str) -> str:
         if await _unlimited_edits(user):
             limits = t(lang, "edits.unlimited")
         else:
@@ -793,7 +789,7 @@ def create_router(
             await _ask_language(message)
             return
         lang = await _lang(message.from_user)
-        await answer_with_app(app, message, message.from_user, lang, await _welcome(message.from_user, lang, message.chat.id))
+        await _hello(message, message.from_user, lang)
 
     @router.message(Command("language", "lang"))
     async def cmd_language(message: Message) -> None:
@@ -814,8 +810,7 @@ def create_router(
         if callback.message is not None:
             with contextlib.suppress(Exception):
                 await callback.message.edit_text(t(code, "lang.saved"))  # type: ignore[union-attr]
-            welcome = await _welcome(callback.from_user, code, getattr(event_chat(callback), "id", 0))
-            await answer_with_app(app, callback.message, callback.from_user, code, welcome)
+            await _hello(callback.message, callback.from_user, code)  # type: ignore[arg-type]
 
     @router.message(Command("settings"))
     async def cmd_settings(message: Message) -> None:
@@ -2030,12 +2025,15 @@ async def _run(early_logs: list[str], opened: list[JobDatabase]) -> int:
             if checker is not None:
                 await checker.verify_bot_access(me.id)
 
+        async def words() -> None:
+            await describe(bot)  # above the Start button, where the owner wrote nothing
+
         async def models() -> None:
             # Catch retired or misspelled models now instead of failing silently on every video.
             if ai.providers and settings.ai.check_models:
                 await ai.verify_models()
 
-        for check in (menus, notes, channel, models):
+        for check in (menus, notes, channel, words, models):
             try:
                 await check()
             except Exception:  # noqa: BLE001 - a check must never stop the bot

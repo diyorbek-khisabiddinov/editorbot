@@ -167,14 +167,22 @@ class RefreshTests(unittest.TestCase):
             old = message(bot)
             await answer_with_app(app, old, user(), "uz", "hi")  # switched off: under the text field
             self.assertTrue(old.replies[0][1]["reply_markup"].keyboard)
-            app.address = lambda: ONE
+            app.address, app.settle = (lambda: ONE), 0.0
             for _ in range(2):
                 msg = message(bot)
                 await answer_with_app(app, msg, user(), "uz", "hi")
                 button = msg.replies[0][1]["reply_markup"].inline_keyboard[0][0]
                 self.assertEqual(address_in(button.web_app.url), ONE)
                 self.assertNotIn("app=", button.web_app.url)  # nothing of the person's in the address
+                await asyncio.sleep(0.01)
             self.assertEqual(sent, [(5, "ReplyKeyboardRemove"), (5, 77)])  # the old button goes, once
+            app.address = lambda: None  # a restart put it there again: it goes again
+            await answer_with_app(app, message(bot), user(), "uz", "hi")
+            app.address = lambda: ONE
+            for _ in range(2):
+                await answer_with_app(app, message(bot), user(), "uz", "hi")
+                await asyncio.sleep(0.01)
+            self.assertEqual(sent, [(5, "ReplyKeyboardRemove"), (5, 77)] * 2)
             app.address = lambda: ""  # the tunnel is still opening: the button gets its address later
             button = await app.open_button("uz", "bal")
             assert button is not None

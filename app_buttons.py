@@ -76,7 +76,7 @@ def rows_of(markup: Any) -> list[list[dict]] | None:
         out = []
         for button in row:
             item = {"text": button.text}
-            for name in ("callback_data", "url"):
+            for name in ("callback_data", "url", "style"):
                 if value := getattr(button, name, None):
                     item[name] = value
             if web_app := getattr(button, "web_app", None):

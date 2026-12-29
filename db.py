@@ -255,6 +255,8 @@ class JobDatabase:
             """
         )
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_events_ts ON events (ts);")
+        # Files the bot sends again and again (start_view.py): Telegram's id for them, so they go up once.
+        await conn.execute("CREATE TABLE IF NOT EXISTS sent_files (key TEXT PRIMARY KEY, file_id TEXT NOT NULL);")
         # Messages with a button that opens the Mini App (app_buttons.py): `address` is the bot's in it.
         await conn.execute(
             """
@@ -480,6 +482,20 @@ class JobDatabase:
         ) as cur:
             row = await cur.fetchone()
         return int(row[0] or 0) if row else 0
+
+    async def last_event(self, user_id: int, kind: str) -> int:
+        """The number of this user's newest `kind` event, 0 when there is none: newer is larger."""
+        rows = await self.fetch_all("SELECT MAX(id) FROM events WHERE user_id = ? AND kind = ?;", (user_id, kind[:32]))
+        return int(rows[0][0] or 0)
+
+    async def get_sent_file(self, key: str) -> str:
+        rows = await self.fetch_all("SELECT file_id FROM sent_files WHERE key = ?;", (key,))
+        return str(rows[0][0]) if rows else ""
+
+    async def save_sent_file(self, key: str, file_id: str) -> None:
+        conn = self._require_conn()
+        await conn.execute("INSERT OR REPLACE INTO sent_files (key, file_id) VALUES (?, ?);", (key, file_id))
+        await conn.commit()
 
     async def prune_events(self, older_than_sec: float = 180 * 86400.0) -> None:
         """Keep the events table small: drop entries older than ~6 months."""
