@@ -114,7 +114,7 @@ class RouterTests(unittest.TestCase):
         data = asyncio.run(router.chat_json("edit", "sys", "user"))
         self.assertEqual(data, {"cut": [2]})
         self.assertEqual(router.chains["edit"][0].dead_reason, "retired or unknown")
-        self.assertTrue(any("no longer available" in a for a in alerts))
+        self.assertTrue(any("modeli endi yo'q" in a for a in alerts))
         # The dead model is not tried again.
         transport.calls.clear()
         asyncio.run(router.chat_json("edit", "sys", "other"))
@@ -173,7 +173,7 @@ class RouterTests(unittest.TestCase):
 
         router, _, alerts = make_router(handler)
         summary = asyncio.run(router.verify_models())
-        self.assertIn("groq:openai/gpt-oss-120b is not available", summary)
+        self.assertIn("groq:openai/gpt-oss-120b modeli yo'q", summary)
         self.assertEqual([r.label for r in router.usable("edit")], ["gemini:gemini-3.5-flash-lite"])
         self.assertEqual(len(alerts), 1)
 

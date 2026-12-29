@@ -222,7 +222,7 @@ class WorkerErrorReportTests(unittest.TestCase):
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0][0], 1)
         self.assertIn("No such filter", sent[0][1])
-        self.assertIn("'render'", sent[0][1])
+        self.assertIn("bosqich: render", sent[0][1])
         self.assertNotIn("No such filter", statuses[-1])  # the user sees only the friendly message
 
     def test_admin_sender_sees_the_reason_in_the_status(self) -> None:

@@ -189,7 +189,7 @@ class FreeModelFallbackTests(unittest.TestCase):
         out = asyncio.run(router.chat_json("listen", "s", "u", audio=(b"x", "mp3")))
         self.assertEqual(out, {"lines": ["Salom."], "langs": ["uz"]})
         self.assertEqual([r.model for r in router.usable("listen")], ["gemini-3.8-flash", "gemini-3.5-flash-lite"])
-        self.assertTrue(any("no quota" in a for a in alerts))
+        self.assertTrue(any("limit yo'q" in a for a in alerts))
 
     def test_rate_limit_on_one_model_does_not_block_the_key_for_others(self) -> None:
         def handler(call):

@@ -83,7 +83,7 @@ class TransientRetryTests(unittest.TestCase):
         self.assertEqual(len(transport.calls), 9)  # 3 models x (1 try + 2 retries)
         failed = [a for a in alerts if "hech bir model bajara olmadi" in a]
         self.assertEqual(len(failed), 1)
-        self.assertIn("after 2 retries", failed[0])
+        self.assertIn("2 marta qayta urinildi", failed[0])
 
     def test_next_part_after_giving_up_falls_back_at_once(self) -> None:
         router, transport, _, sleeps = make(lambda c: BUSY)
