@@ -25,6 +25,7 @@ page goes back to Telegram's own way (miniapp.py), so nothing depends on this.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import html
@@ -52,6 +53,7 @@ logger = logging.getLogger(__name__)
 
 RECENT = 48 * 3600.0
 MAX_JOBS = 12
+SUBSCRIBED_WAIT = 2.0  # seconds; Telegram may be slow and the page must not wait for it
 MAX_ERRORS_A_DAY = 20  # from one user
 MAX_FIXES = 400  # corrected lines at once: more than a video of the longest length has
 LINK_SECONDS = 6 * 3600
@@ -73,10 +75,12 @@ class LiveApi:
     def __init__(self, *, app: MiniApp, bot: Any, secret: str, menu: Any = None,
                  progress: Callable[[], dict[int, tuple[str, float]]] = dict,
                  reasons: Callable[[], dict[int, str]] = dict,
+                 subscribed: Callable[[int], Awaitable[bool]] | None = None,
                  clock: Callable[[], float] = time.time) -> None:
         self.app, self.db, self.cfg, self.bot, self.menu = app, app.db, app.cfg, bot, menu
         self._progress = progress  # worker.JobWorker.progress: job -> (step, percent)
         self._reasons = reasons  # worker.JobWorker.reasons: failed job -> what the user was told
+        self._subscribed = subscribed  # subscription.SubscriptionChecker.is_allowed; None: no channel asked for
         self._clock = clock
         self._key = hashlib.sha256(b"editorbot app video\0" + secret.encode()).digest()
         self._scripts: dict[int, dict] = {}  # user -> the last answer, or {"busy": 1}
@@ -112,7 +116,14 @@ class LiveApi:
 
     # --- Answers ----------------------------------------------------------------------------
     async def _state(self, user: User, lang: str, _data: dict) -> dict:
-        return {**await self.app.state(self.bot, user, lang), "jobs": await self.jobs(user.id, lang)}
+        data = {**await self.app.state(self.bot, user, lang), "jobs": await self.jobs(user.id, lang)}
+        # Only so the page can say it before a video is chosen; the bot still checks it for each free video.
+        if self._subscribed is not None and "ch" in data:
+            try:
+                data["sm"] = int(await asyncio.wait_for(self._subscribed(user.id), SUBSCRIBED_WAIT))
+            except Exception:  # noqa: BLE001 - can't tell: the page then says nothing
+                logger.debug("The page's subscription check did not answer", exc_info=True)
+        return data
 
     async def _jobs_only(self, user: User, lang: str, _data: dict) -> dict:
         return {"jobs": await self.jobs(user.id, lang)}

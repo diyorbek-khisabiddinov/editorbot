@@ -1565,8 +1565,8 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "👥 Досыңызға шақыруды қосымшадан жібересіз.", "👥 You can send your invitation from the app.",
     ),
     "chat.language": (
-        "🌐 Bot tili ilovada, «Profil» bo'limining oxirida.", "🌐 Язык бота в приложении, внизу раздела «Профиль».",
-        "🌐 Бот тілі қосымшада, «Профиль» бөлімінің соңында.", "🌐 The bot's language is in the app, at the end of Profile.",
+        "🌐 Bot tili ilovada, «Profil» bo'limining tepasida.", "🌐 Язык бота в приложении, вверху раздела «Профиль».",
+        "🌐 Бот тілі қосымшада, «Профиль» бөлімінің жоғарғы жағында.", "🌐 The bot's language is in the app, at the top of Profile.",
     ),
     "chat.camera": (
         "🎥 Suflyorli kamera ilovada.", "🎥 Камера с суфлёром в приложении.",

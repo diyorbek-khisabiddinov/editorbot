@@ -502,13 +502,18 @@ Server kerak emas, hamma buyruqlar avvalgidek ishlayveradi.
 
 `/camera` yoqilgan bo'lsa, ilova bot bilan to'g'ridan to'g'ri gaplashadi (`app_api.py`) va chatga qaytarmaydi:
 
-- **Ekranlar:** «Bosh» (galereyadan, kameradan yoki linkdan video, hozir ketayotgan montaj, ssenariy), «Videolar»,
-  «Uslub» (tayyor uslublar va 4 guruhli nozik sozlash), «Profil» (balans, paketlar, taklif, bot tili). Tugma
+- **Bosh sahifa:** tepada bitta karta hozirgi holatni aytadi (yangi odamga oldin/keyin namunasi, yuborilyapti, montaj
+  foizi, tayyor video, xato sababi), tagida doim o'sha tugma: «Videoni tanlash». Video qolmagan yoki kanalga obuna
+  kerak bo'lsa, bu video tanlanishidan oldin aytiladi (`/app/state` dagi `sm`, tekshirishni bot qiladi).
+- **Galereyadan video 3 bosishda:** «Videoni tanlash», video, «Montaj qilish». Orada video o'z uslubida ko'rinadi va
+  oldindan yuborilib turadi. Yuborish kodi suflyor sahifasidagi bilan bir xil (`// <sending>` bo'lagi, test solishtiradi).
+- **Ekranlar:** «Bosh», «Videolar»,
+  «Uslub» (tayyor uslublar va 4 guruhli nozik sozlash), «Profil» (bot tili tepada, balans, paketlar, taklif). Tugma
   manzilidagi `&go=` kerakli ekranni ochadi: `vids`, `style`, `set`, `script`, `bal`, `inv` (taklif), `cam`
   (kamera), `v12` (12-video).
 - **Tanlov o'zi saqlanadi**, bot bilan aloqa bor paytda «Saqlash» bosish kerak emas.
 - **Ssenariy** ilovada chiqadi: hook tanlash, nusxa olish, boshqa variant, boshqa til, bir bosishda suflyorga.
-- **Videolarim**: navbat, montaj foizi, tayyor videoni ko'rish, telefonga saqlash, qayta montaj, navbatdan olish.
+- **Videolarim**: navbat, montaj foizi, tayyor videoni ko'rish, telefonga saqlash, boshqa uslubda qayta montaj, navbatdan olish.
   Tayyor video ilova uchun 24 soat turadi (diskda 5 GB dan kam joy qolsa, saqlanmaydi), chatga ham keladi.
 - **Subtitrni tuzatish:** tayyor video ostidagi tugma gaplarni vaqti bilan ochadi. Vaqti bosilsa, o'sha joyi
   eshitiladi, matn joyida to'g'rilanadi, keyin hammasi bitta qayta montaj bo'lib ketadi (chatdagidek 1 ta video

@@ -1906,7 +1906,7 @@ async def _run(early_logs: list[str], opened: list[JobDatabase]) -> int:
 
     camera = AppCamera(settings, data_dir=settings.db_path.parent, on_video=app_video)
     camera.live(LiveApi(app=app, bot=bot, secret=settings.bot_token, menu=menu, progress=lambda: worker.progress,
-                        reasons=lambda: worker.reasons))
+                        reasons=lambda: worker.reasons, subscribed=checker.is_allowed if checker else None))
 
     async def menu_button(address: str) -> None:
         """The button left of the text field opens the app, always with the address of this moment.

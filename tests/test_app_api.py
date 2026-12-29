@@ -491,7 +491,69 @@ class AddressTests(unittest.TestCase):
         self.assertEqual(json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))), {"u": "https://one.trycloudflare.com", "t": 1000})
 
 
+class SubscribedTests(Base):
+    """The page may say it before a video is chosen; only the bot decides."""
+
+    def state(self, check, **cfg) -> dict:  # type: ignore[no-untyped-def]
+        got: dict = {}
+
+        async def body(env) -> None:  # type: ignore[no-untyped-def]
+            env.api._subscribed = check
+            status, answer = await env.ask("GET", "/app/state")
+            self.assertEqual(status, 200)
+            got.update(answer)
+
+        self.go(body, cfg=cfg)
+        return got
+
+    def test_said_to_the_page(self) -> None:
+        asked = []
+
+        def says(value: bool):  # type: ignore[no-untyped-def]
+            async def check(user_id: int) -> bool:
+                asked.append(user_id)
+                return value
+            return check
+
+        channel = {"subscription": SubscriptionSettings(channel="@khissabiddin")}
+        self.assertEqual(self.state(says(True), **channel)["sm"], 1)
+        self.assertEqual(self.state(says(False), **channel)["sm"], 0)
+        self.assertEqual(asked, [5, 5])
+        self.assertNotIn("sm", self.state(says(False)), "no channel is asked for")
+        self.assertNotIn("sm", self.state(None, **channel))
+        self.assertEqual(asked, [5, 5])
+
+    def test_a_slow_or_failing_check_holds_nothing_up(self) -> None:
+        async def fails(user_id: int) -> bool:
+            raise RuntimeError("Telegram")
+
+        async def hangs(user_id: int) -> bool:
+            await asyncio.sleep(30)
+            return False
+
+        channel = {"subscription": SubscriptionSettings(channel="@khissabiddin")}
+        with mock.patch("app_api.SUBSCRIBED_WAIT", 0.05):
+            for check in (fails, hangs):
+                state = self.state(check, **channel)
+                self.assertNotIn("sm", state)
+                self.assertEqual(state["ch"], "@khissabiddin")
+
+
 class PageTests(unittest.TestCase):
+    def test_both_pages_send_a_video_the_same_way(self) -> None:
+        """A page is one file, so the sending code is in both: a fix in one must reach the other."""
+        pages = [(PAGE_FILE.parents[1] / d / "index.html").read_text(encoding="utf-8") for d in ("app", "teleprompter")]
+        first, second = (p.split("// <sending>")[1].split("// </sending>")[0] for p in pages)
+        self.assertGreater(len(first), 2000)
+        self.assertEqual(first, second)
+
+    def test_the_sample_on_the_home_page_loads_no_video(self) -> None:
+        page = PAGE_FILE.read_text(encoding="utf-8")
+        top = page.split("function drawTop()", 1)[1].split("function gate(", 1)[0]
+        self.assertIn("previews/before.jpg", top)
+        self.assertNotIn(".mp4\"", top.replace('}.mp4"', ""))
+        self.assertLess((PAGE_FILE.parent / "previews/before.jpg").stat().st_size, 20_000)
+
     def test_the_page_asks_what_the_bot_answers(self) -> None:
         import re
 
