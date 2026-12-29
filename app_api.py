@@ -12,6 +12,7 @@ page goes back to Telegram's own way (miniapp.py), so nothing depends on this.
     GET  /app/script            the last answer to that, for a phone that slept while it was written
     POST /app/start             {"v": video}: a video that waited for a credit
     POST /app/again             {"job": number}: the same video in the style that is saved now
+    POST /app/job               {"job": number}: one video, also when it is older than the list
     POST /app/subs              {"job": number}: the timed lines of a finished video's text
     POST /app/subfix            {"job": number, "c": {"3": "corrected line"}}: that video with its text corrected
     POST /app/link              {"t": pasted text}: download the video behind a link
@@ -54,6 +55,8 @@ MAX_JOBS = 12
 MAX_ERRORS_A_DAY = 20  # from one user
 MAX_FIXES = 400  # corrected lines at once: more than a video of the longest length has
 LINK_SECONDS = 6 * 3600
+_JOB_SQL = ("SELECT id, status, duration_sec, created_at, finished_at, options, error_message, file_id, file_unique_id, "
+            "file_size_bytes, caption_plan IS NOT NULL AS caption_plan FROM jobs ")
 
 
 def plain(text: str) -> str:
@@ -82,7 +85,7 @@ class LiveApi:
             "POST /app/script": self._script, "POST /app/start": self._start, "POST /app/again": self._again,
             "POST /app/cancel": self._cancel, "POST /app/invite": self._invite,
             "POST /app/subs": self._subs, "POST /app/subfix": self._subfix,
-            "POST /app/link": self._link, "POST /app/linkedit": self._link_edit,
+            "POST /app/link": self._link, "POST /app/job": self._one_job, "POST /app/linkedit": self._link_edit,
             "POST /app/error": self._error,
         }
 
@@ -270,43 +273,52 @@ class LiveApi:
     # --- Videos -------------------------------------------------------------------------------
     async def jobs(self, user_id: int, lang: str) -> list[dict]:
         rows = await self.db.fetch_all(
-            "SELECT id, status, duration_sec, created_at, finished_at, options, error_message, file_id, file_unique_id, "
-            "file_size_bytes, caption_plan IS NOT NULL AS caption_plan FROM jobs "
-            "WHERE user_id = ? AND style != 'preview' AND created_at > ? ORDER BY id DESC LIMIT ?;",
+            _JOB_SQL + "WHERE user_id = ? AND style != 'preview' AND created_at > ? ORDER BY id DESC LIMIT ?;",
             (user_id, self._clock() - RECENT, MAX_JOBS))
         # Sent from the app, but a limit or the channel stands in the way (bot.py keeps them a day).
         out: list[dict] = [{"id": token, "st": "need", "v": token, "t": int(at), "d": round(seconds)}
                            for token, (uid, seconds, at) in self.app.waiting.items()
                            if uid == user_id and at > self._clock() - APP_KEEP_HOURS * 3600
                            and find_kept(self.cfg.tmp_dir, app_video_id(user_id, token)) is not None][::-1]
-        running = self._progress()
         for row in rows:
-            job: dict[str, Any] = {"id": int(row["id"]), "t": int(row["created_at"]), "d": round(float(row["duration_sec"] or 0))}
-            if row["options"]:
-                job["s"] = summary(EditOptions.from_json(row["options"]), lang).split(" · ")[0]  # the style's name
-            status = row["status"]
-            if status == "pending":
-                job |= {"st": "wait", "n": await self.db.get_queue_position(job["id"])}
-            elif status == "processing":
-                step, percent = running.get(job["id"], ("download", 0.0))
-                job |= {"st": "run", "w": t(lang, STAGES.get(step, ("st.other",))[0]), "p": round(percent)}
-            elif status == "done":
-                job["st"] = "done"
-                if find_kept(self.cfg.tmp_dir, out_video_id(job["id"])) is not None:
-                    job["v"] = self.sign_video(user_id, job["id"])
-                if self.app.has_subtitles(row):
-                    job["c"] = 1
-            elif row["error_message"] == "cancelled by user":
-                continue
-            else:
-                job["st"] = "fail"
-                if reason := self._reasons().get(job["id"]):
-                    job["y"] = plain(reason)
-            out.append(job)
+            if (job := await self._job(row, user_id, lang)) is not None:
+                out.append(job)
         if self.app.links is not None:
             out += self.app.links.rows(user_id, lang, self.sign_link)
             out.sort(key=lambda job: -job["t"])
         return out
+
+    async def _job(self, row: Any, user_id: int, lang: str) -> dict | None:
+        job: dict[str, Any] = {"id": int(row["id"]), "t": int(row["created_at"]), "d": round(float(row["duration_sec"] or 0))}
+        if row["options"]:
+            job["s"] = summary(EditOptions.from_json(row["options"]), lang).split(" · ")[0]  # the style's name
+        status = row["status"]
+        if status == "pending":
+            job |= {"st": "wait", "n": await self.db.get_queue_position(job["id"])}
+        elif status == "processing":
+            step, percent = self._progress().get(job["id"], ("download", 0.0))
+            job |= {"st": "run", "w": t(lang, STAGES.get(step, ("st.other",))[0]), "p": round(percent)}
+        elif status == "done":
+            job["st"] = "done"
+            if find_kept(self.cfg.tmp_dir, out_video_id(job["id"])) is not None:
+                job["v"] = self.sign_video(user_id, job["id"])
+            if self.app.has_subtitles(row):
+                job["c"] = 1
+        elif row["error_message"] == "cancelled by user":
+            return None
+        else:
+            job["st"] = "fail"
+            if reason := self._reasons().get(job["id"]):
+                job["y"] = plain(reason)
+        return job
+
+    async def _one_job(self, user: User, lang: str, data: dict) -> dict:
+        """The video a button in the chat names; it may be older than the list."""
+        job_id = data.get("job")
+        if type(job_id) is not int or not 0 < job_id < 1 << 62:
+            raise Refused(400, "request")
+        rows = await self.db.fetch_all(_JOB_SQL + "WHERE id = ? AND user_id = ? AND style != 'preview';", (job_id, user.id))
+        return {"job": await self._job(rows[0], user.id, lang) if rows else None}
 
     def _sign(self, text: str) -> str:
         return hmac.new(self._key, text.encode(), hashlib.sha256).hexdigest()[:32]
