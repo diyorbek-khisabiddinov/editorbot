@@ -1,6 +1,7 @@
 """What /start shows while the Mini App is connected: a short before/after clip, two lines that say
-what the bot does, one button that says what the person gets. The clip looks like the sample on the
-app's home page (docs/app), so the chat and the app read as one thing.
+what the bot does, one button that says what the person gets. The same person speaks in the sample on
+the app's home page (docs/app), so the chat and the app read as one thing. That person is not real:
+media/README.md says where the face comes from.
 
 The text is what matters: the clip goes up to Telegram once per language, is sent by its file id
 after that, and when it can't be sent the same text goes out without it. Also here: what a person
@@ -24,7 +25,7 @@ from miniapp import MiniApp, local_day_start
 logger = logging.getLogger(__name__)
 
 CLIPS = Path(__file__).resolve().parent / "media"
-CLIP_SIZE, CLIP_SECONDS = 720, 6
+CLIP_WIDTH, CLIP_HEIGHT, CLIP_SECONDS = 720, 900, 9
 CLIP_TIMEOUT = 25  # seconds; a slow line must not hold the text up for long
 
 
@@ -45,7 +46,10 @@ class StartView:
         left = max(0, daily - used) + bonus + paid
         if bonus and await self.db.is_fresh_invitee(user.id):  # came by a friend's link: the gift goes first
             what.insert(0, t(lang, "chat.gift", bonus=bonus))
+            button = "chat.first_btn"
         elif left:
+            if not paid and not await self.db.has_sent_a_video(user.id):
+                button = "chat.first_btn"
             what.append(t(lang, "chat.free", daily=daily) if left == daily and not used and not bonus + paid
                         else t(lang, "chat.left", left=left))
         else:
@@ -90,7 +94,7 @@ class StartView:
             try:
                 sent = await bot.send_animation(
                     chat_id, media, caption=text, parse_mode="HTML", reply_markup=markup, duration=CLIP_SECONDS,
-                    width=CLIP_SIZE, height=CLIP_SIZE, request_timeout=CLIP_TIMEOUT)
+                    width=CLIP_WIDTH, height=CLIP_HEIGHT, request_timeout=CLIP_TIMEOUT)
             except Exception as exc:  # noqa: BLE001
                 logger.info("The start clip did not go out: %s", exc)
                 if media is known and "bad request" in str(exc).lower():

@@ -1153,6 +1153,9 @@ class JobDatabase:
         )
         return bool(rows)
 
+    async def has_sent_a_video(self, user_id: int) -> bool:
+        return bool(await self.fetch_all("SELECT 1 FROM jobs WHERE user_id = ? LIMIT 1;", (user_id,)))
+
     async def referral_counts(self, user_id: int) -> tuple[int, int]:
         """(friends who came by this user's link, of them who finished a video)."""
         rows = await self.fetch_all(

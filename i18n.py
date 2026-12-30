@@ -1542,11 +1542,12 @@ _T: dict[str, tuple[str, str, str, str]] = {
     ),
     # --- the chat while the app is connected (app_chat.py): short, and always with a button ---
     "chat.start": (
-        "<b>Videongizni tanlang, montajini bot qiladi.</b>\nPauzalarni kesadi, subtitr qo'yadi.",
-        "<b>Выберите видео, а смонтирует его бот.</b>\nВырежет паузы, добавит субтитры.",
-        "<b>Бейнені таңдаңыз, монтажын бот жасайды.</b>\nҮзілістерді қияды, субтитр қосады.",
-        "<b>Choose a video, the bot edits it.</b>\nIt cuts the pauses and adds subtitles.",
+        "<b>Siz gapiring, qolganini bot qiladi.</b>\nVideongiz pauzalarsiz va subtitrli bo'lib qaytadi.",
+        "<b>Вы говорите, остальное делает бот.</b>\nВидео вернётся без пауз и с субтитрами.",
+        "<b>Сіз сөйлеңіз, қалғанын бот жасайды.</b>\nБейнеңіз үзіліссіз, субтитрмен қайтады.",
+        "<b>You talk, the bot does the rest.</b>\nYour video comes back without pauses, with subtitles.",
     ),
+    "chat.first_btn": ("✨ Bepul sinab ko'rish", "✨ Попробовать бесплатно", "✨ Тегін байқап көру", "✨ Try it free"),
     "chat.start_btn": ("🎬 Videoni montaj qilish", "🎬 Смонтировать видео", "🎬 Бейнені монтаждау", "🎬 Edit my video"),
     "chat.invite_btn": ("🎁 {n} ta video olish", "🎁 Получить видео: {n}", "🎁 {n} бейне алу", "🎁 Get {n} videos"),
     "chat.gift": (
@@ -1568,10 +1569,10 @@ _T: dict[str, tuple[str, str, str, str]] = {
     ),
     # what a person reads before pressing Start (start_view.describe)
     "about.long": (
-        "Videongizni tanlang, montajini bot qiladi.\n\n✂️ Pauzalarni kesadi\n💬 Subtitr qo'yadi\n🎬 Reels, TikTok va Shorts uchun tayyorlaydi\n\nHar kuni bepul.",
-        "Выберите видео, а смонтирует его бот.\n\n✂️ Вырежет паузы\n💬 Добавит субтитры\n🎬 Подготовит для Reels, TikTok и Shorts\n\nКаждый день бесплатно.",
-        "Бейнені таңдаңыз, монтажын бот жасайды.\n\n✂️ Үзілістерді қияды\n💬 Субтитр қосады\n🎬 Reels, TikTok және Shorts үшін дайындайды\n\nКүн сайын тегін.",
-        "Choose a video, the bot edits it.\n\n✂️ Cuts the pauses\n💬 Adds subtitles\n🎬 Gets it ready for Reels, TikTok and Shorts\n\nFree every day.",
+        "Siz gapiring, qolganini bot qiladi.\n\n✂️ Pauzalarni kesadi\n💬 Subtitr qo'yadi\n🎬 Reels, TikTok va Shorts uchun tayyorlaydi\n\nHar kuni bepul.",
+        "Вы говорите, остальное делает бот.\n\n✂️ Вырежет паузы\n💬 Добавит субтитры\n🎬 Подготовит для Reels, TikTok и Shorts\n\nКаждый день бесплатно.",
+        "Сіз сөйлеңіз, қалғанын бот жасайды.\n\n✂️ Үзілістерді қияды\n💬 Субтитр қосады\n🎬 Reels, TikTok және Shorts үшін дайындайды\n\nКүн сайын тегін.",
+        "You talk, the bot does the rest.\n\n✂️ Cuts the pauses\n💬 Adds subtitles\n🎬 Gets it ready for Reels, TikTok and Shorts\n\nFree every day.",
     ),
     "about.short": (
         "Videongizni tanlang, bot pauzalarni kesadi va subtitr qo'yadi. Har kuni bepul.",
