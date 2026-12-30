@@ -144,7 +144,7 @@ body.dirty #app{padding-bottom:calc(var(--nav) + var(--sb) + 104px)}
 .ba{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:13px}
 .pane{position:relative;display:block;width:100%;height:clamp(150px,26vh,214px);border-radius:20px;overflow:hidden;background:var(--s2);container-type:inline-size}
 .pane img,.pane video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 22%}
-.pane.b4 img{filter:grayscale(.75) brightness(.78)}.pane.af img{animation:punch 4s steps(1) infinite}@keyframes punch{0%{transform:none}50%{transform:scale(1.13)}}
+.pane.b4 img{object-position:50% 50%}.pane.af img{object-position:50% 50%}.pane.af .on{bottom:21%}
 .pane .on{position:absolute;left:0;right:0;bottom:9%;display:flex;justify-content:center}
 .ba .track{height:20px;margin-top:8px}.ba .seg,.ba .gap{border-radius:5px}.ba .b4t .seg{background:#6d7464}.ba .seg i,.ba .head-l{display:none}
 .cl{display:flex;justify-content:space-between;margin-top:5px;font-size:15px;font-variant-numeric:tabular-nums;color:var(--mute)}.cl b{color:var(--ink);font-weight:650}
@@ -825,7 +825,7 @@ function drawTop() {
         (what === "done" ? (j.c ? inner(`data-do="fix" ${id} data-u="${esc(videoAt(j))}"`, T.fixT) : "") + inner(`data-do="restyle" ${id}`, T.otherS) : "") + `</div></div></div>`
     : what === "fail" || what === "bad" ? hero(what === "bad" ? T.badL : T.jFail, String(j.y || T.failQ).slice(0, 220), what === "bad" ? inner('data-do="linkS"', T.otherL) : "", ring(ic("warn"), 0, "no"))
     : what === "soon" ? '<div class="hero sk" style="height:150px"></div>'
-    : what === "show" && !empty ? `<div class="hero"><h2>${esc(T.heroT)}</h2><div class="ba"><div><div class="pane b4"><img src="previews/before.jpg" alt=""></div><div class="b4t"><div class="track" id="tl0"></div></div><div class="cl"><b>${esc(T.before)}</b><span id="tn0"></span></div></div><div><div class="pane af"><img src="previews/before.jpg" alt=""><div class="on" id="hCap"></div></div><div><div class="track" id="tl1"></div></div><div class="cl"><b>${esc(T.after)}</b><span id="tn1"></span></div></div></div></div>`
+    : what === "show" && !empty ? `<div class="hero"><h2>${esc(T.heroT)}</h2><div class="ba"><div><div class="pane b4"><img src="previews/before.jpg" alt=""></div><div class="b4t"><div class="track" id="tl0"></div></div><div class="cl"><b>${esc(T.before)}</b><span id="tn0"></span></div></div><div><div class="pane af"><img src="previews/after.jpg" alt=""><div class="on" id="hCap"></div></div><div><div class="track" id="tl1"></div></div><div class="cl"><b>${esc(T.after)}</b><span id="tn1"></span></div></div></div></div>`
     : "";
   if ($("tl0")) { timeline($("tl0"), $("tn0"), "off", 1); timeline($("tl1"), $("tn1"), "normal", 1); captions(); }
   gate(what);
