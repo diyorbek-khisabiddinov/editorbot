@@ -1504,6 +1504,10 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "cmd.app": ("Ilovani ochish", "Открыть приложение", "Қосымшаны ашу", "Open the app"),
     "app.btn": ("📱 Ilova", "📱 Приложение", "📱 Қосымша", "📱 App"),
     "app.open_btn": ("📱 Ilovani ochish", "📱 Открыть приложение", "📱 Қосымшаны ашу", "📱 Open the app"),
+    "app.kb_gone": (
+        "Ilova endi xabar ostidagi tugmadan ochiladi.", "Приложение теперь открывается кнопкой под сообщением.",
+        "Қосымша енді хабар астындағы батырмадан ашылады.", "The app now opens with the button under a message.",
+    ),
     "app.field": ("Video yoki link yuboring", "Отправьте видео или ссылку", "Бейне не сілтеме жіберіңіз",
                   "Send a video or a link"),
     "app.open": (

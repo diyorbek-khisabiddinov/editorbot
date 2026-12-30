@@ -267,8 +267,6 @@ class MiniApp:
         self.render_subtitles: Callable[[Any, User, Any], Awaitable[str | None]] | None = None
         # app_links.AppLinks: videos from links; None = link downloads are switched off.
         self.links: Any = None
-        self.settle = 2.0  # seconds (drop_keyboard)
-        self._tidying: set[asyncio.Future] = set()
         self.edit_link: Callable[[Any, User, str], Awaitable[str | None]] | None = None  # bot.py
         # Videos from the app that wait for a credit: token -> (user id, seconds, when).
         self.waiting: dict[str, tuple[int, float, float]] = {}
@@ -375,31 +373,23 @@ class MiniApp:
             return None
         return InlineKeyboardButton(text=text or t(lang, "app.open_btn"), web_app=WebAppInfo(url=self.live_url(address, go)))
 
-    async def drop_keyboard(self, bot: Any, user_id: int) -> None:
+    async def drop_keyboard(self, bot: Any, user_id: int, text: str) -> None:
         """Takes away the large button under the text field, once each time it was put there (while the
         live side was off, right after a restart too). It can't be renewed, and Telegram doesn't sign
-        who opened it."""
+        who opened it.
+
+        `text` stays in the chat: a phone shows the keyboard of the newest message that says something
+        about it, so with that message deleted the old button comes back."""
         try:
-            gone, put = await self.db.last_event(user_id, "app_kb_gone"), await self.db.last_event(user_id, "app_kb_on")
+            gone, put = await self.db.last_event(user_id, "app_kb_clear"), await self.db.last_event(user_id, "app_kb_on")
             if gone > put:
                 return
             had = put or await self.db.last_event(user_id, "app_btn")  # before "app_kb_on" was written down
-            await self.db.log_event(user_id, "app_kb_gone")
-            if not had:
-                return
-            note = await bot.send_message(user_id, "📱", reply_markup=ReplyKeyboardRemove(), disable_notification=True)
+            if had:
+                await bot.send_message(user_id, text, reply_markup=ReplyKeyboardRemove(), disable_notification=True)
+            await self.db.log_event(user_id, "app_kb_clear")
         except Exception:  # noqa: BLE001
             logger.debug("The old app button stays.", exc_info=True)
-            return
-
-        async def tidy() -> None:  # not at once: a phone may take both together and keep the button
-            await asyncio.sleep(self.settle)
-            with contextlib.suppress(Exception):
-                await bot.delete_message(user_id, note.message_id)
-
-        task = asyncio.ensure_future(tidy())
-        self._tidying.add(task)
-        task.add_done_callback(self._tidying.discard)
 
     async def unlimited(self, user: Any) -> bool:
         return await has_unlimited_edits(self.db, self.cfg.admin_ids, user)
@@ -411,7 +401,7 @@ class MiniApp:
             if not await self.available():
                 return None
             if (button := await self.open_button(lang, go)) is not None:
-                await self.drop_keyboard(bot, user.id)
+                await self.drop_keyboard(bot, user.id, t(lang, "app.kb_gone"))
                 return InlineKeyboardMarkup(inline_keyboard=[[button]])
             url = self.url_for(await self.state(bot, user, lang))
             await self.db.log_event(user.id, "app_kb_on")
