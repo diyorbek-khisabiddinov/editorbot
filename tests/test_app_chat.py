@@ -168,12 +168,8 @@ class LeadTests(Chat):
             start = call_of(env.handler(env.router, "cmd_start"))
             await start(env.message("/start"))
             text, markup = env.sent[-1]
-            self.assertEqual(text, t("uz", "chat.start", limits=t("uz", "chat.free", daily=2)))
+            self.assertEqual(text, t("uz", "chat.start") + "\n\n" + t("uz", "chat.free", daily=2))
             self.assertEqual(len(markup.inline_keyboard), 1)
-            await env.db.touch_user(5)
-            await env.db.give_bonus_videos(5, 3, cap=30, reason="x")
-            await start(env.message("/start"))
-            self.assertIn("3", env.sent[-1][0].splitlines()[-1])
             await start(env.message("/start", kind="supergroup"))
             self.assertIn("1️⃣", env.sent[-1][0])  # no app buttons in groups
 

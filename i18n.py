@@ -1538,20 +1538,43 @@ _T: dict[str, tuple[str, str, str, str]] = {
     ),
     # --- the chat while the app is connected (app_chat.py): short, and always with a button ---
     "chat.start": (
-        "👋 <b>Videongizni o'zim montaj qilaman:</b> pauzalarni kesaman, subtitr qo'yaman.\n\n"
-        "Hammasi ilovada: video tanlash, kamera, uslub va ssenariy. Videoni shu chatga yuborsangiz ham bo'ladi.\n\n{limits}",
-        "👋 <b>Смонтирую ваше видео сам:</b> вырежу паузы и добавлю субтитры.\n\n"
-        "Всё в приложении: выбор видео, камера, стиль и сценарий. Видео можно прислать и в этот чат.\n\n{limits}",
-        "👋 <b>Бейнеңізді өзім монтаждаймын:</b> үзілістерді қиып, субтитр қосамын.\n\n"
-        "Бәрі қосымшада: бейне таңдау, камера, стиль және сценарий. Бейнені осы чатқа жіберсеңіз де болады.\n\n{limits}",
-        "👋 <b>I edit your videos for you:</b> pauses cut, subtitles added.\n\n"
-        "Everything is in the app: choosing a video, the camera, styles and scripts. You can send a video here too.\n\n{limits}",
+        "<b>Videongizni tanlang, montajini bot qiladi.</b>\nPauzalarni kesadi, subtitr qo'yadi.",
+        "<b>Выберите видео, а смонтирует его бот.</b>\nВырежет паузы, добавит субтитры.",
+        "<b>Бейнені таңдаңыз, монтажын бот жасайды.</b>\nҮзілістерді қияды, субтитр қосады.",
+        "<b>Choose a video, the bot edits it.</b>\nIt cuts the pauses and adds subtitles.",
+    ),
+    "chat.start_btn": ("🎬 Videoni montaj qilish", "🎬 Смонтировать видео", "🎬 Бейнені монтаждау", "🎬 Edit my video"),
+    "chat.invite_btn": ("🎁 {n} ta video olish", "🎁 Получить видео: {n}", "🎁 {n} бейне алу", "🎁 Get {n} videos"),
+    "chat.gift": (
+        "🎁 Do'stingiz sizga <b>{bonus} ta bepul video</b> sovg'a qildi!", "🎁 Друг подарил вам бесплатные видео: <b>{bonus}</b>!",
+        "🎁 Досыңыз сізге <b>{bonus} тегін бейне</b> сыйлады!", "🎁 Your friend gave you <b>{bonus} free videos</b>!",
     ),
     "chat.free": (
         "Har kuni {daily} ta video bepul.", "Каждый день {daily} видео бесплатно.",
         "Күн сайын {daily} бейне тегін.", "{daily} free videos every day.",
     ),
-    "chat.bonus": ("Bonus: {left} ta video.", "Бонус: {left} видео.", "Бонус: {left} бейне.", "Bonus videos: {left}."),
+    "chat.left": ("Sizda {left} ta video bor.", "У вас осталось видео: {left}.", "Сізде {left} бейне бар.", "You have {left} videos left."),
+    "chat.none": (
+        "Bugungi videolar tugadi, ertaga yana {daily} ta ochiladi.", "Видео на сегодня закончились, завтра откроются ещё {daily}.",
+        "Бүгінгі бейнелер бітті, ертең тағы {daily} ашылады.", "No videos left for today, {daily} more tomorrow.",
+    ),
+    "chat.none_invite": (
+        "Do'st chaqirsangiz, ikkovingizga {n} tadan video.", "Позовите друга, и каждый из вас получит видео: {n}.",
+        "Дос шақырсаңыз, екеуіңізге {n} бейнеден.", "Invite a friend and you both get {n} videos.",
+    ),
+    # what a person reads before pressing Start (start_view.describe)
+    "about.long": (
+        "Videongizni tanlang, montajini bot qiladi.\n\n✂️ Pauzalarni kesadi\n💬 Subtitr qo'yadi\n🎬 Reels, TikTok va Shorts uchun tayyorlaydi\n\nHar kuni bepul.",
+        "Выберите видео, а смонтирует его бот.\n\n✂️ Вырежет паузы\n💬 Добавит субтитры\n🎬 Подготовит для Reels, TikTok и Shorts\n\nКаждый день бесплатно.",
+        "Бейнені таңдаңыз, монтажын бот жасайды.\n\n✂️ Үзілістерді қияды\n💬 Субтитр қосады\n🎬 Reels, TikTok және Shorts үшін дайындайды\n\nКүн сайын тегін.",
+        "Choose a video, the bot edits it.\n\n✂️ Cuts the pauses\n💬 Adds subtitles\n🎬 Gets it ready for Reels, TikTok and Shorts\n\nFree every day.",
+    ),
+    "about.short": (
+        "Videongizni tanlang, bot pauzalarni kesadi va subtitr qo'yadi. Har kuni bepul.",
+        "Выберите видео, бот вырежет паузы и добавит субтитры. Каждый день бесплатно.",
+        "Бейнені таңдаңыз, бот үзілістерді қиып, субтитр қосады. Күн сайын тегін.",
+        "Choose a video, the bot cuts the pauses and adds subtitles. Free every day.",
+    ),
     "chat.settings": (
         "⚙️ Sozlamalar ilovada: tanlaganingiz o'zi saqlanadi.", "⚙️ Настройки в приложении: выбор сохраняется сам.",
         "⚙️ Баптаулар қосымшада: таңдағаныңыз өзі сақталады.", "⚙️ Settings are in the app: your choice is saved by itself.",

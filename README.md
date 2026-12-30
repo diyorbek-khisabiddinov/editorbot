@@ -538,7 +538,11 @@ Server kerak emas, hamma buyruqlar avvalgidek ishlayveradi.
 Ilova botga ulangan paytda (`/camera` yoqilgan, manzil bor) shaxsiy chat qisqa javob beradi va kerakli ekranni
 ochadigan tugma chiqaradi (`app_chat.py`). Ulanmagan bo'lsa yoki guruhda hammasi avvalgi ko'rinishda ishlaydi.
 
-- `/start` qisqa. `/settings`, `/buy`, `/invite`, `/language`, `/teleprompter`, `/script` ilovaning o'z ekranini ochadi.
+- `/start` (`start_view.py`): qisqa oldin/keyin klipi (`media/start_*.mp4`, har tilda, 110 KB), ikki qator matn va bitta
+  tugma. Klip Telegram'ga bir marta yuklanadi, keyin `file_id` bilan ketadi. Klip ketmasa, xuddi shu matn va tugma o'zi
+  boradi. Video qolmagan odamda tugma taklifni ochadi. Matn maydoni ostidagi eski katta tugma o'zi olib tashlanadi.
+- «Start» bosishdan oldin ko'rinadigan matnni bot o'zi yozadi, @BotFather'da matn bo'lsa, unga tegmaydi.
+- `/settings`, `/buy`, `/invite`, `/language`, `/teleprompter`, `/script` ilovaning o'z ekranini ochadi.
 - **Chatga yuborilgan video** hali ham qabul qilinadi: «Boshlash», «Uslubni almashtirish» (ilovada) va 10 soniyalik
   namuna. Uslub «Boshlash» bosilgan paytda ilovada saqlangani bo'ladi.
 - **Chatga yuborilgan link** ilovadagi «Videolar»ga yuklanadi. Boshqa matnga ilova tugmasi chiqadi.
