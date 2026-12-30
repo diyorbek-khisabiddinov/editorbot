@@ -70,7 +70,7 @@ class StartTests(unittest.TestCase):
             self.assertEqual(second, "ID1")
             self.assertEqual(text, t("uz", "chat.start") + "\n\n" + t("uz", "chat.free", daily=2))
             [[button]] = markup.inline_keyboard
-            self.assertEqual((button.text, button.style), (t("uz", "chat.start_btn"), "success"))
+            self.assertEqual((button.text, button.style), (t("uz", "chat.first_btn"), "success"))
             self.assertIn("#up=", button.web_app.url)
             await env.view.send(bot, 5, env.user, "ru")  # each language has its own
             self.assertEqual(Path(bot.out[-1][1].path).name, "start_ru.mp4")
@@ -123,7 +123,7 @@ class StartTests(unittest.TestCase):
 
             await env.db.touch_user(5)
             edit = t("uz", "chat.start_btn")
-            self.assertEqual(await last(), (t("uz", "chat.free", daily=2), edit, ""))
+            self.assertEqual(await last(), (t("uz", "chat.free", daily=2), t("uz", "chat.first_btn"), ""))
             await self.videos(env.db, 1)
             self.assertEqual(await last(), (t("uz", "chat.left", left=1), edit, ""))
             await self.videos(env.db, 1)
@@ -144,7 +144,7 @@ class StartTests(unittest.TestCase):
             await env.db.give_bonus_videos(5, 3, cap=30, reason="x")
             text, button, _ = await env.view.words(env.user, "uz")
             self.assertTrue(text.startswith(t("uz", "chat.gift", bonus=3)))
-            self.assertEqual(button, t("uz", "chat.start_btn"))
+            self.assertEqual(button, t("uz", "chat.first_btn"))
 
         self.go(body)
 
@@ -159,7 +159,7 @@ class StartTests(unittest.TestCase):
         for lang in LANGS:
             clip = CLIPS / f"start_{lang}.mp4"
             self.assertIn(b"ftyp", clip.read_bytes()[:16])
-            self.assertLess(clip.stat().st_size, 400_000)
+            self.assertLess(clip.stat().st_size, 1_200_000)  # sent once, then by its file id
             self.assertLess(len(t(lang, "chat.start")), 160)
             self.assertLessEqual(len(t(lang, "about.long")), 512)  # Telegram's limits
             self.assertLessEqual(len(t(lang, "about.short")), 120)

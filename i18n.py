@@ -1541,12 +1541,13 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "📱 There is an app now: styles, settings, scripts and a camera with a teleprompter in one place. Open it with the button below.",
     ),
     # --- the chat while the app is connected (app_chat.py): short, and always with a button ---
-    "chat.start": (
-        "<b>Videongizni tanlang, montajini bot qiladi.</b>\nPauzalarni kesadi, subtitr qo'yadi.",
-        "<b>Выберите видео, а смонтирует его бот.</b>\nВырежет паузы, добавит субтитры.",
-        "<b>Бейнені таңдаңыз, монтажын бот жасайды.</b>\nҮзілістерді қияды, субтитр қосады.",
-        "<b>Choose a video, the bot edits it.</b>\nIt cuts the pauses and adds subtitles.",
+    "chat.start": (  # the clip above it says "you talk, the bot does the rest", so this doesn't
+        "<b>Videongizni tanlang.</b>\nPauzalarsiz va subtitrli bo'lib qaytadi.",
+        "<b>Выберите видео.</b>\nВернётся без пауз и с субтитрами.",
+        "<b>Бейнені таңдаңыз.</b>\nҮзіліссіз, субтитрмен қайтады.",
+        "<b>Choose a video.</b>\nIt comes back without pauses, with subtitles.",
     ),
+    "chat.first_btn": ("✨ Bepul sinab ko'rish", "✨ Попробовать бесплатно", "✨ Тегін байқап көру", "✨ Try it free"),
     "chat.start_btn": ("🎬 Videoni montaj qilish", "🎬 Смонтировать видео", "🎬 Бейнені монтаждау", "🎬 Edit my video"),
     "chat.invite_btn": ("🎁 {n} ta video olish", "🎁 Получить видео: {n}", "🎁 {n} бейне алу", "🎁 Get {n} videos"),
     "chat.gift": (
