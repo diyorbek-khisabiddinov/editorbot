@@ -359,19 +359,21 @@ class MiniApp:
                 break
         return url
 
-    def live_url(self, address: str, go: str = "") -> str:
+    def live_url(self, address: str, go: str = "", lang: str = "") -> str:
         """The page for the menu button and for buttons under messages: the same for everyone, so it
         carries only the bot's address and since when it is so. Who opened it, Telegram signs itself
-        (initData); the rest the page asks for. `go`: the screen that opens (SCREENS)."""
+        (initData); the rest the page asks for. `go`: the screen that opens (SCREENS), `lang`: the words
+        on it before the bot has answered."""
         up = encode({"u": address, "t": int(self._clock())})
-        return f"{self.base}#up={up}{f'&go={go}' if go in SCREENS or _VIDEO.fullmatch(go) else ''}"
+        words = f"&l={lang}" if lang in LANGS else ""
+        return f"{self.base}#up={up}{words}{f'&go={go}' if go in SCREENS or _VIDEO.fullmatch(go) else ''}"
 
     async def open_button(self, lang: str, go: str = "", text: str = "") -> InlineKeyboardButton | None:
         """A button that opens the app at one of its screens; None while the live side is off."""
         address = self.address()
         if address is None or not await self.available():
             return None
-        return InlineKeyboardButton(text=text or t(lang, "app.open_btn"), web_app=WebAppInfo(url=self.live_url(address, go)))
+        return InlineKeyboardButton(text=text or t(lang, "app.open_btn"), web_app=WebAppInfo(url=self.live_url(address, go, lang)))
 
     async def drop_keyboard(self, bot: Any, user_id: int, text: str) -> None:
         """Takes away the large button under the text field, once each time it was put there (while the

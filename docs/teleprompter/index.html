@@ -22,7 +22,21 @@ function tgReplay() {
   if (!view || view.receiveEvent === tgKeep) return;
   tgEarly.splice(0).forEach(function (x) { try { view.receiveEvent(x[0], x[1]); } catch (e) { /* one bad event */ } });
 }
-function tgKeep(type, data) { if (tgEarly.length < 50) tgEarly.push([type, data]); }
+function tgKeep(type, data) {
+  if (tgEarly.length < 50) tgEarly.push([type, data]);
+  try { // where Telegram's own buttons and the notch are; its script sets the same names once it is here
+    var area = { safe_area_changed: "--tg-safe-area-inset-", content_safe_area_changed: "--tg-content-safe-area-inset-" }[type], d = typeof data === "string" ? JSON.parse(data) : data;
+    if (area) ["top", "bottom"].forEach(function (k) { if (d[k] >= 0) document.documentElement.style.setProperty(area + k, Number(d[k]) + "px"); });
+    if (type === "fullscreen_failed" && d.error !== "ALREADY_FULLSCREEN") document.documentElement.classList.remove("full");
+  } catch (e) { /* the page keeps its own margins */ }
+}
+// The whole screen on phones from Telegram's version 8.0; before that, and in a window on a computer, as it was.
+function tgWhole() {
+  var kept = {}, h = location.hash; // only the first page has them in its address, Telegram's script keeps them for the next
+  try { kept = JSON.parse(sessionStorage.getItem("__telegram__initParams")) || {}; } catch (e) { /* private mode */ }
+  var v = (h.match(/tgWebAppVersion=([\d.]+)/) || [])[1] || kept.tgWebAppVersion, on = (h.match(/tgWebAppPlatform=(\w+)/) || [])[1] || kept.tgWebAppPlatform;
+  return parseFloat(v) >= 8 && (on === "ios" || on === "android");
+}
 if (!window.Telegram) {
   window.Telegram = { WebView: { receiveEvent: tgKeep } };
   window.TelegramGameProxy = { receiveEvent: tgKeep };
@@ -42,6 +56,12 @@ try {
     P.postEvent("web_app_expand", '""');
     P.postEvent("web_app_set_background_color", '{"color":"#0a0b09"}');
     P.postEvent("web_app_set_header_color", '{"color":"#0a0b09"}');
+    if (tgWhole()) {
+      document.documentElement.classList.add("full");
+      P.postEvent("web_app_request_fullscreen", "{}");
+      P.postEvent("web_app_request_safe_area", "{}");
+      P.postEvent("web_app_request_content_safe_area", "{}");
+    }
   }
 } catch (e) { /* the script below does the same */ }
 </script>
@@ -53,9 +73,10 @@ try {
   @font-face { font-family: Onest; font-weight: 100 900; src: url(../app/fonts/onest-latin-wght-normal.woff2) format("woff2"); unicode-range: U+0-FF,U+131,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+2009,U+2013-2014,U+2018-201E,U+2022,U+2026,U+2212; font-display: swap; }
   :root { color-scheme: dark; --size: 32px; --accent: #d1fe17; --on: #0d1000; --vio: #8f63ff; --bg: #0a0b09; --s1: #151713; --s2: #20231c;
     --ink: #f5f7ef; --mute: #9da392; --red: #ff3b30;
-    --safe-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
+    --safe-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, var(--full, 0px)));
     --safe-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
     --line: calc(var(--safe-top) + 20vh); --boxh: 100%; }
+  html.full { --full: 46px; } /* Telegram's own buttons, until it says how tall they are */
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); overflow: hidden;
     font: 400 16px/1.4 Onest, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
@@ -1340,6 +1361,7 @@ try {
       if (tg.setHeaderColor) tg.setHeaderColor("#0a0b09");
       if (tg.setBackgroundColor) tg.setBackgroundColor("#0a0b09");
       if (tg.setBottomBarColor) tg.setBottomBarColor("#0a0b09");
+      fullscreen();
       if (hashPart("back") !== null && tg.BackButton) { tg.BackButton.show(); tg.BackButton.onClick(back); }
     } catch (e) {}
     return true;
