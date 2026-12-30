@@ -547,12 +547,25 @@ class PageTests(unittest.TestCase):
         self.assertGreater(len(first), 2000)
         self.assertEqual(first, second)
 
-    def test_the_sample_on_the_home_page_loads_no_video(self) -> None:
+    def test_the_first_screen_is_light_and_knows_the_language(self) -> None:
         page = PAGE_FILE.read_text(encoding="utf-8")
         top = page.split("function drawTop()", 1)[1].split("function gate(", 1)[0]
         self.assertIn("previews/before.jpg", top)
         self.assertNotIn(".mp4\"", top.replace('}.mp4"', ""))
         self.assertLess((PAGE_FILE.parent / "previews/before.jpg").stat().st_size, 20_000)
+        self.assertLess(page.index('id="boot"'), page.index('<main id="app">'))  # seen before the script has run
+        self.assertIn('$("boot").hidden = true', page)
+        app = MiniApp(config(), None)
+        self.assertIn("&l=kk&go=bal", app.live_url("", "bal", "kk"))
+        self.assertNotIn("&l=", app.live_url("", "bal", "xx"))
+
+    def test_both_pages_ask_for_the_whole_screen_the_same_way(self) -> None:
+        pages = [(PAGE_FILE.parents[1] / d / "index.html").read_text(encoding="utf-8") for d in ("app", "teleprompter")]
+        first, second = (p.split("function tgKeep(", 1)[1].split("if (!window.Telegram)", 1)[0] for p in pages)
+        self.assertEqual(first, second)
+        for page in pages:
+            self.assertIn("if (tgWhole()) {", page)
+            self.assertIn("web_app_request_fullscreen", page)
 
     def test_the_page_asks_what_the_bot_answers(self) -> None:
         import re

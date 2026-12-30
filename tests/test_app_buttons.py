@@ -13,6 +13,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from app_buttons import AppButtons, address_in, decode, encode, rows_of, with_address
 from db import JobDatabase
+from i18n import t
 from miniapp import MiniApp, answer_with_app
 from tests.test_miniapp import FakeBot, config, live, message, user
 
@@ -157,36 +158,77 @@ class RefreshTests(unittest.TestCase):
             bot, sent = FakeBot(), []
 
             async def send_message(chat_id, text, **kw):  # type: ignore[no-untyped-def]
-                sent.append((chat_id, type(kw["reply_markup"]).__name__))
+                sent.append((text, type(kw["reply_markup"]).__name__))
                 return SimpleNamespace(message_id=77)
 
-            async def delete_message(chat_id, message_id):  # type: ignore[no-untyped-def]
-                sent.append((chat_id, message_id))
+            async def delete_message(*a, **kw):  # type: ignore[no-untyped-def]
+                raise AssertionError("with that message gone a phone shows the old button again")
 
             bot.send_message, bot.delete_message = send_message, delete_message  # type: ignore[attr-defined]
+            once = [(t("uz", "app.kb_gone"), "ReplyKeyboardRemove")]
             old = message(bot)
             await answer_with_app(app, old, user(), "uz", "hi")  # switched off: under the text field
             self.assertTrue(old.replies[0][1]["reply_markup"].keyboard)
-            app.address, app.settle = (lambda: ONE), 0.0
+            app.address = lambda: ONE
             for _ in range(2):
                 msg = message(bot)
                 await answer_with_app(app, msg, user(), "uz", "hi")
                 button = msg.replies[0][1]["reply_markup"].inline_keyboard[0][0]
                 self.assertEqual(address_in(button.web_app.url), ONE)
                 self.assertNotIn("app=", button.web_app.url)  # nothing of the person's in the address
-                await asyncio.sleep(0.01)
-            self.assertEqual(sent, [(5, "ReplyKeyboardRemove"), (5, 77)])  # the old button goes, once
+            self.assertEqual(sent, once)  # the old button goes, once
             app.address = lambda: None  # a restart put it there again: it goes again
             await answer_with_app(app, message(bot), user(), "uz", "hi")
             app.address = lambda: ONE
             for _ in range(2):
                 await answer_with_app(app, message(bot), user(), "uz", "hi")
-                await asyncio.sleep(0.01)
-            self.assertEqual(sent, [(5, "ReplyKeyboardRemove"), (5, 77)] * 2)
+            self.assertEqual(sent, once * 2)
             app.address = lambda: ""  # the tunnel is still opening: the button gets its address later
             button = await app.open_button("uz", "bal")
             assert button is not None
             self.assertEqual(address_in(button.web_app.url), "")
+
+        self._run(body)
+
+    def test_a_button_that_came_back_goes_for_good(self) -> None:
+        """What the first versions left behind: they deleted the message that took the button away."""
+        async def body(db: JobDatabase) -> None:
+            app = MiniApp(config(), db, fetch=live)
+            app.address = lambda: ONE
+            bot, sent = FakeBot(), []
+
+            async def send_message(chat_id, text, **kw):  # type: ignore[no-untyped-def]
+                sent.append((text, type(kw["reply_markup"]).__name__))
+
+            bot.send_message = send_message  # type: ignore[attr-defined]
+            for kind in ("app_btn", "app_kb_off", "app_btn", "app_kb_on", "app_kb_gone", "app_btn"):
+                await db.log_event(5, kind)
+            for _ in range(2):
+                await app.drop_keyboard(bot, 5, "x")
+                await db.log_event(5, "app_btn")
+            self.assertEqual(sent, [("x", "ReplyKeyboardRemove")])
+            for _ in range(2):  # someone new never had it and reads nothing about it
+                await app.drop_keyboard(bot, 6, "x")
+                await db.log_event(6, "app_btn")
+            self.assertEqual(len(sent), 1)
+
+        self._run(body)
+
+    def test_a_failed_removal_is_tried_again(self) -> None:
+        async def body(db: JobDatabase) -> None:
+            app = MiniApp(config(), db, fetch=live)
+            bot, tries = FakeBot(), []
+
+            async def send_message(*a, **kw):  # type: ignore[no-untyped-def]
+                tries.append(1)
+                if len(tries) == 1:
+                    raise RuntimeError("offline")
+
+            bot.send_message = send_message  # type: ignore[attr-defined]
+            await db.log_event(5, "app_kb_on")
+            for _ in range(3):
+                await app.drop_keyboard(bot, 5, "x")
+            self.assertEqual(len(tries), 2)
 
         self._run(body)
 

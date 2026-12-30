@@ -65,13 +65,13 @@ class StartView:
             return False
         button = type(button)(text=button.text, web_app=button.web_app, style="success")  # green where Telegram can
         markup = InlineKeyboardMarkup(inline_keyboard=[[button]])
+        await self.app.drop_keyboard(bot, user.id, "👋")  # above the clip; looks for an "app_btn" from before
         if not await self._clip(bot, chat_id, lang, text, markup):
             try:
                 await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup)
             except Exception:  # noqa: BLE001
                 logger.warning("Telegram refused the start message with its button.", exc_info=True)
                 return False
-        await self.app.drop_keyboard(bot, user.id)  # looks for an older "app_btn", so it comes first
         with contextlib.suppress(Exception):
             await self.db.log_event(user.id, "app_btn")
         return True

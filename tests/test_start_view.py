@@ -96,6 +96,17 @@ class StartTests(unittest.TestCase):
 
         self.go(body)
 
+    def test_the_old_bottom_button_goes_first(self) -> None:
+        async def body(env) -> None:  # type: ignore[no-untyped-def]
+            await env.db.log_event(5, "app_kb_on")
+            bot = Telegram()
+            for _ in range(2):
+                await env.view.send(bot, 5, env.user, "uz")
+            self.assertEqual([(kind, text) for kind, _, text, _ in bot.out if kind == "text"], [("text", "👋")])
+            self.assertEqual([kind for kind, *_ in bot.out], ["text", "clip", "clip"])
+
+        self.go(body)
+
     def test_not_connected_sends_nothing(self) -> None:
         async def body(env) -> None:  # type: ignore[no-untyped-def]
             bot = Telegram()
