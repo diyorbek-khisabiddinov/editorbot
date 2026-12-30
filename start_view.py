@@ -25,7 +25,7 @@ from miniapp import MiniApp, local_day_start
 logger = logging.getLogger(__name__)
 
 CLIPS = Path(__file__).resolve().parent / "media"
-CLIP_WIDTH, CLIP_HEIGHT, CLIP_SECONDS = 720, 900, 8
+CLIP_WIDTH, CLIP_HEIGHT, CLIP_SECONDS = 720, 900, 13
 CLIP_TIMEOUT = 25  # seconds; a slow line must not hold the text up for long
 
 

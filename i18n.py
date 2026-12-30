@@ -1542,10 +1542,10 @@ _T: dict[str, tuple[str, str, str, str]] = {
     ),
     # --- the chat while the app is connected (app_chat.py): short, and always with a button ---
     "chat.start": (  # the clip above it says "you talk, the bot does the rest", so this doesn't
-        "<b>Videongizni tanlang.</b>\nPauzalarsiz va subtitrli bo'lib qaytadi.",
-        "<b>Выберите видео.</b>\nВернётся без пауз и с субтитрами.",
-        "<b>Бейнені таңдаңыз.</b>\nҮзіліссіз, субтитрмен қайтады.",
-        "<b>Choose a video.</b>\nIt comes back without pauses, with subtitles.",
+        "<b>Videongizni tanlang.</b>\nPauzalarsiz, toza ovoz va subtitr bilan qaytadi.",
+        "<b>Выберите видео.</b>\nВернётся без пауз, с чистым звуком и субтитрами.",
+        "<b>Бейнені таңдаңыз.</b>\nҮзіліссіз, таза дыбыспен және субтитрмен қайтады.",
+        "<b>Choose a video.</b>\nIt comes back without pauses, with clean sound and subtitles.",
     ),
     "chat.first_btn": ("✨ Bepul sinab ko'rish", "✨ Попробовать бесплатно", "✨ Тегін байқап көру", "✨ Try it free"),
     "chat.start_btn": ("🎬 Videoni montaj qilish", "🎬 Смонтировать видео", "🎬 Бейнені монтаждау", "🎬 Edit my video"),

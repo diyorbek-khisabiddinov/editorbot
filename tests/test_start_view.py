@@ -156,6 +156,7 @@ class StartTests(unittest.TestCase):
         self.go(body)
 
     def test_every_language_has_a_small_clip_and_short_words(self) -> None:
+        self.assertEqual(len({(CLIPS / f"start_{x}.mp4").read_bytes() for x in LANGS}), len(LANGS))  # each its own
         for lang in LANGS:
             clip = CLIPS / f"start_{lang}.mp4"
             self.assertIn(b"ftyp", clip.read_bytes()[:16])
