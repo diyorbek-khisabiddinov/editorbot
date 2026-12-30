@@ -226,7 +226,7 @@ try {
   var L = {
     uz: { w_off: "Montajga yuborish yoqilmagan edi, endi yuborib ko'ring", w_sending: "Yuborish uzilib qolgan, ochib davom ettiring", w_stopped: "Yuborish to'xtatilgan, ochib davom ettiring", w_net: "Bot javob bermagan, ochib qayta yuboring", w_busy: "Bot band edi, ochib qayta yuboring", w_big: "Yuborilmadi: video juda katta", w_long: "Yuborilmadi: video juda uzun", w_bad: "Yuborilmadi: bot videoni ocha olmadi",
       play: "Boshlash", wpm: "so'z/daq", left: "qoldi", words: "so'z", edit: "Matn", editSub: "Yozib olayotganda shu matn ekranda yuradi, siz qarab o'qiysiz. Matnsiz ham olsa bo'ladi.", noText: "Matnsiz olish", editTitle: "Matningiz", ok: "Tayyor", cancel: "Bekor qilish", close: "Yopish",
-      emptyText: "Gapiradigan matningizni shu yerga yozing yoki qo'ying.", hook: "Hook", noHook: "Hooksiz", end: "Matn tugadi", rec: "Yozish", stop: "To'xtatish", flip: "Kamerani almashtirish", camOn: "Kamerani yoqish",
+      emptyText: "Gapiradigan matningizni shu yerga yozing yoki qo'ying.", hook: "Boshlanish", noHook: "Boshlanishsiz", end: "Matn tugadi", rec: "Yozish", stop: "To'xtatish", flip: "Kamerani almashtirish", camOn: "Kamerani yoqish",
       size: "Matn o'lchami", mirror: "Matnni ko'zguda ko'rsatish", mirrorSub: "Teleprompter oynasi uchun", follow: "Ovozga qarab yurish", followSub: "Jim tursangiz, matn ham to'xtaydi", cam: "Kamera", camSub: "O'chirsangiz, faqat matn qoladi", top: "Boshiga qaytish",
       camTitle: "Kamera ochilmadi", camDenied: "Kamera va mikrofonga ruxsat bering: telefon sozlamalari → Telegram → Kamera, Mikrofon. Keyin qayta urinib ko'ring. Matn kamerasiz ham yuradi.", camErr: "Bu telefonda kamera ochilmadi. Matn kamerasiz ham yuradi. Telefonning o'z kamerasi bilan olib, shu yerdan yuborsangiz ham bo'ladi.",
       phoneCam: "Telefon kamerasi bilan olish", toHome: "Ilovaga qaytish", viaChatS: "Chat orqali yangilash (ilova yopiladi)", noPick: "Montajga yuborish hali yoqilmagan. Suflyor bilan olgan videongiz ilovada saqlanib turadi.", retry: "Qayta urinish", noCam: "Kamerasiz davom etish", recNo: "Bu telefonda ilova video yoza olmaydi. Telefonning o'z kamerasi bilan olib, shu yerdan yuboring.",
@@ -242,7 +242,7 @@ try {
       bad: "Havola buzilgan. Botdan teleprompterni qayta oching.", empty: "Teleprompter" },
     ru: { w_off: "Отправка была выключена, попробуйте сейчас", w_sending: "Отправка прервалась, откройте и продолжите", w_stopped: "Отправка остановлена, откройте и продолжите", w_net: "Бот не ответил, откройте и отправьте снова", w_busy: "Бот был занят, откройте и отправьте снова", w_big: "Не отправлено: видео слишком большое", w_long: "Не отправлено: видео слишком длинное", w_bad: "Не отправлено: бот не смог открыть видео",
       play: "Старт", wpm: "сл/мин", left: "осталось", words: "слов", edit: "Текст", editSub: "Во время съёмки текст идёт по экрану, вы читаете. Можно снять и без текста.", noText: "Снять без текста", editTitle: "Ваш текст", ok: "Готово", cancel: "Отмена", close: "Закрыть",
-      emptyText: "Напишите или вставьте сюда текст, который будете говорить.", hook: "Хук", noHook: "Без хука", end: "Текст закончился", rec: "Снимать", stop: "Остановить", flip: "Сменить камеру", camOn: "Включить камеру",
+      emptyText: "Напишите или вставьте сюда текст, который будете говорить.", hook: "Начало", noHook: "Без начала", end: "Текст закончился", rec: "Снимать", stop: "Остановить", flip: "Сменить камеру", camOn: "Включить камеру",
       size: "Размер текста", mirror: "Отразить текст", mirrorSub: "Для стекла телесуфлёра", follow: "Следовать за голосом", followSub: "Молчите, и текст ждёт", cam: "Камера", camSub: "Без неё остаётся только текст", top: "В начало",
       camTitle: "Камера не открылась", camDenied: "Разрешите камеру и микрофон: настройки телефона → Telegram → Камера, Микрофон. Потом попробуйте снова. Текст работает и без камеры.", camErr: "На этом телефоне камера не открылась. Текст работает и без неё. Можно снять обычной камерой телефона и отправить отсюда.",
       phoneCam: "Снять камерой телефона", toHome: "Назад в приложение", viaChatS: "Обновить через чат (приложение закроется)", noPick: "Отправка на монтаж ещё не включена. Видео, снятое с суфлёром, сохранится в приложении.", retry: "Попробовать снова", noCam: "Продолжить без камеры", recNo: "На этом телефоне приложение не может записывать видео. Снимите обычной камерой и отправьте отсюда.",
@@ -258,7 +258,7 @@ try {
       bad: "Ссылка повреждена. Откройте суфлёр из бота ещё раз.", empty: "Телесуфлёр" },
     kk: { w_off: "Жіберу өшірулі болған, енді байқап көріңіз", w_sending: "Жіберу үзіліп қалған, ашып жалғастырыңыз", w_stopped: "Жіберу тоқтатылған, ашып жалғастырыңыз", w_net: "Бот жауап бермеді, ашып қайта жіберіңіз", w_busy: "Бот бос болмады, ашып қайта жіберіңіз", w_big: "Жіберілмеді: бейне тым үлкен", w_long: "Жіберілмеді: бейне тым ұзақ", w_bad: "Жіберілмеді: бот бейнені аша алмады",
       play: "Бастау", wpm: "сөз/мин", left: "қалды", words: "сөз", edit: "Мәтін", editSub: "Түсіріп жатқанда мәтін экранда жүреді, сіз оқисыз. Мәтінсіз де түсіруге болады.", noText: "Мәтінсіз түсіру", editTitle: "Мәтініңіз", ok: "Дайын", cancel: "Бас тарту", close: "Жабу",
-      emptyText: "Айтатын мәтініңізді осында жазыңыз немесе қойыңыз.", hook: "Хук", noHook: "Хуксыз", end: "Мәтін бітті", rec: "Түсіру", stop: "Тоқтату", flip: "Камераны ауыстыру", camOn: "Камераны қосу",
+      emptyText: "Айтатын мәтініңізді осында жазыңыз немесе қойыңыз.", hook: "Бастауы", noHook: "Бастаусыз", end: "Мәтін бітті", rec: "Түсіру", stop: "Тоқтату", flip: "Камераны ауыстыру", camOn: "Камераны қосу",
       size: "Мәтін өлшемі", mirror: "Мәтінді айнада көрсету", mirrorSub: "Суфлёр әйнегі үшін", follow: "Дауысқа қарай жүру", followSub: "Үндемесеңіз, мәтін де тоқтайды", cam: "Камера", camSub: "Өшірсеңіз, тек мәтін қалады", top: "Басына оралу",
       camTitle: "Камера ашылмады", camDenied: "Камера мен микрофонға рұқсат беріңіз: телефон баптаулары → Telegram → Камера, Микрофон. Содан кейін қайта көріңіз. Мәтін камерасыз да жүреді.", camErr: "Бұл телефонда камера ашылмады. Мәтін камерасыз да жүреді. Телефонның өз камерасымен түсіріп, осы жерден жіберуге болады.",
       phoneCam: "Телефон камерасымен түсіру", toHome: "Қосымшаға оралу", viaChatS: "Чат арқылы жаңарту (қосымша жабылады)", noPick: "Монтажға жіберу әлі қосылмаған. Суфлёрмен түсірген бейнеңіз қосымшада сақталады.", retry: "Қайта көру", noCam: "Камерасыз жалғастыру", recNo: "Бұл телефонда қосымша бейне жаза алмайды. Телефонның өз камерасымен түсіріп, осы жерден жіберіңіз.",
@@ -274,7 +274,7 @@ try {
       bad: "Сілтеме бұзылған. Суфлёрді боттан қайта ашыңыз.", empty: "Телесуфлёр" },
     en: { w_off: "Sending was switched off, try it now", w_sending: "Sending was cut off, open it to go on", w_stopped: "Sending was stopped, open it to go on", w_net: "The bot didn't answer, open it to send again", w_busy: "The bot was busy, open it to send again", w_big: "Not sent: the video is too big", w_long: "Not sent: the video is too long", w_bad: "Not sent: the bot couldn't open the video",
       play: "Start", wpm: "wpm", left: "left", words: "words", edit: "Text", editSub: "While you film, this text runs on the screen for you to read. You can film without it too.", noText: "Film without a text", editTitle: "Your text", ok: "Done", cancel: "Cancel", close: "Close",
-      emptyText: "Type or paste the words you are going to say.", hook: "Hook", noHook: "No hook", end: "End of the text", rec: "Record", stop: "Stop", flip: "Switch camera", camOn: "Turn on the camera",
+      emptyText: "Type or paste the words you are going to say.", hook: "Opening", noHook: "No opening", end: "End of the text", rec: "Record", stop: "Stop", flip: "Switch camera", camOn: "Turn on the camera",
       size: "Text size", mirror: "Mirror the text", mirrorSub: "For teleprompter glass", follow: "Follow my voice", followSub: "The text waits while you are silent", cam: "Camera", camSub: "Without it only the text stays", top: "Back to the start",
       camTitle: "The camera didn't open", camDenied: "Allow the camera and microphone: phone settings → Telegram → Camera, Microphone. Then try again. The text works without the camera too.", camErr: "The camera didn't open on this phone. The text works without it. You can film with the phone's own camera and send it from here.",
       phoneCam: "Film with the phone's camera", toHome: "Back to the app", viaChatS: "Refresh through the chat (closes the app)", noPick: "Sending to editing is not switched on yet. A video filmed with the teleprompter is kept in the app.", retry: "Try again", noCam: "Go on without camera", recNo: "The app can't record video on this phone. Film with the phone's own camera and send it from here.",
@@ -961,101 +961,110 @@ try {
   }
 
   // ---- Sending to the bot in pieces (app_upload.py). A broken connection goes on where it stopped. ----
-  // on: { head: more headers, sent: called with the bytes that left, open: called with the request }.
-  // `quiet`: how long nothing may move. Not how long it may take: on a slow line a piece needs minutes.
-  function call(method, path, body, quiet, on) {
-    return new Promise(function (ok, no) {
-      var x = new XMLHttpRequest(), timer = 0;
-      function alive() { clearTimeout(timer); timer = setTimeout(function () { x.abort(); }, quiet); }
-      function net() { clearTimeout(timer); no(new Error("network")); }
-      on = on || {};
-      x.open(method, up.u + path);
-      x.setRequestHeader("X-App-Pass", up.k);
-      Object.keys(on.head || {}).forEach(function (h) { x.setRequestHeader(h, on.head[h]); });
-      if (body && x.upload) x.upload.onprogress = function (e) { alive(); if (on.sent) on.sent(e.loaded); };
-      x.onload = function () {
-        clearTimeout(timer);
-        var d = {}; try { d = JSON.parse(x.responseText) || {}; } catch (e) {}
-        if (x.status === 200 || x.status === 409) return ok(d);
-        var err = new Error(d.e || "http " + x.status); err.code = d.e || ""; err.status = x.status; no(err);
-      };
-      x.onerror = x.onabort = net;
-      if (on.open) on.open(x);
-      alive(); x.send(body);
-    });
-  }
-  function lasting(e) { return e.status && e.status < 500 && e.status !== 429; }  // a clear "no", not a hiccup
-  function stopped() { var e = new Error("stopped"); e.code = "stopped"; return e; }
-  function pauseFor(turn) { return Math.min(12000, 900 * Math.pow(2, turn - 1)); }
+  // <sending> The same lines stand in docs/app/index.html and docs/teleprompter/index.html (a test compares them).
+  // to(): the bot's address and the pass, {u, k}. slow(): what to say while a weak line is tried again.
+  function sending(to, slow) {
+    function within(v, a, b) { return Math.max(a, Math.min(b, v)); }
+    // on: { head: more headers, sent: called with the bytes that left, open: called with the request }.
+    // `quiet`: how long nothing may move. Not how long it may take: on a slow line a piece needs minutes.
+    function call(method, path, body, quiet, on) {
+      return new Promise(function (ok, no) {
+        var x = new XMLHttpRequest(), timer = 0;
+        function alive() { clearTimeout(timer); timer = setTimeout(function () { x.abort(); }, quiet); }
+        function net() { clearTimeout(timer); no(new Error("network")); }
+        on = on || {};
+        x.open(method, to().u + path);
+        x.setRequestHeader("X-App-Pass", to().k);
+        Object.keys(on.head || {}).forEach(function (h) { x.setRequestHeader(h, on.head[h]); });
+        if (body && x.upload) x.upload.onprogress = function (e) { alive(); if (on.sent) on.sent(e.loaded); };
+        x.onload = function () {
+          clearTimeout(timer);
+          var d = {}; try { d = JSON.parse(x.responseText) || {}; } catch (e) {}
+          if (x.status === 200 || x.status === 409) return ok(d);
+          var err = new Error(d.e || "http " + x.status); err.code = d.e || ""; err.status = x.status; no(err);
+        };
+        x.onerror = x.onabort = net;
+        if (on.open) on.open(x);
+        alive(); x.send(body);
+      });
+    }
+    function lasting(e) { return e.status && e.status < 500 && e.status !== 429; }  // a clear "no", not a hiccup
+    function stopped() { var e = new Error("stopped"); e.code = "stopped"; return e; }
+    function pauseFor(turn) { return Math.min(12000, 900 * Math.pow(2, turn - 1)); }
 
-  // Moves one video, several pieces at once: the line never stands idle while an answer travels back.
-  // It can start while the video is still being filmed (grow), and learns the end later (finish).
-  function mover(id) {
-    var m = { id: id, size: 0, whole: false, ready: false, off: false, part: 1048576, many: 1, now: 1, tries: 9, at: 0, log: [] };
-    var blob = null, bits = [], state = {}, left = {}, live = [], turn = 0, waiting = 0, end = null;
-    function read(a, b) {
-      if (blob) return blob.slice(a, b);
-      var from = 0, i = 0, j, sum;
-      while (from + bits[i].size <= a) from += bits[i++].size;
-      for (j = i, sum = from; sum < b; j++) sum += bits[j].size;
-      return new Blob(bits.slice(i, j)).slice(a - from, b - from);
-    }
-    function count() {
-      var n = 0;
-      Object.keys(state).forEach(function (k) { if (state[k] === 2) n += Math.min(m.part, m.size - k * m.part); });
-      Object.keys(left).forEach(function (k) { n += left[k]; });
-      m.at = Math.min(n, m.size);
-      var t = Date.now(), last = m.log[m.log.length - 1];
-      if (!last || t - last[0] > 400) { m.log.push([t, m.at]); while (m.log.length > 2 && t - m.log[0][0] > 30000) m.log.shift(); }
-      if (m.moved) m.moved();
-    }
-    function next() {
-      for (var k = 0; k * m.part < m.size; k++) if (!state[k] && (m.whole || (k + 1) * m.part <= m.size)) return k;
-      return -1;
-    }
-    function done() { for (var k = 0; k * m.part < m.size; k++) if (state[k] !== 2) return false; return m.whole; }
-    function send(k) {
-      var from = k * m.part, x = null;
-      state[k] = 1;
-      call("PUT", "/up/" + id, read(from, Math.min(from + m.part, m.size)), 90000, {
-        head: { "X-App-At": from }, open: function (r) { x = r; live.push(r); },
-        sent: function (n) { left[k] = n; count(); }
-      }).then(function () { state[k] = 2; turn = 0; m.note = ""; m.now = Math.min(m.many, m.now + 1); }, function (e) {
-        state[k] = 0;
-        if (m.off) return;
-        if (lasting(e)) return m.fail(e);
-        if (waiting) return;  // the others fell with it: one break, not four
-        if (++turn >= m.tries) return m.fail(e);
-        m.now = Math.max(1, m.now - 1); m.note = T.again2;
-        waiting = setTimeout(m.wake, pauseFor(turn));
-      }).then(function () { delete left[k]; live.splice(live.indexOf(x), 1); count(); m.pump(); });
-    }
-    m.done = done;
-    m.wake = function () { clearTimeout(waiting); waiting = 0; m.pump(); };
-    m.pump = function () {
-      if (m.off || !m.ready || waiting) return;
-      while (live.length < (m.whole ? m.now : Math.min(2, m.now))) { var k = next(); if (k < 0) break; send(k); }
-      if (end && done()) { end[0](); end = null; }
-    };
-    m.grow = function (b) { if (!blob) { bits.push(b); m.size += b.size; m.pump(); } };
-    m.finish = function (b) { blob = b; bits = []; m.size = b.size; m.whole = true; count(); m.pump(); };
-    // The bot's list of what it has. Pieces that go or came since `asked` are not in it yet.
-    m.begin = function (d, asked) {
-      var fresh = !m.ready;
-      if (fresh) { m.part = clamp(+d.part || 1048576, 65536, 4194304); m.many = clamp(+d.many || 1, 1, 6); m.now = Math.min(3, m.many); }
-      for (var k = 0; k * m.part < m.size; k++) {
-        var a = k * m.part, b = Math.min(a + m.part, m.size);
-        if ((d.have || []).some(function (h) { return h[0] <= a && h[1] >= b; })) state[k] = 2;
-        else if (state[k] === 2 && (!asked || asked[k] === 2)) state[k] = 0;
+    // Moves one video, several pieces at once: the line never stands idle while an answer travels back.
+    // It can start while the video is still being filmed (grow), and learns the end later (finish).
+    function mover(id) {
+      var m = { id: id, size: 0, whole: false, ready: false, off: false, part: 1048576, many: 1, now: 1, tries: 9, at: 0, log: [] };
+      var blob = null, bits = [], state = {}, left = {}, live = [], turn = 0, waiting = 0, end = null;
+      function read(a, b) {
+        if (blob) return blob.slice(a, b);
+        var from = 0, i = 0, j, sum;
+        while (from + bits[i].size <= a) from += bits[i++].size;
+        for (j = i, sum = from; sum < b; j++) sum += bits[j].size;
+        return new Blob(bits.slice(i, j)).slice(a - from, b - from);
       }
-      m.ready = true; m.log = []; count(); m.pump();
-    };
-    m.states = function () { return JSON.parse(JSON.stringify(state)); };
-    m.all = function () { return new Promise(function (ok, no) { end = [ok, no]; m.pump(); }); };
-    m.fail = function (e) { if (m.off) return; m.stop(); if (m.broke) m.broke(); if (end) { end[1](e); end = null; } };
-    m.stop = function () { m.off = true; clearTimeout(waiting); live.slice().forEach(function (x) { x.abort(); }); };
-    return m;
+      function count() {
+        var n = 0;
+        Object.keys(state).forEach(function (k) { if (state[k] === 2) n += Math.min(m.part, m.size - k * m.part); });
+        Object.keys(left).forEach(function (k) { n += left[k]; });
+        m.at = Math.min(n, m.size);
+        var t = Date.now(), last = m.log[m.log.length - 1];
+        if (!last || t - last[0] > 400) { m.log.push([t, m.at]); while (m.log.length > 2 && t - m.log[0][0] > 30000) m.log.shift(); }
+        if (m.moved) m.moved();
+      }
+      function next() {
+        for (var k = 0; k * m.part < m.size; k++) if (!state[k] && (m.whole || (k + 1) * m.part <= m.size)) return k;
+        return -1;
+      }
+      function done() { for (var k = 0; k * m.part < m.size; k++) if (state[k] !== 2) return false; return m.whole; }
+      function send(k) {
+        var from = k * m.part, x = null;
+        state[k] = 1;
+        call("PUT", "/up/" + id, read(from, Math.min(from + m.part, m.size)), 90000, {
+          head: { "X-App-At": from }, open: function (r) { x = r; live.push(r); },
+          sent: function (n) { left[k] = n; count(); }
+        }).then(function () { state[k] = 2; turn = 0; m.note = ""; m.now = Math.min(m.many, m.now + 1); }, function (e) {
+          state[k] = 0;
+          if (m.off) return;
+          if (lasting(e)) return m.fail(e);
+          if (waiting) return;  // the others fell with it: one break, not four
+          if (++turn >= m.tries) return m.fail(e);
+          m.now = Math.max(1, m.now - 1); m.note = slow();
+          waiting = setTimeout(m.wake, pauseFor(turn));
+        }).then(function () { delete left[k]; live.splice(live.indexOf(x), 1); count(); m.pump(); });
+      }
+      m.done = done;
+      m.wake = function () { clearTimeout(waiting); waiting = 0; m.pump(); };
+      m.pump = function () {
+        if (m.off || !m.ready || waiting) return;
+        while (live.length < (m.whole ? m.now : Math.min(2, m.now))) { var k = next(); if (k < 0) break; send(k); }
+        if (end && done()) { end[0](); end = null; }
+      };
+      m.grow = function (b) { if (!blob) { bits.push(b); m.size += b.size; m.pump(); } };
+      m.finish = function (b) { blob = b; bits = []; m.size = b.size; m.whole = true; count(); m.pump(); };
+      // The bot's list of what it has. Pieces that go or came since `asked` are not in it yet.
+      m.begin = function (d, asked) {
+        var fresh = !m.ready;
+        if (fresh) { m.part = within(+d.part || 1048576, 65536, 4194304); m.many = within(+d.many || 1, 1, 6); m.now = Math.min(3, m.many); }
+        for (var k = 0; k * m.part < m.size; k++) {
+          var a = k * m.part, b = Math.min(a + m.part, m.size);
+          if ((d.have || []).some(function (h) { return h[0] <= a && h[1] >= b; })) state[k] = 2;
+          else if (state[k] === 2 && (!asked || asked[k] === 2)) state[k] = 0;
+        }
+        m.ready = true; m.log = []; count(); m.pump();
+      };
+      m.states = function () { return JSON.parse(JSON.stringify(state)); };
+      m.all = function () { return new Promise(function (ok, no) { end = [ok, no]; m.pump(); }); };
+      m.fail = function (e) { if (m.off) return; m.stop(); if (m.broke) m.broke(); if (end) { end[1](e); end = null; } };
+      m.stop = function () { m.off = true; clearTimeout(waiting); live.slice().forEach(function (x) { x.abort(); }); };
+      return m;
+    }
+    return { call: call, mover: mover, lasting: lasting, stopped: stopped, pauseFor: pauseFor };
   }
+  // </sending>
+  var bot = sending(function () { return up; }, function () { return T.again2; });
+  var call = bot.call, mover = bot.mover, lasting = bot.lasting, stopped = bot.stopped, pauseFor = bot.pauseFor;
 
   // Sent ahead: the bot gets the video while it is filmed or looked at, and edits it only after the press.
   var ship = null;
@@ -1165,6 +1174,8 @@ try {
     takeText(T.sent, wait ? T.waitApp : T.sentApp); // the Mini App shows how the editing goes
     try { tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
     fill("takeRow", [[T.toApp, toApp, true], [T.again, again]]);
+    // Opened from the app: the way back needs no press.
+    if (hashPart("back") !== null) setTimeout(function () { if ($("takePanel").classList.contains("sent")) toApp(); }, 1600);
   }
   function notSent(t, e) {
     $("meter").hidden = true; closing(t.kept === false);
