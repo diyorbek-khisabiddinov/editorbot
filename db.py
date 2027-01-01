@@ -1364,11 +1364,12 @@ class JobDatabase:
         await conn.commit()
         return taken, await self.get_paid_videos(user_id)
 
-    async def recent_payments(self, limit: int = 10, user_id: int | None = None) -> list[aiosqlite.Row]:
-        sql = ("SELECT p.*, u.username FROM payments p LEFT JOIN users u ON u.user_id = p.user_id "
-               + ("WHERE p.user_id = ? " if user_id is not None else "")
+    async def recent_payments(self, limit: int = 10, user_id: int | None = None,
+                              since: float = 0.0) -> list[aiosqlite.Row]:
+        sql = ("SELECT p.*, u.username, u.first_name, u.last_name FROM payments p LEFT JOIN users u ON u.user_id = p.user_id "
+               "WHERE p.created_at >= ? " + ("AND p.user_id = ? " if user_id is not None else "")
                + "ORDER BY p.created_at DESC LIMIT ?;")
-        params = (user_id, limit) if user_id is not None else (limit,)
+        params = (since, user_id, limit) if user_id is not None else (since, limit)
         return await self.fetch_all(sql, params)
 
     async def payment_totals(self, since: float = 0.0) -> dict[str, int]:

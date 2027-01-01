@@ -20,6 +20,7 @@ page goes back to Telegram's own way (miniapp.py), so nothing depends on this.
     POST /app/cancel            videos still in the queue
     POST /app/error             {"e": ["app:12 message"], "on": "android 9.0"}: errors of the pages, for /fails
     POST /app/invite            an invitation Telegram's own "choose a chat" window can send
+    POST /app/admin/<name>      the admins' own section (app_admin.py); everyone else is refused here
     GET  /app/video/<signed>    a finished video, to watch or save (works for 6 hours)
 """
 
@@ -40,7 +41,7 @@ from typing import Any
 from aiogram.types import InlineQueryResultArticle, InputTextMessageContent, User
 
 from admins import has_unlimited_edits
-from app_upload import APP_KEEP_HOURS, Refused, app_video_id
+from app_upload import ADMIN_PATH, APP_KEEP_HOURS, Refused, app_video_id
 from downloader import find_kept
 from i18n import LANGS, guess_lang, norm_lang, summary, t
 from miniapp import AUTO, MiniApp, parse_app_data, save_changes
@@ -83,6 +84,7 @@ class LiveApi:
         self._subscribed = subscribed  # subscription.SubscriptionChecker.is_allowed; None: no channel asked for
         self._clock = clock
         self._key = hashlib.sha256(b"editorbot app video\0" + secret.encode()).digest()
+        self.admin: Any = None  # app_admin.AdminApi
         self._scripts: dict[int, dict] = {}  # user -> the last answer, or {"busy": 1}
         self._calls: dict[str, Callable[[User, str, dict], Awaitable[dict]]] = {
             "GET /app/script": self._last_script, "GET /app/state": self._state, "GET /app/jobs": self._jobs_only, "POST /app/set": self._set,
@@ -100,9 +102,14 @@ class LiveApi:
         return user, norm_lang(await self.db.get_ui_lang(user_id) or guess_lang(None))
 
     async def handle(self, user_id: int, method: str, path: str, body: bytes) -> dict:
+        admin = method == "POST" and path.startswith(ADMIN_PATH) and self.admin is not None
         call = self._calls.get(f"{method} {path}")
-        if call is None:
+        if call is None and not admin:
             raise Refused(404, "path")
+        # The set itself, at every call: who stops being an admin is out at once.
+        if admin and user_id not in self.cfg.admin_ids:
+            logger.info("Refused %s to user %s, who is not an admin.", path, user_id)
+            raise Refused(403, "admin")
         data: Any = {}
         if body:
             try:
@@ -111,6 +118,8 @@ class LiveApi:
                 raise Refused(400, "request") from None
         if not isinstance(data, dict):
             raise Refused(400, "request")
+        if admin:
+            return await self.admin.handle(user_id, path.removeprefix(ADMIN_PATH), data)
         user, lang = await self._user(user_id)
         return await call(user, lang, data)
 

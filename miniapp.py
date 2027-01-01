@@ -23,7 +23,8 @@ All commands keep working without the page. While it is not live, no button is s
 Settings (.env): MINI_APP=0 turns it off; MINI_APP_URL=https://... is your own copy of the
 page; MINI_APP_CHECK=0 shows the button without checking that the page is live.
 
-`python miniapp.py` writes the style tables (styles.py) into the page; a test fails when they differ.
+`python miniapp.py` writes the style tables (styles.py) and the version of admin.js into the page; a
+test fails when they differ.
 """
 
 from __future__ import annotations
@@ -84,6 +85,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_URL = "https://diyorbek-khisabiddinov.github.io/editorbot/app/"
 PAGE_FILE = Path(__file__).resolve().parent / "docs" / "app" / "index.html"
+ADMIN_FILE = PAGE_FILE.with_name("admin.js")  # the admins' section, fetched only by admins
 MARKER = 'name="editorbot-app"'
 DATA_OPEN, DATA_CLOSE = '<script id="style-data" type="application/json">', "</script>"
 MAX_URL = 3500
@@ -162,11 +164,17 @@ def page_data() -> dict:
     }
 
 
+def admin_version() -> str:
+    """Changes with docs/app/admin.js, so phones don't keep an old one. The same with Windows line ends."""
+    return hashlib.sha1(ADMIN_FILE.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:8]
+
+
 def page_with_data(page: str) -> str:
-    """The page with its style block replaced by page_data()."""
+    """The page with its style block replaced by page_data() and the admin file's version by today's."""
     start = page.index(DATA_OPEN) + len(DATA_OPEN)
     end = page.index(DATA_CLOSE, start)
-    return page[:start] + json.dumps(page_data(), ensure_ascii=False, separators=(",", ":")) + page[end:]
+    page = page[:start] + json.dumps(page_data(), ensure_ascii=False, separators=(",", ":")) + page[end:]
+    return re.sub(r"admin\.js\?v=\w+", f"admin.js?v={admin_version()}", page)
 
 
 # --- What comes from the page ---------------------------------------------------------------

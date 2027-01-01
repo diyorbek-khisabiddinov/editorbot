@@ -36,7 +36,7 @@ from ai_router import AiRouter
 from ai_tasks import translate_broadcast
 from db import JobDatabase
 from i18n import LANG_NAMES, LANGS, t
-from retention import SEND_PAUSE_SEC, deliver, user_lang
+from retention import AI_WAIT, SEND_PAUSE_SEC, deliver, user_lang
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +72,31 @@ class BonusRequest:
 
 
 @dataclass
+class GiftPlan:
+    """A /bonus that was worked out but not given: what the admin sees before saying yes."""
+    videos: int
+    ids: list[int]
+    people: list  # their rows, when they were named
+    problems: list[tuple[str, str]]  # (whom the admin named, why that person is not in it)
+    langs: dict[int, str]  # user id -> bot language
+    reasons: dict[str, str]  # language -> the reason in it
+    untranslated: bool  # the reason goes as the admin wrote it, though some speak another language
+
+    @property
+    def used(self) -> list[str]:
+        """The languages of these people, in the bot's order."""
+        return [lang for lang in LANGS if lang in self.langs.values()]
+
+    def text(self, lang: str) -> str:
+        """The message as it will come, in one of those languages."""
+        total = int(self.people[0]["bonus_videos"] or 0) + self.videos if self.people else "…"
+        return gift_text(lang, self.videos, self.reasons[lang], total)
+
+
+@dataclass
 class PendingGift:
     created: float
+    admin_id: int
     videos: int
     reasons: dict[int, str]  # user id -> the reason in that person's language
 
@@ -164,7 +187,7 @@ async def reason_by_lang(reason: str, langs: set[str], ai: AiRouter | None) -> t
         return same, False
     if ai is not None and ai.enabled("light"):
         try:
-            translated = await translate_broadcast(ai, reason)
+            translated = await asyncio.wait_for(translate_broadcast(ai, reason), AI_WAIT)
         except Exception:  # noqa: BLE001 - the gift goes out without a translation
             logger.warning("Could not translate the bonus reason.", exc_info=True)
         else:
@@ -215,16 +238,17 @@ def gift_report(rows: list) -> str:
     return "\n".join(lines)
 
 
-async def finish_gifts(db: JobDatabase, bot, batch: str, admin_chat: int, *, sleep=asyncio.sleep, app: Any = None) -> None:  # type: ignore[no-untyped-def]
-    """Send the messages of a batch and report to the admin."""
+async def finish_gifts(db: JobDatabase, bot, batch: str, admin_chat: int | None, *, sleep=asyncio.sleep, app: Any = None) -> None:  # type: ignore[no-untyped-def]
+    """Send the messages of a batch and report to the admin (None: they watch it in the Mini App)."""
     try:
         await send_gift_messages(db, bot, batch, sleep=sleep, app=app)
         text = gift_report(await db.gift_rows(batch))
     except Exception:  # noqa: BLE001
         logger.warning("Bonus messages of batch %s stopped.", batch, exc_info=True)
         text = "⚠️ Bonus berildi, lekin xabarlarni yuborish to'xtab qoldi. Bot qayta yongach davom etadi."
-    with contextlib.suppress(Exception):
-        await bot.send_message(admin_chat, text, parse_mode="HTML")
+    if admin_chat is not None:
+        with contextlib.suppress(Exception):
+            await bot.send_message(admin_chat, text, parse_mode="HTML")
 
 
 async def resume_gifts(db: JobDatabase, bot, batches: list[str], *, sleep=asyncio.sleep, app: Any = None) -> None:  # type: ignore[no-untyped-def]
@@ -235,11 +259,74 @@ async def resume_gifts(db: JobDatabase, bot, batches: list[str], *, sleep=asynci
             await finish_gifts(db, bot, batch, int(rows[0]["admin_id"]), sleep=sleep, app=app)
 
 
-def create_bonus_router(*, db: JobDatabase, admin_ids: set[int], ai: AiRouter | None = None, app: Any = None) -> Router:
+async def plan_gift(db: JobDatabase, bot, ai: AiRouter | None, req: BonusRequest) -> GiftPlan:  # type: ignore[no-untyped-def]
+    """Who would get it and what they would read. Gives nothing."""
+    people: list = []
+    problems: list[tuple[str, str]] = []
+    if req.everyone:
+        ids = await db.bonus_targets()
+    else:
+        for target in req.targets:
+            row, problem = await find_user(db, bot, target)
+            if row is None:
+                problems.append((target if target.isdigit() else "@" + target, problem))
+            elif all(int(row["user_id"]) != int(p["user_id"]) for p in people):
+                people.append(row)
+        ids = [int(p["user_id"]) for p in people]
+    langs = {uid: await user_lang(db, uid) for uid in ids}
+    reasons, untranslated = await reason_by_lang(req.reason, set(langs.values()), ai) if ids else ({}, False)
+    return GiftPlan(req.videos, ids, people, problems, langs, reasons, untranslated)
+
+
+class Gifts:
+    """Bonuses that wait for an admin's yes. /bonus and the Mini App share this: a yes gives once."""
+
+    def __init__(self, db: JobDatabase, *, app: Any = None) -> None:
+        self.db, self.app = db, app
+        self.tasks: set[asyncio.Task] = set()
+        self._pending: dict[str, PendingGift] = {}
+
+    def hold(self, plan: GiftPlan, admin_id: int) -> str:
+        now = time.time()
+        for key in [k for k, v in self._pending.items() if now - v.created > PREVIEW_TTL_SEC]:
+            del self._pending[key]
+        token = secrets.token_urlsafe(6)
+        self._pending[token] = PendingGift(now, admin_id, plan.videos,
+                                           {uid: plan.reasons[lang] for uid, lang in plan.langs.items()})
+        return token
+
+    def waits_for(self, token: str) -> int | None:
+        """The admin who worked this bonus out, while it is still waiting."""
+        item = self._pending.get(token)
+        return item.admin_id if item is not None else None
+
+    def take(self, token: str) -> PendingGift | None:
+        """The waiting bonus, which is then no longer waiting: a double press finds nothing."""
+        item = self._pending.pop(token, None)
+        return item if item is not None and time.time() - item.created <= PREVIEW_TTL_SEC else None
+
+    async def give(self, token: str, item: PendingGift, admin_id: int) -> int:
+        """Puts the videos on the balances. When that fails nothing was given and the bonus waits again."""
+        try:
+            n = await self.db.give_gifts(token, admin_id, item.videos, item.reasons)
+        except Exception:
+            self._pending[token] = item
+            raise
+        logger.info("Bonus by %s: %d videos to %d users (batch %s).", admin_id, item.videos, n, token)
+        return n
+
+    def tell(self, bot, token: str, report_to: int | None) -> None:  # type: ignore[no-untyped-def]
+        """Sends the messages in the background; `report_to`: the chat that is told how it went."""
+        task = asyncio.create_task(finish_gifts(self.db, bot, token, report_to, app=self.app), name="bonus-messages")
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+
+def create_bonus_router(*, db: JobDatabase, admin_ids: set[int], ai: AiRouter | None = None, app: Any = None,
+                        gifts: Gifts | None = None) -> Router:
     router = Router()
-    pending: dict[str, PendingGift] = {}
-    tasks: set[asyncio.Task] = set()
-    router.bonus_tasks = tasks  # type: ignore[attr-defined]  # for tests
+    gifts = gifts or Gifts(db, app=app)
+    router.bonus_tasks = gifts.tasks  # type: ignore[attr-defined]  # for tests
 
     @router.message(Command("bonus"))
     async def cmd_bonus(message: Message) -> None:
@@ -247,9 +334,6 @@ def create_bonus_router(*, db: JobDatabase, admin_ids: set[int], ai: AiRouter | 
         if user is None or user.id not in admin_ids:
             logger.info("Ignored /bonus from non-admin user %s.", getattr(user, "id", "?"))
             return
-        now = time.time()
-        for key in [k for k, v in pending.items() if now - v.created > PREVIEW_TTL_SEC]:
-            pending.pop(key, None)
         parts = (message.text or "").split(maxsplit=1)
         if len(parts) < 2:
             await message.answer(USAGE, parse_mode="HTML")
@@ -260,28 +344,14 @@ def create_bonus_router(*, db: JobDatabase, admin_ids: set[int], ai: AiRouter | 
             await message.answer(f"⚠️ {html.escape(str(exc))}\n\n{USAGE}", parse_mode="HTML")
             return
 
-        people: list = []
-        problems: list[str] = []
-        if req.everyone:
-            ids = await db.bonus_targets()
-        else:
-            for target in req.targets:
-                row, problem = await find_user(db, message.bot, target)
-                if row is None:
-                    shown = target if target.isdigit() else "@" + target
-                    problems.append(f"❓ {html.escape(shown)}: {html.escape(problem)}")
-                elif all(int(row["user_id"]) != int(p["user_id"]) for p in people):
-                    people.append(row)
-            ids = [int(p["user_id"]) for p in people]
-        if not ids:
+        plan = await plan_gift(db, message.bot, ai, req)
+        people = plan.people
+        problems = [f"❓ {html.escape(shown)}: {html.escape(problem)}" for shown, problem in plan.problems]
+        if not plan.ids:
             await message.answer("\n".join(["Hech kim topilmadi, bonus berilmadi.", *problems]), parse_mode="HTML")
             return
 
-        langs = {uid: await user_lang(db, uid) for uid in ids}
-        used = [lang for lang in LANGS if lang in langs.values()]
-        reasons, untranslated = await reason_by_lang(req.reason, set(used), ai)
-
-        n = len(ids)
+        n = len(plan.ids)
         head = f"🎁 <b>{n} kishiga {req.videos} tadan bonus video</b>"
         lines = [head + (f" (jami {n * req.videos} ta)" if n > 1 else "")]
         for i, p in enumerate(people, 1):
@@ -291,18 +361,15 @@ def create_bonus_router(*, db: JobDatabase, admin_ids: set[int], ai: AiRouter | 
         if req.everyone:
             lines.append("Botni bloklaganlardan tashqari hamma.")
         lines += problems
-        total: int | str = int(people[0]["bonus_videos"] or 0) + req.videos if people else "…"
-        first = langs[ids[0]] if people else used[0]
-        lines += ["", "Xabar shunday boradi:",
-                  f"<blockquote>{gift_text(first, req.videos, reasons[first], total)}</blockquote>"]
-        if untranslated:
+        first = plan.langs[plan.ids[0]] if people else plan.used[0]
+        lines += ["", "Xabar shunday boradi:", f"<blockquote>{plan.text(first)}</blockquote>"]
+        if plan.untranslated:
             lines.append("⚠️ Sababni tarjima qilib bo'lmadi, hammaga siz yozgandek boradi.")
-        elif len(used) > 1:
+        elif len(plan.used) > 1:
             lines.append("Boshqa tildagilar uchun sabab:")
-            lines += [f"{LANG_NAMES[lang]}: {html.escape(reasons[lang], quote=False)}" for lang in used if lang != first]
+            lines += [f"{LANG_NAMES[lang]}: {html.escape(plan.reasons[lang], quote=False)}" for lang in plan.used if lang != first]
 
-        token = secrets.token_urlsafe(6)
-        pending[token] = PendingGift(now, req.videos, {uid: reasons[lang] for uid, lang in langs.items()})
+        token = gifts.hold(plan, user.id)
         await message.answer("\n".join(lines), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text=f"✅ {n} kishiga berish", callback_data=f"{PREFIX}go:{token}"),
             InlineKeyboardButton(text="❌ Bekor", callback_data=f"{PREFIX}no:{token}"),
@@ -314,14 +381,14 @@ def create_bonus_router(*, db: JobDatabase, admin_ids: set[int], ai: AiRouter | 
             await callback.answer()
             return
         _, action, token = ((callback.data or "") + "::").split(":")[:3]
-        item = pending.pop(token, None)  # taken before anything is awaited: a double press finds nothing
+        item = gifts.take(token)  # before anything is awaited: a double press finds nothing
         msg = callback.message
 
         async def edit(text: str) -> None:
             with contextlib.suppress(Exception):
                 await msg.edit_text(text, parse_mode="HTML")  # type: ignore[union-attr]
 
-        if item is None or time.time() - item.created > PREVIEW_TTL_SEC:
+        if item is None:
             given = bool(token) and bool(await db.gift_rows(token))
             await callback.answer("Bu bonus allaqachon berilgan." if given
                                   else "Eskirgan, hech narsa berilmadi. /bonus ni qayta yuboring.", show_alert=True)
@@ -331,19 +398,14 @@ def create_bonus_router(*, db: JobDatabase, admin_ids: set[int], ai: AiRouter | 
             await edit("❌ Bonus berilmadi.")
             return
         try:
-            n = await db.give_gifts(token, callback.from_user.id, item.videos, item.reasons)
-        except Exception:  # noqa: BLE001
+            n = await gifts.give(token, item, callback.from_user.id)
+        except Exception:  # noqa: BLE001 - nothing was given: the button still works
             logger.warning("Could not give bonus videos.", exc_info=True)
-            pending[token] = item  # nothing was given: the button still works
             await callback.answer("Xatolik, bonus berilmadi. Yana bosib ko'ring.", show_alert=True)
             return
-        logger.info("/bonus by %s: %d videos to %d users (batch %s).", callback.from_user.id, item.videos, n, token)
         # The messages must go out even if this answer fails (e.g. a press that waited too long).
         chat = getattr(msg, "chat", None)
-        task = asyncio.create_task(
-            finish_gifts(db, callback.bot, token, chat.id if chat else callback.from_user.id, app=app), name="bonus-messages")
-        tasks.add(task)
-        task.add_done_callback(tasks.discard)
+        gifts.tell(callback.bot, token, chat.id if chat else callback.from_user.id)
         with contextlib.suppress(Exception):
             await callback.answer("Berildi ✅")
         await edit(f"🎁 {n} kishiga {item.videos} tadan bonus video berildi. Xabarlar yuborilyapti, natijani yozaman.")

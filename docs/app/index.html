@@ -387,6 +387,7 @@ body.typing nav,body.typing #save{display:none}
 
   <section class="view" id="v-bal">
     <div class="hrow"><h1 data-s="bal"></h1><button class="lng" data-do="lang" id="langB"></button></div>
+    <button class="row" data-go="admin" id="adm" style="margin-bottom:12px" hidden></button>
     <div class="big"><div class="t"><span data-s="canEdit"></span><button id="ref"></button></div>
       <div class="n" id="free"></div><small id="fresh"></small>
       <div class="two three"><div><b id="today"></b><small data-s="freeToday"></small></div><div><b id="bonus"></b><small data-s="bonus"></small></div><div><b id="paid"></b><small data-s="paid"></small></div></div></div>
@@ -395,6 +396,8 @@ body.typing nav,body.typing #save{display:none}
     <button class="cta gapv" id="buy"></button><small class="mute why" data-s="stars"></small></div>
     <div class="inv" id="inv"><h2 id="invH"></h2><p data-s="invP"></p><button class="cta" id="share" data-s="share"></button></div>
   </section>
+
+  <section class="view" id="v-admin"></section>
 </main>
 <div id="save"><div><button class="un" id="undo"></button><button class="cta" id="saveB" data-s="save"></button></div></div>
 <div id="backT" hidden><button class="cta" data-go="take" id="backTB"></button></div>
@@ -418,6 +421,7 @@ const FRESH = 600; // seconds: numbers older than this are shown as old
 
 const L = {
 uz: {
+  adT: "Admin bo'limi", adS: "Ko'rsatkichlar, odamlar, bonus, xabar", adNo: "Bo'lim ochilmadi. Internetni tekshirib, yana bosing.",
   heroT: "Videongizni tanlang, montajini bot qiladi", before: "Oldin", after: "Keyin", pickV: "Videoni tanlash", pickN: "Yana video tanlash", preV: "Videoni oldindan yuborish", preP: "Hozir montaj uchun video qolmagan. Videongiz botda 24 soat kutib turadi, video paydo bo'lgach bir bosishda boshlaysiz.", preGo: "Botga yuborib qo'yish", runT: "Videongiz montaj qilinyapti", waitT: "Videongiz navbatda", calm: "Ilovani yopsangiz ham bo'ladi. Tayyor video shu yerda va chatda chiqadi.", othersN: "Yana {n} ta video navbatda", doneT: "Videongiz tayyor", needT: "Montajni boshlash qoldi", needS: "Videongiz botda turibdi.", needZ: "Videongiz botda turibdi. Montaj uchun yangi video ochilgach, shu yerda boshlaysiz.", zeroT: "Bugungi videolar tugadi", zeroS: "Ertaga 00:00 da yana {d} ta bepul video ochiladi.", invGet: "Ikkovingizga {n} tadan video", gateT: "Bepul videolar {ch} kanali obunachilariga beriladi.", upT: "Videongiz botga yuborilyapti", keepOpen: "Tugaguncha ilovani yopmang.", checking: "Bot videoni tekshiryapti", stopSend: "To'xtatish", notSent: "Yuborilmadi", netNo: "Internet yo'q. Internet kelgach, qayta yuboring.", stale: "Bot javob bermayapti, kompyuter o'chiq bo'lishi mumkin. Birozdan keyin qayta yuboring.", big: "Video juda katta. Eng ko'pi {n}.", long: "Video juda uzun. Eng ko'pi {n} daqiqa.", badVideo: "Bot bu videoni ocha olmadi. Boshqa videoni tanlang.", busy: "Bot hozir band. Birozdan keyin qayta yuboring.", resend: "Qayta yuborish", dropV: "Bekor qilish", waitSend: "Avval bu video yuborilib bo'lsin.", again2: "Aloqa sust, qayta urinyapman", back: "Orqaga", styleQ: "Uslubni tanlang", setT: "Sozlamalar", setS: "Subtitr, videodagi til, format, ovoz", backV: "Videoga qaytish", otherVid: "Boshqa videoni tanlash", noPrev: "Bu video telefonda ko'rinmayapti, lekin yuborsa bo'ladi.", sound: "Ovoz", scQ: "Nima deyishni bilmayapsizmi?", scQs: "Mavzuni yozing, bot matn yozib beradi", stars: "Stars bu Telegram ichidagi to'lov. Yetmasa, to'lov oynasining o'zida sotib olasiz.", reGo: "Shu uslubda qayta montaj",
   videos: "{n} ta video", startQ: "Videoni tanlang", tpTile: "Kamerada olish", linkTile: "Linkdan yuklash", vids: "Videolar", vidsSub: "Videolar bu yerda 24 soat turadi, tayyor montaj chatda ham qoladi.", noVids: "Hali video yo'q. Birinchisini tanlang, tayyor bo'lgach shu yerda chiqadi.", bal: "Profil", creds: "{n} ta video qoldi", canEdit: "Montaj uchun qolgan videolar", freeToday: "bugun bepul", styleSub: "Tanlaganingiz keyingi videolarga ishlatiladi.", sPick: "Tayyor uslublar", sTune: "Sozlamalar", gCut: "Kesish", gVid: "Format, ovoz va til", gText: "Sarlavha va fayllar", onN: "{n} tasi yoqilgan", jNeed: "Boshlash uchun bosing", otherS: "Boshqa uslubda", scriptSub: "Mavzuni yozing. Bot 3 xil boshlanish va 30-60 soniyalik matn yozadi.", ownTpSub: "Matn ekranda yuradi, siz o'qib olasiz",
   linkT: "Linkdan video yuklash", linkP: "Instagram, TikTok yoki YouTube'dagi videoning linkini nusxalab, shu yerga qo'ying.", linkGo: "Yuklab olish", linkOk: "Yuklab olyapman", paste: "Qo'yish", gotV: "Linkdan yuklandi", badL: "Link yuklanmadi", otherL: "Boshqa link", editL: "Montaj qilish", longL: "Bu video montaj uchun juda uzun, lekin saqlab olsa bo'ladi.",
@@ -443,6 +447,7 @@ uz: {
   onlyTg: "Bu sahifa Telegram'da, botdagi tugma orqali ochiladi.", tgSoon: "Telegram ulanmoqda, yana bir soniya.", tgLost: "Internet sust, Telegram ulanmadi. Ilovani yopib, qayta oching.", noSample: "Namuna yuklanmadi. Internetni tekshiring.", sendBad: "Botga yuborib bo'lmadi. Ilovani botdagi tugmadan qayta oching."
 },
 ru: {
+  adT: "Раздел админа", adS: "Показатели, люди, бонусы, сообщения", adNo: "Раздел не открылся. Проверьте интернет и нажмите ещё раз.",
   heroT: "Выберите видео, а смонтирует его бот", before: "До", after: "После", pickV: "Выбрать видео", pickN: "Выбрать ещё видео", preV: "Отправить видео заранее", preP: "Сейчас видео на монтаж не осталось. Ваше видео подождёт у бота 24 часа: когда появится новое, начнёте одним нажатием.", preGo: "Отправить боту", runT: "Ваше видео монтируется", waitT: "Ваше видео в очереди", calm: "Приложение можно закрыть. Готовое видео появится здесь и в чате.", othersN: "Ещё видео в очереди: {n}", doneT: "Ваше видео готово", needT: "Осталось начать монтаж", needS: "Ваше видео уже у бота.", needZ: "Ваше видео уже у бота. Начнёте здесь, когда появится новое видео на монтаж.", zeroT: "Видео на сегодня закончились", zeroS: "Завтра в 00:00 откроются ещё бесплатные видео: {d}.", invGet: "По {n} видео каждому из вас", gateT: "Бесплатные видео для подписчиков канала {ch}.", upT: "Видео отправляется боту", keepOpen: "Не закрывайте приложение до конца.", checking: "Бот проверяет видео", stopSend: "Остановить", notSent: "Не отправлено", netNo: "Нет интернета. Отправьте снова, когда появится связь.", stale: "Бот не отвечает, возможно, компьютер выключен. Отправьте чуть позже.", big: "Видео слишком большое. Максимум {n}.", long: "Видео слишком длинное. Максимум {n} мин.", badVideo: "Бот не смог открыть это видео. Выберите другое.", busy: "Бот сейчас занят. Отправьте чуть позже.", resend: "Отправить снова", dropV: "Отменить", waitSend: "Сначала дождитесь отправки этого видео.", again2: "Связь слабая, пробую ещё раз", back: "Назад", styleQ: "Выберите стиль", setT: "Настройки", setS: "Субтитры, язык видео, формат, звук", backV: "Вернуться к видео", otherVid: "Выбрать другое видео", noPrev: "Телефон не показывает это видео, но отправить его можно.", sound: "Звук", scQ: "Не знаете, что сказать?", scQs: "Напишите тему, бот напишет текст", stars: "Stars это оплата внутри Telegram. Если их не хватит, купите прямо в окне оплаты.", reGo: "Смонтировать в этом стиле",
   videos: "{n} видео", startQ: "Выберите видео", tpTile: "Снять на камеру", linkTile: "Скачать по ссылке", vids: "Видео", vidsSub: "Видео хранятся здесь 24 часа, готовый монтаж остаётся и в чате.", noVids: "Видео пока нет. Выберите первое, готовое появится здесь.", bal: "Профиль", creds: "Осталось {n} видео", canEdit: "Осталось видео на монтаж", freeToday: "бесплатно сегодня", styleSub: "Ваш выбор применится к следующим видео.", sPick: "Готовые стили", sTune: "Настройки", gCut: "Монтаж", gVid: "Формат, звук и язык", gText: "Заголовок и файлы", onN: "Включено: {n}", jNeed: "Нажмите, чтобы начать", otherS: "В другом стиле", scriptSub: "Напишите тему. Бот напишет 3 варианта начала и текст на 30-60 секунд.", ownTpSub: "Текст идёт по экрану, вы читаете",
   linkT: "Скачать видео по ссылке", linkP: "Скопируйте ссылку на видео из Instagram, TikTok или YouTube и вставьте её сюда.", linkGo: "Скачать", linkOk: "Скачиваю", paste: "Вставить", gotV: "Скачано по ссылке", badL: "Не удалось скачать", otherL: "Другая ссылка", editL: "Смонтировать", longL: "Для монтажа это видео слишком длинное, но его можно сохранить.",
@@ -468,6 +473,7 @@ ru: {
   onlyTg: "Эта страница открывается в Telegram кнопкой в боте.", tgSoon: "Подключаюсь к Telegram, ещё секунду.", tgLost: "Слабый интернет, Telegram не подключился. Закройте приложение и откройте снова.", noSample: "Пример не загрузился. Проверьте интернет.", sendBad: "Не удалось отправить боту. Откройте приложение снова кнопкой в боте."
 },
 kk: {
+  adT: "Админ бөлімі", adS: "Көрсеткіштер, адамдар, бонус, хабар", adNo: "Бөлім ашылмады. Интернетті тексеріп, қайта басыңыз.",
   heroT: "Бейнені таңдаңыз, монтажын бот жасайды", before: "Бұрын", after: "Кейін", pickV: "Бейнені таңдау", pickN: "Тағы бейне таңдау", preV: "Бейнені алдын ала жіберу", preP: "Қазір монтажға бейне қалмады. Бейнеңіз ботта 24 сағат күтіп тұрады, жаңасы ашылғанда бір басып бастайсыз.", preGo: "Ботқа жіберіп қою", runT: "Бейнеңіз монтаждалып жатыр", waitT: "Бейнеңіз кезекте", calm: "Қосымшаны жапсаңыз да болады. Дайын бейне осында және чатта шығады.", othersN: "Кезекте тағы {n} бейне", doneT: "Бейнеңіз дайын", needT: "Монтажды бастау қалды", needS: "Бейнеңіз ботта тұр.", needZ: "Бейнеңіз ботта тұр. Монтажға жаңа бейне ашылғанда осында бастайсыз.", zeroT: "Бүгінгі бейнелер бітті", zeroS: "Ертең 00:00-де тағы {d} тегін бейне ашылады.", invGet: "Екеуіңізге {n} бейнеден", gateT: "Тегін бейнелер {ch} арнасына жазылғандарға беріледі.", upT: "Бейнеңіз ботқа жіберіліп жатыр", keepOpen: "Біткенше қосымшаны жаппаңыз.", checking: "Бот бейнені тексеріп жатыр", stopSend: "Тоқтату", notSent: "Жіберілмеді", netNo: "Интернет жоқ. Интернет келгенде қайта жіберіңіз.", stale: "Бот жауап бермей тұр, компьютер өшірулі болуы мүмкін. Сәл кейін қайта жіберіңіз.", big: "Бейне тым үлкен. Ең көбі {n}.", long: "Бейне тым ұзақ. Ең көбі {n} минут.", badVideo: "Бот бұл бейнені аша алмады. Басқа бейне таңдаңыз.", busy: "Бот қазір бос емес. Сәл кейін қайта жіберіңіз.", resend: "Қайта жіберу", dropV: "Болдырмау", waitSend: "Алдымен осы бейне жіберіліп бітсін.", again2: "Байланыс нашар, қайта көріп жатырмын", back: "Артқа", styleQ: "Стильді таңдаңыз", setT: "Баптаулар", setS: "Субтитр, бейне тілі, формат, дыбыс", backV: "Бейнеге оралу", otherVid: "Басқа бейнені таңдау", noPrev: "Бұл бейне телефонда көрінбей тұр, бірақ жіберуге болады.", sound: "Дыбыс", scQ: "Не айтарыңызды білмейсіз бе?", scQs: "Тақырыпты жазыңыз, бот мәтін жазып береді", stars: "Stars бұл Telegram ішіндегі төлем. Жетпесе, төлем терезесінде сатып аласыз.", reGo: "Осы стильде қайта монтаждау",
   videos: "{n} бейне", startQ: "Бейнені таңдаңыз", tpTile: "Камераға түсіру", linkTile: "Сілтемеден жүктеу", vids: "Бейнелер", vidsSub: "Бейнелер мұнда 24 сағат тұрады, дайын монтаж чатта да қалады.", noVids: "Әзірге бейне жоқ. Біріншісін таңдаңыз, дайын болғаны осында шығады.", bal: "Профиль", creds: "{n} бейне қалды", canEdit: "Монтажға қалған бейнелер", freeToday: "бүгін тегін", styleSub: "Таңдағаныңыз келесі бейнелерге қолданылады.", sPick: "Дайын стильдер", sTune: "Баптаулар", gCut: "Қию", gVid: "Формат, дыбыс және тіл", gText: "Тақырып пен файлдар", onN: "Қосулы: {n}", jNeed: "Бастау үшін басыңыз", otherS: "Басқа стильде", scriptSub: "Тақырыпты жазыңыз. Бот 3 түрлі бастау және 30-60 секундтық мәтін жазады.", ownTpSub: "Мәтін экранда жүреді, сіз оқисыз",
   linkT: "Сілтеме арқылы бейне жүктеу", linkP: "Instagram, TikTok не YouTube бейнесінің сілтемесін көшіріп, осында қойыңыз.", linkGo: "Жүктеп алу", linkOk: "Жүктеп жатырмын", paste: "Қою", gotV: "Сілтемеден жүктелді", badL: "Сілтеме жүктелмеді", otherL: "Басқа сілтеме", editL: "Монтаждау", longL: "Бұл бейне монтаж үшін тым ұзын, бірақ сақтап алуға болады.",
@@ -493,6 +499,7 @@ kk: {
   onlyTg: "Бұл бет Telegram-да боттағы батырмамен ашылады.", tgSoon: "Telegram қосылып жатыр, тағы бір секунд.", tgLost: "Интернет нашар, Telegram қосылмады. Қосымшаны жауып, қайта ашыңыз.", noSample: "Үлгі жүктелмеді. Интернетті тексеріңіз.", sendBad: "Ботқа жіберілмеді. Қосымшаны боттағы батырмадан қайта ашыңыз."
 },
 en: {
+  adT: "Admin section", adS: "Figures, people, bonuses, messages", adNo: "The section didn't open. Check your internet and tap again.",
   heroT: "Choose a video, the bot edits it", before: "Before", after: "After", pickV: "Choose a video", pickN: "Choose another video", preV: "Send a video in advance", preP: "You have no videos left to edit right now. Yours waits with the bot for 24 hours: when you get a new one, one tap starts it.", preGo: "Send it to the bot", runT: "Your video is being edited", waitT: "Your video is in the queue", calm: "You can close the app. The finished video comes here and to the chat.", othersN: "More videos in the queue: {n}", doneT: "Your video is ready", needT: "Ready to start editing", needS: "The bot has your video.", needZ: "The bot has your video. Start it here once you have a new video to use.", zeroT: "No videos left for today", zeroS: "Tomorrow at 00:00 you get {d} more free videos.", invGet: "{n} videos for each of you", gateT: "Free videos are for subscribers of {ch}.", upT: "Sending your video to the bot", keepOpen: "Keep the app open until it finishes.", checking: "The bot is checking the video", stopSend: "Stop", notSent: "Not sent", netNo: "No internet. Send it again when you're online.", stale: "The bot isn't answering, its computer may be off. Send it again a little later.", big: "The video is too big. The limit is {n}.", long: "The video is too long. The limit is {n} min.", badVideo: "The bot couldn't open this video. Choose another one.", busy: "The bot is busy. Send it again a little later.", resend: "Send again", dropV: "Cancel", waitSend: "Let this video finish sending first.", again2: "Weak connection, trying again", back: "Back", styleQ: "Choose a style", setT: "Settings", setS: "Subtitles, video language, format, sound", backV: "Back to the video", otherVid: "Choose another video", noPrev: "Your phone can't show this video, but you can send it.", sound: "Sound", scQ: "Not sure what to say?", scQs: "Name a topic, the bot writes the text", stars: "Stars are Telegram's own payment. If you are short of them, you can buy them in the payment window.", reGo: "Edit again in this style",
   videos: "{n} videos", startQ: "Choose a video", tpTile: "Film now", linkTile: "From a link", vids: "Videos", vidsSub: "Videos stay here for 24 hours, a finished edit also stays in the chat.", noVids: "No videos yet. Pick your first one, it will appear here when ready.", bal: "Profile", creds: "{n} videos left", canEdit: "Videos left to edit", freeToday: "free today", styleSub: "Your choice is used for your next videos.", sPick: "Ready styles", sTune: "Settings", gCut: "Cutting", gVid: "Format, sound and language", gText: "Title and files", onN: "{n} on", jNeed: "Tap to start", otherS: "In another style", scriptSub: "Type a topic. The bot writes 3 openings and a 30-60 second text.", ownTpSub: "The text runs on the screen while you read",
   linkT: "Download a video from a link", linkP: "Copy the link of an Instagram, TikTok or YouTube video and paste it here.", linkGo: "Download", linkOk: "Downloading", paste: "Paste", gotV: "Downloaded from a link", badL: "The link didn't download", otherL: "Another link", editL: "Edit this video", longL: "This video is too long to edit, but you can save it.",
@@ -565,7 +572,7 @@ const LANGS = ["uz", "ru", "kk", "en"], UI = { uz: "O'zbek", ru: "Русский
 const FAMILY = { "Montserrat Black": "cMontBlack", "Montserrat ExtraBold": "cMontX", "Montserrat Bold": "cMont", "Manrope ExtraBold": "cManrope", "Inter Display": "cInter", "Editor Serif": "cSerif", Onest: "cOnest", Oswald: "cOswald" };
 const S = JSON.parse($("style-data").textContent); // from styles.py
 
-const I = { tune: "M4 7h9M17 7h3M4 17h3M11 17h9M15 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM9 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", snd: "M4 9v6h4l5 4V5L8 9zM16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11", mut: "M4 9v6h4l5 4V5L8 9zM17 9.500l5 5M22 9.500l-5 5", lang: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c3 3.200 3 14.800 0 18M12 3c-3 3.200-3 14.800 0 18", clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2", warn: "M12 7v7M12 17.500v.010", vids: "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM10 9v6l5-3z", me: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 20.500c.8-3.700 3.800-5.500 7.500-5.500s6.700 1.800 7.500 5.500", pic: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3.500 17l5-5 4 4 3-3 5 5M15.500 9h.010", cam: "M4 7h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM16 11l6-3v8l-6-3", link: "M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1", play: "M9 6v12l9-6z", home: "M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z", style: "M4 7V5h16v2M12 5v14M9 19h6", set: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5", script: "M5 19h4L19.500 8.500a2.100 2.100 0 0 0-3-3L6 16zM13 20h7", bal: "M4 8a2 2 0 0 1 2-2h12v4M4 8v9a2 2 0 0 0 2 2h14V10H6a2 2 0 0 1-2-2M16 14.500h.01", up: "M12 19V5M6 11l6-6 6 6", tp: "M5 5h14M5 10h14M8 15h8M10 20h4", gift: "M4 12h16v8H4zM3 8h18v4H3zM12 8v12M12 8C9 8 7 6.800 7 5.200 7 3 11 3 12 8c1-5 5-5 5-2.800C17 6.800 15 8 12 8", go: "M9 6l6 6-6 6", ok: "M5 13l4.500 4.500L19 7", x: "M6 6l12 12M18 6 6 18", re: "M20 11a8 8 0 1 0-2.300 6.300M20 5v6h-6", un: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" };
+const I = { find: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16.200 16.200L21 21", say: "M4 10v4l11 4V6zM15 9.500a3 3 0 0 1 0 5M7 15v4h3v-3", adm: "M4 20V10M10 20V4M16 20v-7M21 20H3", tune: "M4 7h9M17 7h3M4 17h3M11 17h9M15 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM9 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", snd: "M4 9v6h4l5 4V5L8 9zM16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11", mut: "M4 9v6h4l5 4V5L8 9zM17 9.500l5 5M22 9.500l-5 5", lang: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c3 3.200 3 14.800 0 18M12 3c-3 3.200-3 14.800 0 18", clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2", warn: "M12 7v7M12 17.500v.010", vids: "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM10 9v6l5-3z", me: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 20.500c.8-3.700 3.800-5.500 7.500-5.500s6.700 1.800 7.500 5.500", pic: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3.500 17l5-5 4 4 3-3 5 5M15.500 9h.010", cam: "M4 7h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM16 11l6-3v8l-6-3", link: "M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1", play: "M9 6v12l9-6z", home: "M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z", style: "M4 7V5h16v2M12 5v14M9 19h6", set: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5", script: "M5 19h4L19.500 8.500a2.100 2.100 0 0 0-3-3L6 16zM13 20h7", bal: "M4 8a2 2 0 0 1 2-2h12v4M4 8v9a2 2 0 0 0 2 2h14V10H6a2 2 0 0 1-2-2M16 14.500h.01", up: "M12 19V5M6 11l6-6 6 6", tp: "M5 5h14M5 10h14M8 15h8M10 20h4", gift: "M4 12h16v8H4zM3 8h18v4H3zM12 8v12M12 8C9 8 7 6.800 7 5.200 7 3 11 3 12 8c1-5 5-5 5-2.800C17 6.800 15 8 12 8", go: "M9 6l6 6-6 6", ok: "M5 13l4.500 4.500L19 7", x: "M6 6l12 12M18 6 6 18", re: "M20 11a8 8 0 1 0-2.300 6.300M20 5v6h-6", un: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" };
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${I[n]}"/></svg>`;
 const STAR = '<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.900 6.600 7.100.700-5.400 4.800 1.600 7L12 17.400 5.800 21l1.600-7L2 9.300l7.100-.700z"/></svg>';
 
@@ -680,7 +687,9 @@ const remember = l => { try { localStorage.setItem("app.addr", JSON.stringify({ 
 const given = okLink(st.up) || okLink(hashJson("up"));
 let link = given || known(), live = false, down = false, syncing = null, jobs = [], result = null, poll = 0;
 async function api(method, path, body, wait = 15000, at = link) {
-  const pass = at && (at.k || (inTelegram && tg.initData ? "tma " + tg.initData : ""));
+  const signed = inTelegram && tg.initData ? "tma " + tg.initData : "", forAdmin = path.startsWith("/app/admin/"); // those only with Telegram's own signature
+  const pass = at && (forAdmin ? signed : at.k || signed);
+  if (at && forAdmin && !signed) throw new Error("no sign");
   if (!pass) throw new Error("no link");
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), wait);
   try {
@@ -1198,7 +1207,7 @@ function draw() {
   const o = now(), k = matching(o), b = balance(), show = v => v === null ? "–" : String(v);
   document.querySelectorAll("[data-s]").forEach(e => { e.textContent = T[e.dataset.s]; });
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + tab));
-  const at = tab === "script" ? "home" : tab;
+  const at = tab === "script" ? "home" : tab === "admin" ? "bal" : tab;
   $("nav").innerHTML = [["home", "home"], ["vids", "vids"], ["style", "style"], ["bal", "me"]].map(([n, i]) => `<button data-go="${n}" class="${at === n ? "on" : ""}"${at === n ? ' aria-current="page"' : ""}>${ic(i)}${esc(T[n])}</button>`).join("");
   document.body.classList.toggle("dirty", dirty() && !(live && !unsaved));
 
@@ -1239,6 +1248,8 @@ function draw() {
   $("bonus").textContent = show(b.bonus); $("paid").textContent = show(b.paid);
   for (const i of ["free", "today", "bonus", "paid"]) $(i).classList.toggle("old", !b.fresh);
   $("fresh").textContent = !b.known ? (link && !down ? "" : T.noState) : b.fresh ? T.freshNow : say("freshOld", { t: b.when });
+  $("adm").hidden = !st.ad; // only hides it: the bot itself refuses everyone else
+  $("adm").innerHTML = ic("adm") + `<span class="g"><strong>${esc(T.adT)}</strong><small class="mute">${esc(T.adS)}</small></span>` + ic("go");
   $("ref").innerHTML = ic("re"); $("ref").setAttribute("aria-label", T.refresh);
   $("sub").textContent = st.ch ? say("needSub", { ch: st.ch }) : "";
   $("sub").hidden = !st.ch;
@@ -1248,6 +1259,7 @@ function draw() {
   if (chosen) $("buy").textContent = say("pay", { n: chosen[1] });
   $("inv").hidden = !st.rb; $("invH").textContent = say("invH", { n: st.rb });
   if (tab === "style" && tune) settingsHtml();
+  if (tab === "admin" && adminUi !== ui) { adminUi = ui; admin.draw(); }
   captions();
   chrome();
 }
@@ -1260,7 +1272,26 @@ function chrome() {
     dirty() || (take && take.on && !take.why) ? tg.enableClosingConfirmation() : tg.disableClosingConfirmation();
   } catch (e) { /* old Telegram */ }
 }
+// The admins' section is a file of its own (admin.js), fetched when an admin opens it the first time.
+let admin = null, adminUi = "";
+function openAdmin() {
+  const enter = () => { tab = "admin"; adminUi = ui; draw(); scrollTo(0, 0); admin.enter(); };
+  if (admin) return enter();
+  if (busy) return;
+  busy = true;
+  const js = document.createElement("script");
+  js.onload = () => {
+    busy = false;
+    admin = admin || window.EditorAdmin({ $, esc, ic, STAR, LANGS, api, sheet, shut, toast, haptic, chrome, ready,
+      ui: () => ui, shown: () => tab === "admin" && !document.hidden, leave: () => go("bal") });
+    enter();
+  };
+  js.onerror = () => { busy = false; js.remove(); toast(T.adNo); };
+  js.src = "admin.js?v=d6a6e447";
+  document.head.appendChild(js);
+}
 function go(t) {
+  if (t === "admin") return openAdmin();
   if (t === "set") { t = "style"; tune = true; }
   if (take && !take.on && t !== "take" && t !== "style") dropTake(); // only its settings may be looked at meanwhile
   tab = t; draw(); scrollTo(0, 0);
@@ -1593,7 +1624,7 @@ $("sin").addEventListener("keydown", e => { if (e.key !== "Enter") return; if (e
 $("topic").addEventListener("focus", () => document.body.classList.add("typing"));
 $("topic").addEventListener("blur", () => document.body.classList.remove("typing"));
 document.addEventListener("keydown", e => { if (e.key === "Escape") shut(); });
-document.addEventListener("visibilitychange", () => { if (document.hidden) return; if (take && take.m) take.m.wake(); draw(); if (link) sync(); }); // numbers may be old by now
+document.addEventListener("visibilitychange", () => { if (document.hidden) return; if (take && take.m) take.m.wake(); draw(); if (link) sync(); if (tab === "admin") admin.again(); }); // numbers may be old by now
 window.addEventListener("pageshow", e => { if (e.persisted) { draw(); if (link) sync(); } }); // back from the teleprompter
 
 draft();
@@ -1626,7 +1657,7 @@ function connect() {
     if (tg.setBottomBarColor) tg.setBottomBarColor("#0a0b09");
     if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
     whole();
-    tg.BackButton.onClick(() => { if ($("sheet").classList.contains("on")) shut(); else go(tab === "style" && take && !take.on ? "take" : "home"); });
+    tg.BackButton.onClick(() => { if ($("sheet").classList.contains("on")) shut(); else if (tab === "admin") { if (!admin.back()) go("bal"); } else go(tab === "style" && take && !take.on ? "take" : "home"); });
   } catch (e) { /* an older Telegram without some of these */ }
   chrome();
   sync();
