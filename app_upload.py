@@ -64,6 +64,7 @@ FREE_DISK = 2 * 1024**3
 FOLDER = "app_uploads"
 TELEGRAM = "tma "  # before Telegram's initData in the pass header
 CALLS_PER_MINUTE = 90  # /app/... for one user; the page asks every 3 seconds at most
+ADMIN_PATH = "/app/admin/"  # only with Telegram's own signature (app_admin.py)
 APP_VIDEO = "app:"  # starts the file id of a video that only this PC has (Telegram has no copy)
 APP_KEEP_HOURS = 24.0
 _ID = re.compile(r"[a-z0-9]{8,40}")
@@ -230,8 +231,12 @@ class AppUploads:
                 return 200, {"id": self.instance}
             user_id = self.read_pass(upload_pass)
             if path.startswith("/app/") and self.api is not None:
+                # Our own pass is written into addresses and is good for sending a video, not for other people's data.
+                if path.startswith(ADMIN_PATH) and not (upload_pass or "").startswith(TELEGRAM):
+                    raise Refused(401, "sign")
                 self._count(user_id)
-                return 200, await self.api(user_id, method, path, await read(300_000 if path == "/app/subfix" else 8000))
+                most = 300_000 if path == "/app/subfix" else 80_000 if path.startswith(ADMIN_PATH) else 8000
+                return 200, await self.api(user_id, method, path, await read(most))
             if method == "POST" and path == "/up/new":
                 return 200, await self._start(user_id, await read(2000))
             m = re.fullmatch(r"/up/([a-z0-9]{8,40})(/end|/off)?", path)

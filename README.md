@@ -127,7 +127,14 @@ is available (six hours from download).
 
 ### Admin statistics
 
-Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom,khissab`) can type:
+In the Mini App, admins have a section of their own (Profil → Admin): figures for today, 7 and 30
+days, failures, invites, Stars payments, people, bonus videos and a message to everyone. It asks the
+bot directly, so it works only while the bot runs and `/camera` is on. The page is public but holds no
+data: every call must carry Telegram's own signature and come from an admin (`app_admin.py`). Its days
+start at 00:00 on the clock free videos go by; `/stats` counts back 24 hours at a time. Refunds,
+messages with a photo or video, keys and updates stay in the chat.
+
+Admins (`ADMIN_IDS` or `ADMIN_USERNAMES`, e.g. `ADMIN_USERNAMES=khissabcom,khissab`) can also type:
 
 - `/stats` — users (total, new and active in 24 h / 7 / 30 days, stopped by the channel
   check), videos (done, failed, cancelled, video vs round note, average length and editing
@@ -249,7 +256,8 @@ editorbot/
 ├── app_chat.py       # The chat leads to the app's screens while the app is connected
 ├── app_api.py        # The live side of the Mini App: settings, scripts, editing progress, finished videos
 ├── tunnel.py         # Its free https address (Cloudflare Quick Tunnel)
-├── docs/app/         # The Mini App page (styles, settings, scripts, balance)
+├── app_admin.py      # The admins' section of the Mini App: figures, people, bonuses, messages to everyone
+├── docs/app/         # The Mini App page (styles, settings, scripts, balance; admin.js = the admins' section)
 ├── stats.py          # /stats, /fails, /users and /invites text for admins
 ├── admins.py         # ADMIN_IDS + ADMIN_USERNAMES (pinned to the first account)
 ├── menu.py           # "/" command menu in each user's /language choice; admin commands for admins

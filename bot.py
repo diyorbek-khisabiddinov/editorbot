@@ -60,6 +60,7 @@ from miniapp import MiniApp, answer_with_app, create_miniapp_router, introduce_a
 from app_chat import after_video, create_chat_routers, limit_markup
 from app_links import AppLinks
 from app_upload import APP_KEEP_HOURS, APP_VIDEO, app_video_id
+from app_admin import AdminApi
 from app_api import LiveApi
 import autostart
 from camera_bot import AppCamera, create_camera_router
@@ -111,6 +112,7 @@ from update_bot import create_update_router, report_last_run
 from retention import (
     OFF_CALLBACK,
     REEDIT_PREFIX,
+    Broadcasts,
     create_retention_router,
     invite_hint,
     parse_referral,
@@ -121,7 +123,7 @@ from updater import EXIT_RESTART, Updater, is_supervised
 from setkey_bot import create_setkey_router
 from script_bot import create_script_router
 from teleprompter import Teleprompter, page_alert
-from bonus_bot import create_bonus_router, resume_gifts
+from bonus_bot import Gifts, create_bonus_router, resume_gifts
 from payments import BUY_PREFIX, PaymentSettings, create_payments_router, limit_hint, pack_button_text
 
 logger = logging.getLogger(__name__)
@@ -1889,8 +1891,10 @@ async def _run(early_logs: list[str], opened: list[JobDatabase]) -> int:
     if app.settings.enabled and app.settings.check:
         app_task = asyncio.ensure_future(app.check.live(wait=0.0))  # so the first /start has the button
         app_task.add_done_callback(lambda task: task.cancelled() or task.exception())
+    # The admin commands and the app's admin section work on the same drafts (app_admin.py).
+    casts, gifts = Broadcasts(db), Gifts(db, app=app)
     dp.include_router(
-        create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids, ai=ai, app=app)
+        create_retention_router(db=db, rs=settings.retention, admin_ids=settings.admin_ids, ai=ai, app=app, casts=casts)
     )
     # Before /script's router: the button's own text must not be taken for a topic.
     dp.include_router(create_miniapp_router(app=app, menu=menu))
@@ -1900,8 +1904,10 @@ async def _run(early_logs: list[str], opened: list[JobDatabase]) -> int:
         return await app.receive_video(bot, user_id, path, seconds)
 
     camera = AppCamera(settings, data_dir=settings.db_path.parent, on_video=app_video)
-    camera.live(LiveApi(app=app, bot=bot, secret=settings.bot_token, menu=menu, progress=lambda: worker.progress,
-                        reasons=lambda: worker.reasons, subscribed=checker.is_allowed if checker else None))
+    live_api = LiveApi(app=app, bot=bot, secret=settings.bot_token, menu=menu, progress=lambda: worker.progress,
+                       reasons=lambda: worker.reasons, subscribed=checker.is_allowed if checker else None)
+    live_api.admin = AdminApi(db=db, cfg=settings, bot=bot, gifts=gifts, casts=casts, ai=ai)
+    camera.live(live_api)
 
     async def menu_button(address: str) -> None:
         """The button left of the text field opens the app, always with the address of this moment.
@@ -1945,7 +1951,7 @@ async def _run(early_logs: list[str], opened: list[JobDatabase]) -> int:
     dp.include_router(
         create_payments_router(db=db, ps=settings.payments, admin_ids=settings.admin_ids, reply=reply_with_app)
     )
-    dp.include_router(create_bonus_router(db=db, admin_ids=settings.admin_ids, ai=ai, app=app))
+    dp.include_router(create_bonus_router(db=db, admin_ids=settings.admin_ids, ai=ai, app=app, gifts=gifts))
     sync = DashboardSync(db, settings.admin_ids, lambda: worker.busy or worker.paused)
     dp.include_router(dashboard_router(db, settings.admin_ids, sync))
     dp.include_router(

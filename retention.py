@@ -53,6 +53,7 @@ REEDIT_PREFIX = "re:"
 REFERRAL_PREFIX = "r"
 _REF_RE = re.compile(r"^r(\d{1,15})$")
 SEND_PAUSE_SEC = 0.05  # pause after each reminder or broadcast message
+AI_WAIT = 75.0  # seconds for a translation; the way from the Mini App to this PC closes after about 100
 MIN_SEND_GAP_SEC = 0.045  # all retention messages together: at most ~22 a second (Telegram: ~30)
 
 
@@ -372,10 +373,13 @@ async def broadcast_texts(text: str, ai: AiRouter | None) -> dict[str, str]:
                      + _MANUAL_HELP)
 
 
-async def run_broadcast(db: JobDatabase, bot, item: PendingBroadcast, *, sleep=asyncio.sleep) -> dict[str, int]:  # type: ignore[no-untyped-def]
-    """Send the broadcast to every target, slowly. Returns counts: sent, blocked, error."""
-    counts = {"sent": 0, "blocked": 0, "error": 0}
-    for user_id in await db.broadcast_targets():
+async def run_broadcast(db: JobDatabase, bot, item: PendingBroadcast, *, sleep=asyncio.sleep,  # type: ignore[no-untyped-def]
+                        counts: dict[str, int] | None = None, targets: list[int] | None = None) -> dict[str, int]:
+    """Send the broadcast to every target, slowly. Returns counts: sent, blocked, error
+    (the caller's own dict, when given, so it can be watched meanwhile)."""
+    counts = {} if counts is None else counts
+    counts.update(sent=0, blocked=0, error=0)
+    for user_id in await db.broadcast_targets() if targets is None else targets:
         lang = await user_lang(db, user_id)
 
         async def send(uid: int, lang: str = lang) -> None:
@@ -397,14 +401,87 @@ async def run_broadcast(db: JobDatabase, bot, item: PendingBroadcast, *, sleep=a
     return counts
 
 
+@dataclass
+class Sending:
+    """The broadcast that is going out now, or the last one that did."""
+    token: str
+    admin_id: int
+    started: float
+    state: str = "run"  # run | done | failed
+    total: int = 0
+    counts: dict[str, int] = field(default_factory=lambda: {"sent": 0, "blocked": 0, "error": 0})
+
+
+class Broadcasts:
+    """Messages to everyone that wait for an admin's yes, and the one being sent. /broadcast and the
+    Mini App share this, so two never go out at once and one yes sends once."""
+
+    KEEP_SEC = 1800.0
+
+    def __init__(self, db: JobDatabase) -> None:
+        self.db = db
+        self.last: Sending | None = None
+        self._drafts: dict[str, PendingBroadcast] = {}
+        self._tasks: set[asyncio.Task] = set()
+
+    @property
+    def running(self) -> bool:
+        return self.last is not None and self.last.state == "run"
+
+    def hold(self, item: PendingBroadcast) -> str:
+        """Keeps a checked message until the admin confirms it. Returns the name of this draft."""
+        for key in [k for k, v in self._drafts.items() if item.created - v.created > self.KEEP_SEC]:
+            del self._drafts[key]
+        token = secrets.token_urlsafe(6)
+        self._drafts[token] = item
+        return token
+
+    def draft(self, token: str) -> PendingBroadcast | None:
+        item = self._drafts.get(token)
+        return item if item is not None and time.time() - item.created <= self.KEEP_SEC else None
+
+    def drop(self, token: str) -> None:
+        self._drafts.pop(token, None)
+
+    def start(self, bot, token: str, *, sleep=asyncio.sleep,  # type: ignore[no-untyped-def]
+              on_end: Callable[[Sending], Awaitable[None]] | None = None) -> Sending | None:
+        """Sends that draft in the background. None: there is no such draft, or another one is still going out."""
+        if self.running or (item := self.draft(token)) is None:
+            return None
+        self.drop(token)
+        now = self.last = Sending(token, item.admin_id, time.time())
+
+        async def go() -> None:
+            try:
+                targets = await self.db.broadcast_targets()
+                now.total = len(targets)
+                # Written down first: after a restart in the middle the admin can be told (app_admin.py).
+                await self.db.log_event(item.admin_id, "broadcast_on", str(now.total))
+                await run_broadcast(self.db, bot, item, sleep=sleep, counts=now.counts, targets=targets)
+                await self.db.log_event(item.admin_id, "broadcast", str(now.counts["sent"]))
+                now.state = "done"
+            except Exception:  # noqa: BLE001
+                logger.warning("Broadcast failed.", exc_info=True)
+                now.state = "failed"
+            finally:
+                if now.state == "run":  # cancelled: the bot is stopping
+                    now.state = "failed"
+            if on_end is not None:
+                with contextlib.suppress(Exception):
+                    await on_end(now)
+
+        task = asyncio.create_task(go(), name="broadcast")
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return now
+
+
 def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids: set[int],
-                            ai: AiRouter | None = None, app: Any = None) -> Router:
+                            ai: AiRouter | None = None, app: Any = None, casts: Broadcasts | None = None) -> Router:
     """/invite, /notify, the "turn off reminders" button and the admin /broadcast."""
     router = Router()
     me: dict[str, str] = {}
-    broadcasts: dict[str, PendingBroadcast] = {}
-    tasks: set[asyncio.Task] = set()
-    running: dict[str, bool] = {"broadcast": False}
+    casts = casts or Broadcasts(db)
 
     async def bot_username(bot) -> str:  # type: ignore[no-untyped-def]
         if "username" not in me:
@@ -478,8 +555,6 @@ def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids
         if not is_admin(message.from_user):
             return
         now = time.time()
-        for key in [k for k, v in broadcasts.items() if now - v.created > 1800]:
-            broadcasts.pop(key, None)
         parts = (message.text or "").split(maxsplit=1)
         arg = parts[1].strip() if len(parts) > 1 else ""
         replied = message.reply_to_message
@@ -522,8 +597,7 @@ def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids
         if media:
             preview += "📎 Javob berilgan media ham yuboriladi.\n\n"
         n = len(await db.broadcast_targets())
-        token = secrets.token_urlsafe(6)
-        broadcasts[token] = item
+        token = casts.hold(item)
         await message.answer(
             f"📣 Xabar <b>{n}</b> ta foydalanuvchiga boradi.\n\n{preview}"
             "Har kim o‘zi tanlagan tilda oladi. Til tanlanmagan bo‘lsa, o‘zbekcha yuboriladi.\n"
@@ -541,48 +615,33 @@ def create_retention_router(*, db: JobDatabase, rs: RetentionSettings, admin_ids
             await callback.answer()
             return
         _, action, token = ((callback.data or "") + "::").split(":")[:3]
-        item = broadcasts.pop(token, None)
         msg = callback.message if isinstance(callback.message, Message) else None
-        if item is None:
+        if casts.draft(token) is None:
             await callback.answer("Eskirgan. /broadcast ni qayta yuboring.", show_alert=True)
             return
-        if action == "go" and running["broadcast"]:
-            broadcasts[token] = item  # keep it: they can press again once the first one ends
-            await callback.answer("Oldingi xabar hali yuborilyapti. U tugagach bosing.", show_alert=True)
-            return
         if action != "go":
+            casts.drop(token)
             await callback.answer("Bekor qilindi")
             if msg:
                 with contextlib.suppress(Exception):
                     await msg.edit_text("❌ Xabar yuborilmadi.")
             return
+        bot = callback.bot
+        admin_chat = msg.chat.id if msg else callback.from_user.id
+
+        async def report(done: Sending) -> None:
+            counts = done.counts
+            await bot.send_message(admin_chat, (
+                f"📣 Tayyor: ✅ {counts['sent']} yuborildi · 🚫 {counts['blocked']} botni bloklagan"
+                f" · ⚠️ {counts['error']} xato") if done.state == "done"
+                else "⚠️ Xabar yuborish to'xtadi, bot.log'ni ko'ring.")
+
+        if casts.start(bot, token, on_end=report) is None:  # the draft stays: they can press again once the first one ends
+            await callback.answer("Oldingi xabar hali yuborilyapti. U tugagach bosing.", show_alert=True)
+            return
         await callback.answer("Yuborilyapti…")
         if msg:
             with contextlib.suppress(Exception):
                 await msg.edit_text("📣 Yuborilyapti… Tugagach natijani yozaman.")
-        bot = callback.bot
-        admin_chat = msg.chat.id if msg else callback.from_user.id
-
-        running["broadcast"] = True
-
-        async def go() -> None:
-            try:
-                counts = await run_broadcast(db, bot, item)
-                await db.log_event(item.admin_id, "broadcast", str(counts["sent"]))
-                await bot.send_message(
-                    admin_chat,
-                    f"📣 Tayyor: ✅ {counts['sent']} yuborildi · 🚫 {counts['blocked']} botni bloklagan"
-                    f" · ⚠️ {counts['error']} xato",
-                )
-            except Exception:  # noqa: BLE001
-                logger.warning("Broadcast failed.", exc_info=True)
-                with contextlib.suppress(Exception):
-                    await bot.send_message(admin_chat, "⚠️ Xabar yuborish to'xtadi, bot.log'ni ko'ring.")
-            finally:
-                running["broadcast"] = False
-
-        task = asyncio.create_task(go(), name="broadcast")
-        tasks.add(task)
-        task.add_done_callback(tasks.discard)
 
     return router

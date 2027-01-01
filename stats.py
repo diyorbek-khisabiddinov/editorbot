@@ -1,4 +1,5 @@
-"""Numbers for the admin /stats and /fails commands, read from the bot's own SQLite file."""
+"""Numbers for the admin /stats and /fails commands and the Mini App's admin screens (app_admin.py),
+read from the bot's own SQLite file."""
 
 from __future__ import annotations
 
@@ -146,14 +147,15 @@ class StatsReport:
     blocked: int = 0
 
 
-async def collect(db: JobDatabase, days: int = 7, now: float | None = None) -> StatsReport:
+async def collect(db: JobDatabase, days: int = 7, now: float | None = None, since: float | None = None) -> StatsReport:
+    """The last `days` times 24 hours, or everything from `since` on."""
     now = time.time() if now is None else now
-    since = now - days * DAY
+    since = now - days * DAY if since is None else since
     r = StatsReport(days=days)
 
     rows = await db.fetch_all("SELECT COUNT(*) AS n FROM users;")
     r.users_total = int(rows[0]["n"])
-    for label, span in (("1", DAY), ("7", 7 * DAY), ("30", 30 * DAY)):
+    for label, span in (("1", DAY), ("7", 7 * DAY), ("30", 30 * DAY), ("period", now - since)):
         rows = await db.fetch_all(
             "SELECT SUM(first_seen >= ?) AS new, SUM(last_seen >= ?) AS act FROM users;",
             (now - span, now - span),
@@ -342,10 +344,12 @@ async def list_users(db: JobDatabase, q: UsersQuery) -> list:
             where = "WHERE u.user_id = ?"
             params.append(int(q.search))
         else:
-            like = f"%{q.search}%"
-            where = ("WHERE u.username LIKE ? OR u.first_name LIKE ? OR u.last_name LIKE ? "
-                     "OR (COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) LIKE ?")
-            params += [like, like, like, like]
+            # SQLite ignores upper and lower case only in Latin letters: "али" must find "Али" too.
+            ways = dict.fromkeys((q.search, q.search.lower(), q.search.title()))
+            where = "WHERE " + " OR ".join(
+                "u.username LIKE ? OR u.first_name LIKE ? OR u.last_name LIKE ? "
+                "OR (COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) LIKE ?" for _ in ways)
+            params += [f"%{way}%" for way in ways for _ in range(4)]
     sql = (
         "SELECT u.user_id, u.username, u.first_name, u.last_name, u.first_seen, u.last_seen, "
         "u.profile_checked, "
@@ -490,16 +494,26 @@ def format_report(r: StatsReport, now: float | None = None) -> str:
     return "\n".join(lines)
 
 
-async def recent_failures(db: JobDatabase, limit: int = 10) -> str:
-    rows = await db.fetch_all(
-        "SELECT id, user_id, media_kind, duration_sec, file_size_bytes, fail_stage, error_message, "
-        "finished_at FROM jobs WHERE status = 'failed' AND COALESCE(error_message, '') "
-        "NOT LIKE '%cancelled by user%' ORDER BY id DESC LIMIT ?;",
-        (limit,),
+async def failed_jobs(db: JobDatabase, limit: int = 10, since: float = 0.0, *, previews: bool = False) -> list:
+    """The newest failed videos that were sent after `since`, with who sent them. `previews`: 10 second samples too."""
+    return await db.fetch_all(
+        "SELECT j.id, j.user_id, j.media_kind, j.duration_sec, j.file_size_bytes, j.fail_stage, j.error_message, "
+        "j.finished_at, u.username, u.first_name, u.last_name FROM jobs j LEFT JOIN users u ON u.user_id = j.user_id "
+        "WHERE j.status = 'failed' AND (? OR j.style != 'preview') AND COALESCE(j.error_message, '') "
+        "NOT LIKE '%cancelled by user%' AND j.created_at >= ? ORDER BY j.id DESC LIMIT ?;",
+        (int(previews), since, limit),
     )
-    pages = await db.fetch_all(
+
+
+async def page_errors(db: JobDatabase, limit: int = 5, now: float | None = None) -> list:
+    """Errors of the Mini App's pages in the last 7 days: detail, how often (n), the last time (at)."""
+    return await db.fetch_all(
         "SELECT detail, COUNT(*) AS n, MAX(ts) AS at FROM events WHERE kind = 'app_error' AND ts > ? "
-        "GROUP BY detail ORDER BY at DESC LIMIT 5;", (time.time() - 7 * 86400,))
+        "GROUP BY detail ORDER BY at DESC LIMIT ?;", ((time.time() if now is None else now) - 7 * DAY, limit))
+
+
+async def recent_failures(db: JobDatabase, limit: int = 10) -> str:
+    rows, pages = await failed_jobs(db, limit, previews=True), await page_errors(db)
     app = "\n".join(["📱 <b>Ilova sahifasidagi xatolar, 7 kun</b>", *(
         f"{time.strftime('%d.%m %H:%M', time.localtime(float(p['at'])))} · {p['n']} marta · <code>{html.escape(str(p['detail']))}</code>"
         for p in pages)]) if pages else ""
@@ -586,14 +600,16 @@ class InvitesReport:
 _FINISHED = "j.status = 'done' AND j.style != 'preview'"
 
 
-async def collect_invites(db: JobDatabase, q: InvitesQuery, now: float | None = None) -> InvitesReport:
+async def collect_invites(db: JobDatabase, q: InvitesQuery, now: float | None = None,
+                          since: float | None = None) -> InvitesReport:
     """Who brought friends by their /invite link, what those friends made, what bonus was given.
 
     With days: friends who came in that time, their finished videos made in that time, and the
-    bonus videos given in that time. Without days: everything since the start.
+    bonus videos given in that time. Without days: everything since the start. `since` names that moment itself.
     """
     ts = time.time() if now is None else now
-    since = ts - q.days * DAY if q.days else 0.0
+    if since is None:
+        since = ts - q.days * DAY if q.days else 0.0
     r = InvitesReport(days=q.days)
     rows = await db.fetch_all("SELECT COUNT(*) AS n FROM users;")
     r.total_users = int(rows[0]["n"] or 0)
