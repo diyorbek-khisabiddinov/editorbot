@@ -254,7 +254,7 @@ class LayoutTests(unittest.TestCase):
                         "-v",
                         "error",
                         "-i",
-                        str(ROOT / "previews" / "premium.mp4"),
+                        str(ROOT / "tests" / "face.mp4"),
                         "-vf",
                         "split[a][b];[a][b]hstack",
                         "-t",

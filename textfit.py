@@ -85,6 +85,7 @@ FONTS: dict[str, FontMetrics] = {
 for _family, _units, _height, _caps in (
     ("Manrope ExtraBold", 2000, 2732, 1440), ("Onest", 1000, 1546, 708),
     ("Oswald", 1000, 1702, 810), ("Editor Serif", 1000, 1410, 708),
+    ("Editor Italic", 1000, 1320, 714),
 ):
     FONTS[_family] = FontMetrics(_units / _height, _caps / _height, {
         w / _units: chars for w, chars in WIDTHS[_family].items()

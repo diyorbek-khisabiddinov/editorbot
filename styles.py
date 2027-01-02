@@ -75,78 +75,109 @@ class CaptionStyle:
     motion: bool = True
     adaptive: bool = True
     leading: float = 0.0  # line step as a share of the font size; 0 = by case
+    # Big-and-small text: the key word gets a row of its own, this many times taller than the rest.
+    key_scale: float = 1.0
+    key_font: str = ""  # a second family for that row ("" = the same one)
+    reveal: bool = False  # words appear as they are said, in places that never shift
+
+
+@dataclass(frozen=True)
+class Camera:
+    """How the picture moves in a look. Zooms are shares: 0.06 = 6% closer.
+
+    ``push`` is the slow move inside one shot. ``tight`` is the closer framing that shots
+    alternate with (0 = never: one calm camera); ``ramp`` is how long the way there takes
+    when the take goes on. At a real cut the framing just changes.
+    """
+
+    push: float = 0.045
+    tight: float = 0.13
+    ramp: float = 0.20
+
+
+@dataclass(frozen=True)
+class Sounds:
+    """Light effects under the voice. Levels are dB relative to the speaker; None = not used."""
+
+    air: float | None = None  # a soft breath of air into a closer shot
+    tap: float | None = None  # a short low tap under a big key word
+    title: float | None = None  # a deep soft touch as the title lands
+    gap: float = 4.0  # at least this many seconds between two effects
 
 
 CAPTION_STYLES: dict[str, CaptionStyle] = {
-    # Active word lights up (the popular "Hormozi / CapCut" look).
+    # The word being said lights up. Sentence case on a soft shadow: capitals in a thick black
+    # outline are what dates this look.
     "karaoke": CaptionStyle(
         key="karaoke",
         title="Karaoke (so'z yonadi)",
         mode="karaoke",
-        font_name="Montserrat Black",
-        font_size=76,
+        font_name="Montserrat ExtraBold",
+        font_size=84,
         bold=False,
-        uppercase=True,
+        uppercase=False,
         primary_color="&H00FFFFFF",
         highlight_color="&H0000E5FF",  # warm yellow
-        outline_color="&H00000000",
-        back_color="&H78000000",
-        outline_width=6.0,
-        shadow_depth=4.0,
+        outline_color="&H60000000",
+        back_color="&H90000000",
+        outline_width=5.0,
+        shadow_depth=2.0,
         border_style=1,
-        max_chars_per_line=16,
+        max_chars_per_line=17,
         max_lines=2,
         max_words=4,
         pop_animation=True,
         fade_ms=0,
-        blur=0.8,
+        blur=3.0,
     ),
     # The word being said sits on a rounded colour box (the Submagic / CapCut "highlight" look).
     "pill": CaptionStyle(
         key="pill",
         title="Rangli quti",
         mode="karaoke",
-        font_name="Montserrat Black",
-        font_size=74,
+        font_name="Montserrat ExtraBold",
+        font_size=82,
         bold=False,
-        uppercase=True,
+        uppercase=False,
         primary_color="&H00FFFFFF",
         highlight_color="&H0000E5FF",
-        outline_color="&H00000000",
-        back_color="&H78000000",
-        outline_width=5.5,
-        shadow_depth=3.5,
+        outline_color="&H60000000",
+        back_color="&H90000000",
+        outline_width=5.0,
+        shadow_depth=2.0,
         border_style=1,
-        max_chars_per_line=15,
+        max_chars_per_line=16,
         max_lines=2,
         max_words=3,
         pop_animation=True,
         fade_ms=0,
         active="pill",
-        blur=0.8,
+        blur=3.0,
     ),
-    # One big word at a time, popping in.
+    # One big word at a time. White; only the key words take the colour and grow.
     "word": CaptionStyle(
         key="word",
         title="Bitta so'z (katta)",
         mode="word",
-        font_name="Montserrat Black",
-        font_size=106,
-        bold=False,
-        uppercase=True,
+        font_name="Inter Display",
+        font_size=112,
+        bold=True,
+        uppercase=False,
         primary_color="&H00FFFFFF",
         highlight_color="&H0000E5FF",
-        outline_color="&H00000000",
-        back_color="&H78000000",
-        outline_width=7.0,
-        shadow_depth=5.0,
+        outline_color="&H78000000",
+        back_color="&H90000000",
+        outline_width=5.0,
+        shadow_depth=0.0,
         border_style=1,
         max_chars_per_line=14,
         max_lines=1,
         max_words=1,
         pop_animation=True,
         fade_ms=0,
-        blur=0.8,
+        blur=6.0,
+        active="keyword",
+        key_scale=1.3,
     ),
     # Calm phrases with a soft fade, sentence case.
     "clean": CaptionStyle(
@@ -250,25 +281,61 @@ def _look(key: str, base: str, font: str, size: int, **changes: object) -> Capti
                    font_size=size, bold=font in ("Onest", "Oswald", "Editor Serif", "Inter Display"), **changes)
 
 
+_SOFT = {"outline_color": "&H70000000", "outline_width": 5.0, "shadow_depth": 0.0, "blur": 5.0}
+
 PRO_STYLES = {
-    "premium": _look("premium", "minimal", "Manrope ExtraBold", 92, active="keyword",
-                     max_words=5, rise=True, fade_ms=145, outline_width=2.2, blur=1.4),
-    "viral": _look("viral", "karaoke", "Oswald", 122, max_words=3, max_chars_per_line=14,
-                   outline_width=5, shadow_depth=3, leading=0.68),
-    "podcast": _look("podcast", "clean", "Inter Display", 76, active="none",
-                     max_words=7, fade_ms=110, outline_width=2.6, blur=1.1, leading=1.14),
-    "cinematic": _look("cinematic", "clean", "Editor Serif", 89, active="none",
-                       primary_color="&H00E9F4FF", max_words=7, fade_ms=200, blur=1.6, leading=1.05),
-    "business": _look("business", "clean", "Onest", 97, active="keyword",
-                      max_words=5, rise=True, fade_ms=85, leading=0.92, outline_width=2.8),
-    "vlog": _look("vlog", "pill", "Montserrat ExtraBold", 99, uppercase=False,
-                  max_words=4, max_chars_per_line=17, outline_width=3.5, leading=1.0),
+    # Small calm words, the key one large in an italic serif.
+    "premium": _look("premium", "minimal", "Manrope ExtraBold", 78, active="keyword", max_words=5,
+                     max_chars_per_line=24, rise=True, fade_ms=110, key_scale=1.95, key_font="Editor Italic",
+                     reveal=True, **_SOFT),
+    # Short hits: small capitals around one huge word.
+    "viral": _look("viral", "karaoke", "Inter Display", 74, active="keyword", uppercase=True, max_words=3,
+                   max_chars_per_line=18, key_scale=2.1, reveal=True, leading=0.98, **_SOFT),
+    "podcast": _look("podcast", "clean", "Inter Display", 74, active="none", max_words=7, fade_ms=110,
+                     leading=1.10, **_SOFT),
+    "cinematic": _look("cinematic", "clean", "Editor Serif", 86, active="none", primary_color="&H00E9F4FF",
+                       max_words=6, fade_ms=200, leading=1.05, reveal=True, **_SOFT),
+    # Numbers and terms in the same clean face, twice the size.
+    "business": _look("business", "clean", "Onest", 80, active="keyword", max_words=5, max_chars_per_line=24,
+                      rise=True, fade_ms=85, leading=0.95, key_scale=2.0, reveal=True, **_SOFT),
+    "vlog": _look("vlog", "pill", "Montserrat ExtraBold", 92, uppercase=False, max_words=4,
+                  max_chars_per_line=17, leading=1.06),
     "stories": _look("stories", "box", "Onest", 96, active="none", max_words=5,
                      back_color="&H38171312", leading=1.04, fade_ms=120),
-    "luxury": _look("luxury", "minimal", "Editor Serif", 97, active="keyword",
-                    max_words=4, max_chars_per_line=16, fade_ms=175, leading=1.04, blur=1.25),
+    "luxury": _look("luxury", "minimal", "Editor Serif", 76, active="keyword", max_words=4,
+                    max_chars_per_line=22, fade_ms=175, leading=1.04, key_scale=2.0, key_font="Editor Italic",
+                    reveal=True, **_SOFT),
 }
 CAPTION_STYLES.update(PRO_STYLES)
+
+# The camera and the sounds of each look, by its caption style. Calm looks have one slow camera
+# and no effects at cuts; looks that aren't listed keep a still picture.
+CAMERAS: dict[str, Camera] = {
+    "premium": Camera(0.045, 0.12, 0.50),
+    "viral": Camera(0.055, 0.17, 0.16),
+    "vlog": Camera(0.045, 0.13, 0.24),
+    "business": Camera(0.045, 0.10, 0.45),
+    "karaoke": Camera(0.050, 0.15, 0.18),
+    "pill": Camera(0.045, 0.13, 0.20),
+    "word": Camera(0.050, 0.15, 0.16),
+    "podcast": Camera(0.045, 0.0),
+    "cinematic": Camera(0.075, 0.0),
+    "luxury": Camera(0.070, 0.0),
+    "minimal": Camera(0.045, 0.0),
+    "clean": Camera(0.045, 0.0),
+    "none": Camera(),
+}
+SOUNDS: dict[str, Sounds] = {
+    "viral": Sounds(air=-15.0, tap=-15.0, title=-12.0, gap=2.6),
+    "karaoke": Sounds(air=-16.0, title=-13.0, gap=3.4),
+    "word": Sounds(air=-17.0, tap=-17.0, title=-13.0, gap=3.4),
+    "pill": Sounds(air=-17.0, title=-13.0, gap=4.0),
+    "vlog": Sounds(air=-16.0, title=-13.0, gap=4.0),
+    "premium": Sounds(air=-18.0, tap=-18.0, title=-14.0, gap=3.6),
+    "business": Sounds(tap=-17.0, title=-14.0, gap=3.6),
+    "luxury": Sounds(title=-15.0),
+    "cinematic": Sounds(title=-15.0),
+}
 
 # Highlight colour choices for karaoke / word modes (ASS &HAABBGGRR).
 HIGHLIGHT_COLORS: dict[str, tuple[str, str]] = {
@@ -278,6 +345,8 @@ HIGHLIGHT_COLORS: dict[str, tuple[str, str]] = {
     "orange": ("To'q sariq", "&H00008CFF"),
     "cyan": ("Moviy", "&H00FFD500"),
     "pink": ("Pushti", "&H00B469FF"),
+    "lime": ("Laym", "&H0048FFC8"),
+    "white": ("Oq", "&H00FFFFFF"),
 }
 
 # ---------------------------------------------------------------------------
@@ -313,6 +382,10 @@ FONT_CHOICES = {
     "auto": "", "inter": "Inter Display", "manrope": "Manrope ExtraBold", "onest": "Onest",
     "oswald": "Oswald", "montserrat": "Montserrat ExtraBold", "serif": "Editor Serif",
 }
+# Looks whose preset had "zoom" off until they got a slow camera.
+_GAINED_CAMERA = frozenset({"podcast", "cinematic", "business", "luxury", "minimal", "clean"})
+# Accents that came with a look before its colours were renewed.
+_OLD_ACCENT = {"viral": "yellow", "vlog": "green"}
 TEXT_SIZES = {"small": .88, "normal": 1., "large": 1.16}
 MOTION = ("auto", "fade", "rise", "pop", "off")
 
@@ -330,12 +403,13 @@ class EditOptions:
     position: str = "bottom"
     language: str = "auto"
     smart_cut: bool = True  # AI/heuristic removal of retakes & false starts
-    zoom: bool = True  # punch-in zoom on cuts / sentence starts
+    zoom: bool = True  # the camera: a slow push-in, and closer shots in the lively looks
     fillers: bool = True  # remove "eee", "mmm", "uh" ...
     audio_mode: str = "natural"
     color: bool = False  # mild contrast / saturation boost
     srt: bool = False  # also send an .srt file
     hook: bool = True  # LLM title on top + ready post caption (needs API_KEYS)
+    sfx: bool = True  # light sound effects, in the looks that have them
 
     auto_style: bool = False
     font: str = "auto"
@@ -358,6 +432,14 @@ class EditOptions:
         # Old preferences and queued jobs used a checkbox. Respect an explicit opt-out.
         if "audio_mode" not in data and data.get("audio_fix") is False:
             data["audio_mode"] = "original"
+        # Saved before the slow camera existed: these looks came with "zoom" off because they
+        # had no movement then, so that value was never the user's choice.
+        look = data.get("captions")
+        if "sfx" not in data and isinstance(look, str):
+            if look in _GAINED_CAMERA:
+                data["zoom"] = True
+            if data.get("highlight") == _OLD_ACCENT.get(look, ""):
+                data["highlight"] = _LOOK_DEFAULTS[look][-1]
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known}).normalized()
 
@@ -379,6 +461,7 @@ class EditOptions:
             color=bool(self.color),
             srt=bool(self.srt),
             hook=bool(self.hook),
+            sfx=bool(self.sfx),
             auto_style=bool(self.auto_style),
             font=self.font if self.font in FONT_CHOICES else d.font,
             size=self.size if self.size in TEXT_SIZES else d.size,
@@ -440,13 +523,13 @@ PRESETS: dict[str, Preset] = {
         "minimal",
         "🤍 Minimal",
         "Nafis, kichik matn, yumshoq soya, tinch montaj",
-        EditOptions(captions="minimal", cut="normal", zoom=False, fillers=True, color=True),
+        EditOptions(captions="minimal", cut="normal", zoom=True, fillers=True, color=True),
     ),
     "reels_clean": Preset(
         "reels_clean",
         "✨ Reels Toza",
         "Muvozanatli kesish, toza ibora subtitrlari",
-        EditOptions(captions="clean", cut="normal", zoom=False, fillers=True),
+        EditOptions(captions="clean", cut="normal", zoom=True, fillers=True),
     ),
     "stories_natural": Preset(
         "stories_natural",
@@ -467,13 +550,13 @@ CLASSIC_PRESETS = tuple(PRESETS)
 # cut profile, zoom, fillers, smart cut, colour grade, accent
 _LOOK_DEFAULTS = {
     "premium":   ("normal", True,  True,  True,  True,  "gold"),
-    "viral":     ("tight",  True,  True,  True,  True,  "yellow"),
-    "podcast":   ("soft",   False, True,  True,  False, "yellow"),
-    "cinematic": ("soft",   False, False, False, True,  "gold"),
-    "business":  ("normal", False, True,  True,  True,  "cyan"),
-    "vlog":      ("normal", True,  True,  True,  True,  "green"),
+    "viral":     ("tight",  True,  True,  True,  True,  "lime"),
+    "podcast":   ("soft",   True,  True,  True,  False, "yellow"),
+    "cinematic": ("soft",   True,  False, False, True,  "gold"),
+    "business":  ("normal", True,  True,  True,  True,  "cyan"),
+    "vlog":      ("normal", True,  True,  True,  True,  "white"),
     "stories":   ("soft",   False, False, False, False, "yellow"),
-    "luxury":    ("soft",   False, True,  False, True,  "gold"),
+    "luxury":    ("soft",   True,  True,  False, True,  "gold"),
 }
 for _key, (_cut, _zoom, _fill, _smart, _color, _accent) in _LOOK_DEFAULTS.items():
     PRESETS[_key] = Preset(_key, _key.title(), PRO_STYLES[_key].font_name, EditOptions(
@@ -488,7 +571,7 @@ def apply_preset(key: str, current: EditOptions) -> EditOptions:
     """Keep delivery preferences. Each pro look has its own initial accent."""
     base = PRESETS[key].options
     return replace(base, language=current.language, aspect=current.aspect, audio_mode=current.audio_mode,
-                   srt=current.srt, hook=current.hook,
+                   srt=current.srt, hook=current.hook, sfx=current.sfx,
                    highlight=current.highlight if key in CLASSIC_PRESETS else base.highlight)
 
 

@@ -223,12 +223,12 @@ class CaptionTests(unittest.TestCase):
             write_ass_subtitles(cues, CAPTION_STYLES["karaoke"], path, width=1080, height=1350, title="Hook")
             content = path.read_text(encoding="utf-8")
         self.assertIn("PlayResY: 1350", content)
-        self.assertIn("\\{BIG\\}", content)  # escaped + uppercase
+        self.assertIn("\\{big\\}", content)  # escaped
         self.assertIn("\\1c&H00E5FF&", content)  # highlight colour
         self.assertIn(",Title,", content)
         # Only the line containing the active word gets an accent. Gaps stay neutral.
         self.assertEqual(content.count("\\1c&H00E5FF&"), 3)
-        self.assertEqual(content.count(",Default,"), 12)  # 3 words + 3 gaps, 2 lines each
+        self.assertEqual(content.count(",Default,"), 6)  # 3 words + 3 gaps, on one line
 
     def test_srt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

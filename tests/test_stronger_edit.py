@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import re
 import shutil
 import subprocess
 import tempfile
@@ -322,13 +323,12 @@ class CaptionFitTests(unittest.TestCase):
             path = Path(tmp) / "c.ass"
             write_ass_subtitles(cues, style, path)
             lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.startswith("Dialogue")]
-        self.assertTrue(any("SALOM" in ln for ln in lines))
-        self.assertTrue(any("ДОСТОПРИМЕЧАТЕЛЬНОСТИ" in ln for ln in lines))
+        sizes = {}
         for line in lines:
-            if "SALOM" in line:
-                self.assertNotRegex(line, r"\\fs\d")
-            else:
-                self.assertRegex(line, r"\\fs\d")
+            sizes["salom" if "salom" in line else "long"] = int(re.search(r"\\fs(\d+)", line)[1])
+            self.assertTrue("salom" in line or "достопримечательности" in line)
+        self.assertEqual(sizes["salom"], round(style.font_size * 1.0))
+        self.assertLess(sizes["long"], style.font_size)
 
     def test_captions_lead_the_voice_without_overlapping(self) -> None:
         words = [Word(1.0, 1.4, "Hello."), Word(1.42, 1.8, "World."), Word(3.0, 3.4, "Again.")]
