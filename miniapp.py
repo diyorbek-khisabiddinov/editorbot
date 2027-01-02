@@ -111,7 +111,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "language": tuple(LANGUAGES),
 }
 # Changing one of these keeps the "Auto" style; anything else means the user styles it themselves.
-KEEPS_AUTO = frozenset({"language", "aspect", "audio_mode", "srt", "hook"})
+KEEPS_AUTO = frozenset({"language", "aspect", "audio_mode", "srt", "hook", "sfx"})
 
 
 @dataclass
@@ -155,7 +155,8 @@ def page_data() -> dict:
         "pro": list(PRO_STYLES),
         "classic": list(CLASSIC_PRESETS),
         "presets": {k: {f: getattr(p.options, f) for f in shown} for k, p in PRESETS.items()},
-        "looks": {k: [s.font_name, s.font_size, _look_mode(k), int(s.uppercase), _rgb(s.primary_color)]
+        "looks": {k: [s.font_name, s.font_size, _look_mode(k), int(s.uppercase), _rgb(s.primary_color),
+                      s.key_scale, s.key_font]
                   for k, s in CAPTION_STYLES.items()},
         "colors": {k: _rgb(c) for k, (_t, c) in HIGHLIGHT_COLORS.items()},
         "fonts": dict(FONT_CHOICES),

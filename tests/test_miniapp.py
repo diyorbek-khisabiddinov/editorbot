@@ -177,10 +177,12 @@ class ParseTests(unittest.TestCase):
 
 class ApplyTests(unittest.TestCase):
     def test_preset_keeps_delivery_choices(self) -> None:
-        current = EditOptions(aspect="1:1", language="ru", audio_mode="studio", srt=True, highlight="pink")
+        current = EditOptions(aspect="1:1", language="ru", audio_mode="studio", srt=True, highlight="pink",
+                              sfx=False)
         viral = apply_changes(current, "viral", {})
-        self.assertEqual((viral.captions, viral.cut, viral.highlight), ("viral", "tight", "yellow"))
-        self.assertEqual((viral.aspect, viral.language, viral.audio_mode, viral.srt), ("1:1", "ru", "studio", True))
+        self.assertEqual((viral.captions, viral.cut, viral.highlight), ("viral", "tight", "lime"))
+        self.assertEqual((viral.aspect, viral.language, viral.audio_mode, viral.srt, viral.sfx),
+                         ("1:1", "ru", "studio", True, False))
         self.assertEqual(apply_changes(current, "pro", {}).highlight, "pink")
 
     def test_auto_style_ends_when_the_text_is_changed(self) -> None:

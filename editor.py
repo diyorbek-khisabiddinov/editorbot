@@ -38,7 +38,9 @@ from config import Settings
 from ai_router import AiRouter, cache_key, fit_language
 from ai_tasks import GAP_TEXT, EditPlan, edit_transcript, listen_windows, transcribe_via_api
 from render_check import FaceOverlapError, LayoutError, RenderError, Samples, check_streams, inspect_frames
-from styles import CaptionStyle, CutProfile, EditOptions, PRO_STYLES, apply_preset, choose_style
+import sfx
+from styles import (CAMERAS, SOUNDS, Camera, CaptionStyle, CutProfile, EditOptions, PRO_STYLES, apply_preset,
+                    choose_style)
 from textfit import cap_height_px, fit_font_size, text_width_px, supported_font
 
 logger = logging.getLogger(__name__)
@@ -67,6 +69,7 @@ class VideoProbe:
     has_audio: bool
     fps: float = 30.0
     note_crop: tuple[int, int, int] | None = None  # x, y, diameter in source pixels
+    channels: int = 0  # of the sound; 0 = not known
 
 
 @dataclass(frozen=True)
@@ -103,6 +106,10 @@ class Piece:
     bright: bool = False
     contain: bool = False
     matte: bool = False
+    near: bool = False  # the face already fills the frame
+    # The camera inside this piece, as zoom factors: (zoom it comes from, first, last, seconds of
+    # the way to the first), or (share, seconds already on that clock) for one slow in-and-out move.
+    move: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +126,7 @@ class CaptionPlan:
     emphasis: list[str] | None
     noise_floor_db: float | None
     selected_style: str | None = None
+    voice_db: float | None = None  # how loud the speaker is, for the level of the effects
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, separators=(",", ":"))
@@ -131,6 +139,8 @@ class CaptionPlan:
         for piece in data["pieces"]:
             if piece.get("center") is not None:
                 piece["center"] = tuple(piece["center"])
+            if piece.get("move") is not None:
+                piece["move"] = tuple(piece["move"])
             piece["faces"] = tuple(tuple(f) for f in piece.get("faces", ()))
             pieces.append(Piece(**piece))
         data["pieces"] = pieces
@@ -281,7 +291,8 @@ def parse_probe_json(data: dict[str, Any]) -> VideoProbe:
     if video_stream is None:
         raise RuntimeError("No video stream found in uploaded file.")
 
-    has_audio = any(s.get("codec_type") == "audio" for s in streams)
+    sound = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    has_audio = sound is not None
     duration = float(fmt.get("duration") or video_stream.get("duration") or 0.0)
     width = int(video_stream.get("width") or 0)
     height = int(video_stream.get("height") or 0)
@@ -293,7 +304,8 @@ def parse_probe_json(data: dict[str, Any]) -> VideoProbe:
     fps = _parse_fps(video_stream.get("avg_frame_rate")) or _parse_fps(video_stream.get("r_frame_rate"))
     if not (5.0 <= fps <= 240.0):
         fps = 30.0
-    return VideoProbe(duration_sec=duration, width=width, height=height, has_audio=has_audio, fps=fps)
+    return VideoProbe(duration_sec=duration, width=width, height=height, has_audio=has_audio, fps=fps,
+                      channels=int(sound.get("channels") or 0) if sound else 0)
 
 
 async def _probe_info(input_path: Path, ffprobe_bin: str) -> dict[str, Any]:
@@ -922,6 +934,49 @@ def plan_pieces(
     return pieces
 
 
+DRIFT_SEC = 9.0  # the slow camera goes in for this long, then out again
+
+
+def peak_zoom(piece: Piece) -> float:
+    """The closest the picture gets inside a piece."""
+    if piece.move is None:
+        return ZOOM_FACTOR if piece.zoom else 1.0
+    return 1.0 + piece.move[0] if len(piece.move) == 2 else max(piece.move[:3])
+
+
+def still(piece: Piece) -> Piece:
+    return replace(piece, zoom=False, move=None)
+
+
+def plan_camera(pieces: list[Piece], camera: Camera | None) -> list[Piece]:
+    """Give every piece its camera move.
+
+    Lively looks: each shot creeps closer, shots alternate between the whole frame and a closer
+    one. Calm looks: one slow move over the whole video that real cuts don't interrupt. Faces
+    that already fill the frame get a smaller move; letterboxed pictures stay still.
+    """
+    out: list[Piece] = []
+    clock, last = 0.0, 1.0
+    for i, p in enumerate(pieces):
+        dur = p.end - p.start
+        if camera is None or p.contain or p.matte:
+            out.append(still(p))
+            clock, last = clock + dur, 1.0
+            continue
+        share = camera.push * (0.6 if p.near else 1.0)
+        if not camera.tight:
+            out.append(replace(p, zoom=False, move=(round(share, 4), round(clock, 4))))
+        else:
+            first = 1.0 + (camera.tight if p.zoom else 0.0)
+            # The same calm speed in short and long shots: the whole share takes about 4 seconds.
+            final = first + share * min(1.0, dur / 4.0)
+            came = last if i and not p.fade_in and abs(last - first) > 0.02 else first
+            out.append(replace(p, move=(round(came, 4), round(first, 4), round(final, 4), camera.ramp)))
+            last = final
+        clock += dur
+    return out
+
+
 def remap_timestamp(t: float, keep_intervals: list[tuple[float, float]]) -> float:
     """Map an original-timeline timestamp `t` into the trimmed-timeline coordinate."""
     elapsed = 0.0
@@ -1174,6 +1229,7 @@ def _caption_alignment(position: str, height: int, width: int = 1080) -> tuple[i
     return 2, int(height - lay.anchor_y)
 
 
+BOLD_FAMILIES = ("Editor Serif", "Onest", "Oswald", "Inter Display")
 TITLE_FONT = "Montserrat Black"
 TITLE_FONT_SIZE = 70
 TITLE_BOX_COLOR = "&H00FFFFFF"
@@ -1291,15 +1347,21 @@ def _render_line(tokens: list[str], line: list[int], active: int | None, style: 
                 parts.append(tok)
         else:
             parts.append(tok)
-    return " ".join(parts)
+    return _word_gap(style).join(parts)
 
 
-def _word_box(tokens: list[str], line: list[int], idx: int, size: float, font: str, cx: float) -> tuple[float, float]:
+def _word_gap(style: CaptionStyle) -> str:
+    """Two spaces where a box sits behind one word, so that it never touches its neighbours."""
+    return "  " if style.active == "pill" else " "
+
+
+def _word_box(tokens: list[str], line: list[int], idx: int, size: float, font: str, cx: float,
+              gap: str = " ") -> tuple[float, float]:
     """(centre x, width) of word `idx` on a centred line."""
     words = [tokens[i] for i in line]
     k = line.index(idx)
-    line_w = text_width_px(" ".join(words), size, font=font)
-    before = text_width_px(" ".join(words[:k]) + " ", size, font=font) if k else 0.0
+    line_w = text_width_px(gap.join(words), size, font=font)
+    before = text_width_px(gap.join(words[:k]) + gap, size, font=font) if k else 0.0
     word_w = text_width_px(words[k], size, font=font)
     x0 = cx - line_w / 2 + before
     return x0 + word_w / 2, word_w
@@ -1322,6 +1384,95 @@ def _highlight_spans(cue: SubtitleCue, words: list[Word]) -> list[tuple[float, f
         spans.append((cursor, cue.end, None))
     # ASS stores centiseconds. Never leave two competing events at the same time.
     return [(s, e, k) for s, e, k in spans if round(s * 100) < round(e * 100)]
+
+
+class KeyWords(NamedTuple):
+    """The big part of a caption: word indices [first, last) and whether it was really stressed."""
+    first: int
+    last: int
+    strong: bool
+
+
+def key_rows(cues: list[SubtitleCue], style: CaptionStyle, emphasis: set[str] | None) -> list[KeyWords | None]:
+    """Which words are set big, caption by caption.
+
+    Strong picks: a number (with its unit), a word the AI chose, a word the speaker leaned on.
+    Without one the longest word may take the place, but never next to another big caption: when
+    everything is large, nothing is.
+    """
+    out: list[KeyWords | None] = []
+    for cue in cues:
+        words = list(cue.words) or [Word(cue.start, cue.end, cue.text)]
+        tokens = [w.text.strip() for w in words]
+        k = emphasis_index(tokens, emphasis)
+        if k is None:
+            k = emphasis_index(tokens, None)
+        if k is None:
+            k = next((i for i, w in enumerate(words) if w.stressed and len(_clean_token(w.text)) > 3), None)
+        strong = k is not None
+        if k is None:
+            k = max(range(len(tokens)), key=lambda i: len(_clean_token(tokens[i])))
+            tired = (out and out[-1] is not None) or _clean_token(tokens[k]) in _BIND_RIGHT
+            if tired or len(_clean_token(tokens[k])) < 5 or len(tokens) < 2:
+                out.append(None)
+                continue
+        elif len(out) >= 2 and out[-1] is not None and out[-2] is not None and not any(c.isdigit() for c in tokens[k]):
+            out.append(None)  # a rest after two big ones
+            continue
+        last = k + 1
+        if any(c.isdigit() for c in tokens[k]) and last < len(tokens) and len(tokens[k] + tokens[last]) <= 11 and (
+                _clean_token(tokens[last]) in _UNITS or tokens[last][:1] in "%$€₽₸"):
+            last += 1
+        out.append(KeyWords(k, last, strong))
+    return out
+
+
+class _Row(NamedTuple):
+    """One line of a caption with a big key word."""
+    words: list[int]
+    font: str
+    size: int
+    cap: float
+    key: bool
+
+
+def _key_text(token: str) -> str:
+    """A comma or a full stop is only dirt next to letters this big."""
+    return token.rstrip(",.:;") or token
+
+
+_DEEP = frozenset("gjpqyQ,;дзруфцщДЦЩҒғҚқҢңҰұҮүҲҳӨ")
+
+
+def _stack_rows(tokens: list[str], key: KeyWords, style: CaptionStyle, size: float, room: float,
+                small_font: str, key_font: str) -> list[_Row]:
+    """Small words above and below, the key word between them on a row of its own."""
+    cap = cap_height_px(size, small_font)
+    rows = []
+    for ids, is_key in ((range(0, key.first), False), (range(key.first, key.last), True),
+                        (range(key.last, len(tokens)), False)):
+        if not len(ids):
+            continue
+        font = key_font if is_key else small_font
+        nominal = round(cap * (style.key_scale if is_key else 1.0) / cap_height_px(1, font))
+        fitted = fit_font_size([" ".join(_key_text(tokens[i]) if is_key else tokens[i] for i in ids)], nominal, room, outline=style.outline_width,
+                               min_scale=.01, font=font)
+        rows.append(_Row(list(ids), font, fitted, cap_height_px(fitted, font), is_key))
+    return rows
+
+
+def _stack_centres(rows: list[_Row], tokens: list[str]) -> list[float]:
+    """Centre of each row's capitals, from 0 at the top of the first ones. The gaps look even to
+    the eye because they allow for letters that hang below the line."""
+    centres, y = [], 0.0
+    for i, row in enumerate(rows):
+        if i:
+            above = rows[i - 1]
+            hangs = any(c in _DEEP for j in above.words for c in tokens[j])
+            y += above.cap * (.42 if hangs else .16) + row.cap * .18 + min(above.cap, row.cap) * .30
+        centres.append(y + row.cap / 2)
+        y += row.cap
+    return centres
 
 
 def write_ass_subtitles(
@@ -1373,6 +1524,12 @@ def write_ass_subtitles(
     safe_hi = height * (0.745 if tall else 0.93)
     picture_inset = height * (.105 if tall else .032)
     title_end = min(title_duration, 3.2) if title and title_duration > 0 else (3.2 if title else 0.0)
+    keys = key_rows(cues, style, emphasis) if style.key_scale > 1 else [None] * len(cues)
+    key_family = supported_font(style.key_font, display_text(" ".join(c.text for c in cues))) if style.key_font else ""
+    key_family = key_family or style.font_name
+    # Captions of these looks differ in height, so they share a middle line: the eye stays put.
+    half = cap_height_px(style.font_size, style.font_name) * (style.key_scale * .5 + 1.15)
+    stack_middle = lay.anchor_y + (half if lay.from_top else -half)
 
     def fmt_token(t: str) -> str:
         t = display_text(t)
@@ -1384,7 +1541,7 @@ def write_ass_subtitles(
         return f"\\an5\\pos({cx:.0f},{y:.0f})"
 
     if style.mode != "none":
-        for cue in cues:
+        for cue, key in zip(cues, keys):
             words = list(cue.words) or [Word(cue.start, cue.end, cue.text)]
             tokens = [fmt_token(w.text.strip()) for w in words]
             accent = next((i for i, word in enumerate(words) if word.stressed), None)
@@ -1402,7 +1559,7 @@ def write_ass_subtitles(
                 pop_ms = 75 if quick else (100 if style.key == "viral" else 135)
             lines = _split_lines(tokens, style.max_chars_per_line, style.max_lines,
                                  font=style.font_name, size=style.font_size, room=room - 40)
-            line_texts = [" ".join(tokens[i] for i in line) for line in lines]
+            line_texts = [_word_gap(style).join(tokens[i] for i in line) for line in lines]
             # libass never wraps here (WrapStyle 2): shrink a line that would run off the frame.
             pad_x = style.font_size * 0.24 if (style.line_box or style.active == "pill") else 0.0
             base = round(style.font_size * _length_scale(line_texts, style))
@@ -1440,14 +1597,53 @@ def write_ass_subtitles(
             near = not picture and position == "bottom"
             dest = None
             close_up = False
-            for nearby, limit, scale in ((near, hi, 1.), (near, hi, .86), (near, low, 1.), (near, low, .86),
+            stack: list[_Row] = []
+            def stacked(scale: float) -> tuple[list[_Row], list[float], float]:
+                """Rows, their centres below the block's top, and the block's height."""
+                rows = _stack_rows(tokens, key, style, style.font_size * scale, room * .97, style.font_name, key_family)
+                margin = max(rows[-1].cap * .5, 18)
+                centres = [margin + c for c in _stack_centres(rows, tokens)]
+                return rows, centres, centres[-1] + rows[-1].cap / 2 + margin + (14 if style.rise else 0)
+
+            if key is not None and not picture and style.mode != "word":
+                # The lowest part of a face zone is spare room under the chin: big rows may use it
+                # before they give up their size.
+                necks = [z if isinstance(z, _PictureZone) else (z[0], z[1], z[2], z[3] - .16 * (z[3] - z[2]))
+                         for z in avoid or ()]
+                for zones, limit, scale in ((avoid, hi, 1.), (avoid, hi, .86), (avoid, low, 1.), (avoid, low, .86),
+                                            (necks, low, 1.), (necks, low, .86), (necks, low, .76)):
+                    rows, centres, block = stacked(scale)
+                    if block > height * (.20 if tall else .30):
+                        continue
+                    wanted = stack_middle - block / 2
+                    dest = _free_top(wanted, block, cue.start, cue.end, zones or [],
+                                     max(lo, wanted - height * .12) if near else lo, limit,
+                                     previous[2] - block / 2 if previous and cue.start - previous[0] < .8 else None)
+                    if dest is not None:
+                        stack = rows
+                        ys = [dest + c for c in centres]
+                        break
+            for nearby, limit, scale in () if stack else ((near, hi, 1.), (near, hi, .86), (near, low, 1.), (near, low, .86),
                                          (False, hi, 1.), (False, hi, .86), (False, low, .74)):
+                if not nearby and near and key is not None and style.mode != "word":
+                    # The face fills the frame. The look keeps its big word, low over the chin.
+                    rows, centres, block = stacked(.86)
+                    if block <= height * (.20 if tall else .30):
+                        stack, close_up = rows, True
+                        dest = max(lo, low - block)
+                        ys = [dest + c for c in centres]
+                        conflicts.append((cue.start, cue.end))
+                        break
                 sz = max(1, round(size * scale))
                 ys, cap, top, block = measure(sz)
-                last = previous[1] - block if previous and cue.start - previous[0] < .8 else None
+                last = None
+                if previous and cue.start - previous[0] < .8:
+                    last = previous[2] - block / 2 if style.key_scale > 1 else previous[1] - block
                 if picture:
                     top_target = hi - block if position == "top" else lo
                     last = None
+                elif style.key_scale > 1 and style.mode != "word":
+                    top_target = stack_middle - block / 2
                 else:
                     top_target = top
                 floor = max(lo, top_target - height * .12) if nearby else lo
@@ -1458,17 +1654,25 @@ def write_ass_subtitles(
                 close_up = True
                 dest = max(lo, low - block)
                 conflicts.append((cue.start, cue.end))
-            size = sz
+            if stack:
+                size = style.font_size
+            else:
+                size = sz
+                ys = [y + dest - top for y in ys]
             fs = f"\\fs{size}" if size != style.font_size else ""
             high_key = close_up or any(a < cue.end and b > cue.start for a, b in (bright or ()))
             contrast = ""
             if high_key and not style.line_box:
                 contrast = f"\\3a&H10&\\bord{max(4., style.outline_width):g}\\shad3"
             reset = fs + blur + contrast
-            ys = [y + dest - top for y in ys]
-            previous = (cue.end, dest + block)
+            previous = (cue.end, dest + block, dest + block / 2)
             if title and cue.start < title_end:
                 occupied.append((cue.start, cue.end, dest, dest + block))
+            if stack or style.reveal or (style.key_scale > 1 and style.mode == "word"):
+                out += _revealed_rows(cue, words, tokens, stack or [
+                    _Row(line, style.font_name, size, cap, False) for line in lines], ys, cx, style, key,
+                    blur + contrast, entrance_ms, fade)
+                continue
 
             if style.active in ("none", "keyword"):
                 idx = None
@@ -1497,7 +1701,7 @@ def write_ass_subtitles(
                     body = _render_line(tokens, line, active, style, reset)
                     out.append(_dialogue(start, end, tags + body, layer=1))
                     if style.active == "pill" and active is not None and active in line:
-                        px, ww = _word_box(tokens, line, active, size, style.font_name, cx)
+                        px, ww = _word_box(tokens, line, active, size, style.font_name, cx, _word_gap(style))
                         out.append(_box_event(
                             start, end, px, ys[li] - size * 0.02, ww + 2 * size * 0.2,
                             cap + 2 * size * 0.19, size * 0.18, style.highlight_color, layer=0,
@@ -1525,7 +1729,8 @@ def write_ass_subtitles(
         captions_only = occupied[len(avoid or ()):] + [
             (z[0], z[1], z[2] + .3 * (z[3] - z[2]), z[3]) for z in (avoid or ()) if not isinstance(z, _PictureZone)
         ] + [z for z in (avoid or ()) if isinstance(z, _PictureZone)]
-        events, near_face = _title_events(title, width, lay, title_end, style, occupied, safe_hi, captions_only)
+        events, near_face = _title_events(title, width, lay, title_end, style, occupied, safe_hi, captions_only,
+                                          emphasis)
         out += events
         if near_face:
             conflicts.append((0., title_end))
@@ -1535,7 +1740,8 @@ def write_ass_subtitles(
 
 def _title_events(title: str, width: int, lay: CaptionLayout, duration: float, style: CaptionStyle,
                   occupied: list[FaceZone], safe_hi: float,
-                  captions: list[FaceZone] | None = None) -> tuple[list[str], bool]:
+                  captions: list[FaceZone] | None = None,
+                  emphasis: set[str] | None = None) -> tuple[list[str], bool]:
     """The hook stays clear of the face and the subtitles.
 
     In a close-up with no clear place it may sit at the top, over the forehead and hair
@@ -1566,10 +1772,20 @@ def _title_events(title: str, width: int, lay: CaptionLayout, duration: float, s
     box, ink = TITLE_BOX_COLOR, TITLE_TEXT_COLOR
     if pro:
         box = "&H3017100E"
-        ink = style.highlight_color if style.key == "luxury" else "&H00FFFFFF"
+        ink = "&H00FFFFFF"
         if style.key in ("viral", "vlog"):
             box, ink = style.highlight_color, TITLE_TEXT_COLOR
-    bold = 1 if font in ("Editor Serif", "Onest", "Oswald", "Inter Display") else 0
+    bold = int(font in BOLD_FAMILIES)
+    # The word that matters is set in the look's second face and its colour, like in the captions.
+    key = None
+    if pro and style.key_font and len(tokens) > 1:
+        key = emphasis_index(tokens, emphasis)
+        if key is None:
+            key = emphasis_index(tokens, None)
+        if key is None:
+            key = max(range(len(tokens)), key=lambda i: len(_clean_token(tokens[i])))
+    second = supported_font(style.key_font, title) if key is not None else font
+    second_size = round(size * cap_height_px(1, font) / cap_height_px(1, second) * 1.12)
     anim = f"\\fad(70,{min(180, round(duration * 250))})\\fscx94\\fscy94\\t(0,155,\\fscx100\\fscy100)"
     if not style.motion:
         anim = ""
@@ -1582,10 +1798,86 @@ def _title_events(title: str, width: int, lay: CaptionLayout, duration: float, s
             events.append(_box_event(0, duration, cx, cy, w, step - size * .06, size * .19, box, layer=2, extra=anim))
         tags = f"\\an5\\pos({cx:.0f},{cy - size * .02:.0f})\\fn{font}\\b{bold}\\fs{size}\\1c{_ass_color_tag(ink)}"
         if plain:
-            tags += "\\bord3\\shad2\\blur1.6\\3a&H42&"
-        events.append(_dialogue(0, duration, "{" + tags + anim + "}" + _escape_ass_text(text),
+            tags += "\\bord5\\shad0\\blur5\\3a&H60&"
+        body = " ".join(
+            f"{{\\fn{second}\\b{int(second in BOLD_FAMILIES)}\\fs{second_size}\\1c{_ass_color_tag(style.highlight_color)}}}"
+            f"{_escape_ass_text(tokens[j])}{{\\fn{font}\\b{bold}\\fs{size}\\1c{_ass_color_tag(ink)}}}"
+            if j == key else _escape_ass_text(tokens[j]) for j in wrapped[i])
+        events.append(_dialogue(0, duration, "{" + tags + anim + "}" + body,
                                 style="Title", layer=3))
     return events, near_face
+
+
+def _revealed_rows(cue: SubtitleCue, words: list[Word], tokens: list[str], rows: list[_Row], ys: list[float],
+                   cx: float, style: CaptionStyle, key: KeyWords | None, look: str, entrance_ms: int,
+                   fade: int) -> list[str]:
+    """One event per row. Words fade in as they are said; their places are fixed from the start."""
+    total = round((cue.end - cue.start) * 1000)
+    hi, base = _ass_color_tag(style.highlight_color), _ass_color_tag(style.primary_color)
+    alphas = (("1", _ass_alpha(style.primary_color)), ("3", _ass_alpha(style.outline_color)),
+              ("4", _ass_alpha(style.back_color)))
+    if "\\3a" in look:  # extra contrast on a bright picture or a close face
+        alphas = (alphas[0], ("3", "&H10&"), alphas[2])
+    out = []
+    for row, y in zip(rows, ys):
+        accent = style.active == "keyword" and key is not None and (row.key or (
+            style.mode == "word" and key.strong))
+        size = row.size
+        if style.mode == "word" and accent:
+            size = fit_font_size([tokens[i] for i in row.words], round(size * style.key_scale), 1080 * .78,
+                                 min_scale=.5, font=row.font)
+        begin = max(0, round((words[row.words[0]].start - .06 - cue.start) * 1000)) if style.reveal else 0
+        begin = min(begin, max(0, total - 200))
+        tags = f"\\an5\\pos({cx:.0f},{y:.0f})"
+        if style.rise and entrance_ms and style.motion:
+            tags = f"\\an5\\move({cx:.0f},{y + 14:.0f},{cx:.0f},{y:.0f},{begin},{begin + entrance_ms})"
+        tags += f"\\fn{row.font}\\b{int(row.font in BOLD_FAMILIES)}\\fs{size}{look}"
+        tags += f"\\1c{hi if accent else base}"
+        fade_out = min(fade, total // 3) if style.motion else 0
+        first_word = not style.reveal or not style.motion
+        if first_word and fade_out:
+            tags += f"\\fad({fade_out},{fade_out})"
+        elif fade_out:
+            tags += f"\\fad(0,{fade_out})"
+        if style.motion and (style.pop_animation or (row.key and style.adaptive)):
+            grow = 84 if row.key else 90
+            tags += f"\\fscx{grow}\\fscy{grow}\\t({begin},{begin + 150},.6,\\fscx100\\fscy100)"
+        body = []
+        for i in row.words:
+            text = _escape_ass_text(_key_text(tokens[i]) if row.key else tokens[i])
+            if style.reveal and style.motion:
+                # A number and its unit land together, or the row would hang to one side.
+                said = words[row.words[0] if row.key else i].start
+                t0 = min(max(0, round((said - .06 - cue.start) * 1000)), max(0, total - 200))
+                hidden = "".join(f"\\{n}a&HFF&" for n, _a in alphas)
+                shown = "".join(f"\\{n}a{a}" for n, a in alphas)
+                text = (f"{{{shown}}}" if t0 <= 0 else f"{{{hidden}\\t({t0},{t0 + 110},{shown})}}") + text
+            body.append(text)
+        out.append(_dialogue(cue.start, cue.end, "{" + tags + "}" + " ".join(body), layer=1))
+    return out
+
+
+def plan_effects(pieces: list[Piece], cues: list[SubtitleCue], options: EditOptions, style: CaptionStyle,
+                 emphasis: set[str] | None, title: str | None) -> list[sfx.Effect]:
+    """Where the light sounds go: the title, moves into a closer shot, big key words."""
+    sounds = SOUNDS.get(options.captions)
+    if sounds is None or not options.sfx:
+        return []
+    found: list[sfx.Effect] = []
+    if title and sounds.title is not None:
+        found.append(sfx.Effect(0.06, "title", sounds.title))
+    t, last = 0.0, None
+    for p in pieces:
+        first = p.move[1] if p.move and len(p.move) == 4 else peak_zoom(p)
+        if sounds.air is not None and last is not None and first - last > 0.05 and t > 0.4:
+            found.append(sfx.Effect(round(t, 3), "air", sounds.air))
+        last = p.move[2] if p.move and len(p.move) == 4 else first
+        t += p.end - p.start
+    if sounds.tap is not None and style.key_scale > 1:
+        for cue, key in zip(cues, key_rows(cues, style, emphasis)):
+            if key is not None and key.strong and cue.words:
+                found.append(sfx.Effect(round(max(0.0, cue.words[key.first].start - .05), 3), "tap", sounds.tap))
+    return sfx.space_out(found, sounds.gap)
 
 
 def write_srt(cues: list[SubtitleCue], path: Path) -> None:
@@ -2411,7 +2703,7 @@ def frame_pieces(pieces: list[Piece], track: list[FaceSample], lights: list[tupl
                 if min(cx, w - cx) < fw * probe.width * scale * .55 or min(cy, h - cy) < fh * probe.height * scale * .6:
                     contain = True
                     break
-        result.append(replace(p, center=center, face_h=subject_size(primary), faces=local,
+        result.append(replace(p, center=center, face_h=subject_size(primary), faces=local, near=near,
                               contain=contain, zoom=p.zoom and not (near or contain),
                               bright=bool(levels and _median(levels) > 165)))
     return result
@@ -2451,7 +2743,7 @@ def face_zones(pieces: list[Piece], probe: VideoProbe, w: int, h: int) -> list[F
                 delta = (cy - p.center[1]) * scale
                 # Include the unzoomed fallback and every intermediate zoom frame.
                 a, b = delta - .64 * fh * scale, delta + .73 * fh * scale
-                z = ZOOM_FACTOR if p.zoom else 1.
+                z = peak_zoom(p)
                 zones.append((start, end, oy * h + min(a, a * z) - 4, oy * h + max(b, b * z) + 4))
         t += dur
     return zones
@@ -2616,6 +2908,13 @@ def probe_audio_filters(
             results[name] = "ok" if proc.returncode == 0 else _short_ffmpeg_error(proc.stderr)
         except (OSError, subprocess.SubprocessError) as exc:
             results[name] = f"{type(exc).__name__}: {exc}"[:300]
+    cmd = [ffmpeg_bin, "-hide_banner", "-nostats", "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:r=5:d=0.4",
+           "-vf", _camera_filter(Piece(0., .4, move=(1., 1., 1.05, 0.)), 64, 64, .5, .5, 5.), "-f", "null", "-"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
+        results["perspective"] = "ok" if proc.returncode == 0 else _short_ffmpeg_error(proc.stderr)
+    except (OSError, subprocess.SubprocessError) as exc:
+        results["perspective"] = f"{type(exc).__name__}: {exc}"[:300]
     if model is None:
         results["arnndn"] = "model file models/rnnoise_speech.rnnn not found"
     set_unusable_filters(name for name, res in results.items() if res != "ok")
@@ -2870,6 +3169,41 @@ def _review_faces(frame: Any) -> list[FaceSample]:
         raise FaceOverlapError("Cannot verify face clearance") from exc
 
 
+def _camera_filter(p: Piece, w: int, h: int, ox: float, oy: float, fps: float) -> str:
+    """The camera move of one piece.
+
+    `perspective` samples between pixels, so a move of a fraction of a pixel per frame stays smooth.
+    Scaling to whole pixels would make a slow zoom tremble; that is only the spare way for an
+    FFmpeg without the filter.
+    """
+    assert p.move is not None
+    if len(p.move) == 2:
+        share, clock = p.move
+
+        def factor(t: str) -> str:
+            return f"(1+{share / 2:.5f}*(1-cos(PI*({clock:.4f}+{t})/{DRIFT_SEC:g})))"
+    else:
+        came, first, final, ramp = p.move
+        dur = max(0.04, p.end - p.start)
+        ramp = min(ramp, dur * 0.6)
+
+        def factor(t: str) -> str:
+            creep = f"{first:.4f}+{final - first:.5f}*min({t}/{dur:.4f},1)"
+            if came == first:
+                return f"({creep})"
+            return f"({creep}+{came - first:.5f}*(1+cos(PI*min({t}/{ramp:.4f},1)))/2)"
+    if filter_usable("perspective"):
+        z = factor(f"(in/{fps:.5f})")
+        left, top = f"W*{ox:.5f}*(1-1/{z})", f"H*{oy:.5f}*(1-1/{z})"
+        right, bottom = f"{left}+W/{z}", f"{top}+H/{z}"
+        corners = ((left, top), (right, top), (left, bottom), (right, bottom))
+        args = ":".join(f"x{k}='{x}':y{k}='{y}'" for k, (x, y) in enumerate(corners))
+        return f"perspective={args}:interpolation=linear:eval=frame"
+    z = factor("t")
+    return (f"scale=w='2*round({w / 2:g}*{z})':h='2*round({h / 2:g}*{z})':eval=frame,"
+            f"crop={w}:{h}:(iw-ow)*{ox:.6f}:(ih-oh)*{oy:.6f}")
+
+
 def build_filtergraph(
     *,
     probe: VideoProbe,
@@ -2881,8 +3215,12 @@ def build_filtergraph(
     loudness: dict[str, float] | None = None,
     audio_level: str = "full",
     normalize: bool = True,
+    effects: bool = False,
 ) -> tuple[str, str, str]:
-    """Return `(filter_complex, video_label, audio_label)` for a single render pass."""
+    """Return `(filter_complex, video_label, audio_label)` for a single render pass.
+
+    `effects`: input 1 is the finished track of sound effects, laid under the processed voice.
+    """
     w, h = options.frame_size
     parts: list[str] = []
     concat_inputs: list[str] = []
@@ -2896,24 +3234,20 @@ def build_filtergraph(
             # Every cut has the same source geometry. Composite once after concat.
             concat_inputs.append(f"[t{i}]")
             continue
-        fit_out = f"[z{i}]" if p.zoom and not p.matte else f"[v{i}]"
+        moving = (p.zoom or p.move is not None) and not p.matte
+        fit_out = f"[z{i}]" if moving else f"[v{i}]"
         if p.matte:
             fit = _framed_chain(f"[t{i}]", fit_out, str(i), w, h, circle=False)
         else:
             fit, (ox, oy) = _fit_chain(probe, w, h, f"[t{i}]", fit_out, str(i), p.center, contain=p.contain)
         parts.append(fit)
-        if p.zoom and not p.matte:
-            # Punch in anchored on the face: it stays where it was while the frame grows around it.
+        if moving:
+            # Anchored on the face: it stays where it was while the frame grows around it.
             ox, oy = min(max(ox, 0.0), 1.0), min(max(oy, 0.0), 1.0)
-            x0, y0 = int(round(ox * (zw - w))), int(round(oy * (zh - h)))
-            if options.captions in ("premium", "vlog"):
-                # Scale at input timestamps. Unlike zoompan this preserves variable FPS.
-                strength = .055 if options.captions == "premium" else .08
-                ramp = "0.55" if options.captions == "premium" else "0.26"
-                factor = f"(1+{strength}*(1-cos(PI*min(t/{ramp},1)))/2)"
-                parts.append(f"[z{i}]scale=w='2*round({w / 2}*{factor})':h='2*round({h / 2}*{factor})':"
-                             f"eval=frame,crop={w}:{h}:(iw-ow)*{ox:.6f}:(ih-oh)*{oy:.6f},setsar=1[v{i}]")
+            if p.move is not None:
+                parts.append(f"[z{i}]{_camera_filter(p, w, h, ox, oy, probe.fps)},setsar=1[v{i}]")
             else:
+                x0, y0 = int(round(ox * (zw - w))), int(round(oy * (zh - h)))
                 parts.append(f"[z{i}]scale={zw}:{zh},crop={w}:{h}:{x0}:{y0},setsar=1[v{i}]")
         concat_inputs.append(f"[v{i}]")
 
@@ -2954,7 +3288,13 @@ def build_filtergraph(
         chain = audio_post_chain(
             options, noise_floor_db=noise_floor_db, loudness=loudness, level=audio_level, normalize=normalize
         )
-        parts.append(f"[ac]{chain}[aout]")
+        if effects:
+            # The voice keeps its level; the limiter only catches a shout that meets an effect.
+            guard = ",alimiter=limit=0.97:attack=1:release=40:level=false" if filter_usable("alimiter") else ""
+            parts.append(f"[ac]{chain}[voice]")
+            parts.append(f"[voice][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0{guard}[aout]")
+        else:
+            parts.append(f"[ac]{chain}[aout]")
         a_out = "[aout]"
     elif probe.has_audio:
         a_out = _original_audio(parts, pieces, probe.duration_sec)
@@ -3404,6 +3744,7 @@ class VideoEditor:
         title: str | None = None
         post_caption: str | None = None
         noise_floor_db: float | None = None
+        voice_db: float | None = None
         emphasis: set[str] | None = None  # key words the AI chose to colour (None = local rule)
 
         needs_speech = probe.has_audio and (
@@ -3423,6 +3764,7 @@ class VideoEditor:
             audio = await asyncio.to_thread(load_wav_mono, audio_wav)
             env = await asyncio.to_thread(energy_envelope_db, audio)
             noise_floor_db = noise_floor_from_envelope(env)
+            voice_db = sfx.voice_level(env)
             logger.info("job_id=%d audio=%s noise floor %s dBFS", job_id, options.audio_mode,
                         None if noise_floor_db is None else round(noise_floor_db, 1))
 
@@ -3560,7 +3902,8 @@ class VideoEditor:
 
         edited_duration = sum(e - s for s, e in keep)
 
-        pieces = plan_pieces(keep, source_words, zoom=options.zoom and not crop, fps=probe.fps, emphasis=emphasis,
+        camera = CAMERAS.get(options.captions)
+        pieces = plan_pieces(keep, source_words, zoom=options.zoom and not crop and bool(camera and camera.tight), fps=probe.fps, emphasis=emphasis,
                              min_shot_sec={"viral": 1.7, "premium": 3.6, "vlog": 2.1}.get(style.key, 2.4))
         if not crop and self._framing_matters(probe, options):
             lights: list[tuple[float, float]] = []
@@ -3572,12 +3915,15 @@ class VideoEditor:
             if not lights and not track and (title or (words and style.mode != "none")):
                 logger.warning("job_id=%d face detection unavailable; captions use the default place", job_id)
                 pieces = [replace(piece, zoom=False) for piece in pieces]
+        if options.zoom and not crop:
+            pieces = plan_camera(pieces, camera)
 
         plan = CaptionPlan(
             selected_style=selected_style,
             words=words, pieces=pieces, duration=edited_duration, cut_count=max(0, len(keep) - 1),
             removed_sentences=removed_sentences, language=language, title=title,
             emphasis=sorted(emphasis) if emphasis is not None else None, noise_floor_db=noise_floor_db,
+            voice_db=voice_db,
         )
         return await self._finish_edit(
             job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, options=options,
@@ -3631,7 +3977,9 @@ class VideoEditor:
                 if near_face:
                     # Placed over the chin or forehead on purpose: don't re-render to "fix" it.
                     check_faces = False
+            effects = plan_effects(pieces, cues, options, style, emphasis, title)
             output_path, render_notes = await self._render(
+                effects=effects, voice_db=plan.voice_db,
                 job_id=job_id, input_path=input_path, job_dir=job_dir, probe=probe, pieces=pieces,
                 options=options, ass_name=ass_name, duration=edited_duration,
                 noise_floor_db=plan.noise_floor_db, progress=render_progress,
@@ -3652,7 +4000,7 @@ class VideoEditor:
                 # Text near a face: smaller and lower on the full frame, then accept it.
                 face = isinstance(exc, FaceOverlapError)
                 check_faces = not face
-                pieces = [replace(p, zoom=False, matte=p.matte or (layout and not face and not probe.note_crop))
+                pieces = [replace(still(p), matte=p.matte or (layout and not face and not probe.note_crop))
                           for p in pieces]
                 options = replace(options, zoom=False, color=False)
                 if layout:
@@ -3736,11 +4084,11 @@ class VideoEditor:
 
     def _render_cmd(
         self, input_path: Path, output_path: Path, filter_complex: str, v_label: str, a_label: str,
-        vkbps: int, preset: str, *, audio_codec: str = "aac",
+        vkbps: int, preset: str, *, audio_codec: str = "aac", effects: Path | None = None,
     ) -> list[str]:
         cmd = [
             self.settings.ffmpeg_bin, "-y", "-hide_banner", "-nostats", "-progress", "pipe:1",
-            "-i", str(input_path),
+            "-i", str(input_path), *(("-i", str(effects)) if effects else ()),
             "-filter_complex", filter_complex,
             "-filter_complex_threads", str(self.settings.ffmpeg_threads),
             "-map", v_label,
@@ -3777,10 +4125,12 @@ class VideoEditor:
         noise_floor_db: float | None,
         progress: ProgressCallback | None,
         require_captions: bool = False,
+        effects: list[sfx.Effect] | None = None,
+        voice_db: float | None = None,
     ) -> tuple[Path, list[str]]:
         """Render the edit, stepping down until FFmpeg succeeds, then fit Telegram's limit.
 
-        1. the full edit; 2. safe mode (no zoom, no colour, faster encoder) for memory trouble or
+        1. the full edit; 2. safe mode (no zoom, no colour, no sound effects, faster encoder) for memory trouble or
         an odd input; 3. safe mode with basic audio (high-pass + loudness) when an audio clean-up
         filter fails on this FFmpeg build; 4. untouched audio; 5. without burned-in captions as a
         last resort (the user is told). Returns the file and notes for the user.
@@ -3799,8 +4149,21 @@ class VideoEditor:
                         "silent" if silent else f"short ({duration:.1f}s) and unmeasured")
         output_path = job_dir / f"edited_{job_id}.mp4"
         vkbps = video_bitrate_kbps(duration, self.settings.max_output_mb)
-        safe_pieces = [replace(p, zoom=False) for p in pieces]
-        safe_options = replace(options, zoom=False, color=False)
+        safe_pieces = [still(p) for p in pieces]
+        safe_options = replace(options, zoom=False, color=False, sfx=False)
+        # Effects need a voice track that is processed anyway: "Original" stays bit for bit. The track
+        # has the recording's own channels, because mixing mono into stereo would make the voice mono.
+        sounds: Path | None = None
+        if effects and options.sfx and probe.channels in (1, 2) and not original:
+            sounds = job_dir / "effects.wav"
+            level = sfx.STUDIO_VOICE_DB if options.audio_mode == "studio" else voice_db
+            try:
+                if not await asyncio.to_thread(sfx.write_track, sounds, effects, duration, level,
+                                               probe.channels):
+                    sounds = None
+            except Exception:  # a video without the extra sounds is still a good video
+                logger.exception("job_id=%d sound effects skipped", job_id)
+                sounds = None
         candidates = [
             (pieces, options, self.settings.ffmpeg_preset, "full", ass_name),
             (safe_pieces, safe_options, "superfast", "full", ass_name),
@@ -3825,13 +4188,13 @@ class VideoEditor:
             filter_complex, v_label, a_label = build_filtergraph(
                 probe=probe, pieces=r_pieces, options=r_options, ass_name=r_ass,
                 fonts_dir=self._fonts_dir_rel(job_dir), noise_floor_db=noise_floor_db, loudness=loudness,
-                audio_level=audio_level, normalize=normalize,
+                audio_level=audio_level, normalize=normalize, effects=bool(sounds and r_options.sfx),
             )
             codec = "aac"
             if original:
                 codec = "copy" if a_label == "0:a:0" and copy_supported else "alac"
             cmd = self._render_cmd(input_path, output_path, filter_complex, v_label, a_label, vkbps, preset,
-                                   audio_codec=codec)
+                                   audio_codec=codec, effects=sounds if r_options.sfx else None)
             rc, err = await _run_ffmpeg_with_progress(cmd, total_sec=duration, cwd=job_dir, on_progress=on_render)
             if rc and codec == "copy" and any(reason in err.lower() for reason in (
                 "could not find tag for codec", "codec not currently supported", "not supported in container",

@@ -59,7 +59,7 @@ class IntegrityTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which(CFG.ffmpeg_bin), "FFmpeg required")
     def test_real_face_rechecked_on_decoded_pixels(self):
-        src = Path(__file__).resolve().parents[1] / "previews" / "premium.mp4"
+        src = Path(__file__).resolve().parents[1] / "tests" / "face.mp4"
         raw = subprocess.check_output([
             CFG.ffmpeg_bin, "-v", "error", "-i", str(src), "-frames:v", "1", "-vf", "scale=360:640",
             "-pix_fmt", "gray", "-f", "rawvideo", "-",

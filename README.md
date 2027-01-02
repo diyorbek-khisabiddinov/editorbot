@@ -14,8 +14,13 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
   an AI provider key an LLM also removes false starts and off-script talk ("is it recording?", "qaytadan").
   Plans that would delete over 40% of the speech are rejected.
 - Cut points snap to the frame grid. Natural and Studio use 15 ms fades at cuts.
-- Premium and Vlog use a smooth zoom, Viral uses a quick punch-in. Sentence boundaries,
-  pauses, numbers and available key words guide the timing. Close-ups and group shots suppress zoom.
+- The camera (`CAMERAS` in `styles.py`) creeps closer inside every shot. Premium, Viral, Business, Vlog and
+  the lively classic looks also switch to a closer shot at cuts and sentence ends; Podcast, Cinematic, Luxury,
+  Minimal and Clean have one slow move that cuts don't interrupt. Close-ups move less, group shots stay still.
+- Premium, Viral, Business and Luxury set the key word of a caption big on a row of its own (numbers bring their
+  unit); words appear as they are said, in places that don't shift.
+- Light sound effects (`sfx.py`, `SOUNDS` in `styles.py`) are made in code, sit 12 to 20 dB under the speaker and
+  come at most every few seconds. They have a switch, and **Original** audio never gets them.
 - YuNet samples up to 6–12 frames per second locally in batches of six. The tracker also protects the path between nearby detections. Face protection also runs
   when the original aspect ratio already fits and zoom is off. Fast movement or occlusion can
   still cause missed detections.
@@ -52,19 +57,20 @@ A production-ready, modular Telegram bot (`aiogram` v3) that edits short videos 
 
 | Preset | Best for | Text and pace |
 | --- | --- | --- |
-| `premium` | Expert advice | Manrope, gold accent, gentle rise and zoom |
-| `viral` | Short tips | Oswald capitals, timed highlights, fast cuts |
-| `podcast` | Interviews | Inter Display, steady white phrases, soft pauses |
-| `cinematic` | Storytelling | Warm serif type, muted colors, slow fades |
-| `business` | Presentations | Onest, emphasis on figures and key words |
-| `vlog` | Everyday clips | Montserrat ExtraBold, colored word boxes |
+| `premium` | Expert advice | Small Manrope around one large italic serif word in gold, slow zoom |
+| `viral` | Short tips | Inter Display capitals, one huge lime word, quick shots, fast cuts |
+| `podcast` | Interviews | Inter Display, steady white phrases, soft pauses, one slow camera |
+| `cinematic` | Storytelling | Warm serif type word by word, muted colors, slow camera |
+| `business` | Presentations | Onest, figures and key words twice the size |
+| `vlog` | Everyday clips | Montserrat ExtraBold, a white box behind the spoken word |
 | `stories` | Stories | Rounded translucent panels and natural pauses |
-| `luxury` | Products | Gold serif accents and soft transitions |
+| `luxury` | Products | Serif type, one large gold word, slow camera |
 
 A video caption containing a preset key, including `auto`, starts editing immediately.
-The examples in [previews](previews/) use a synthetic portrait from the
-[SFHQ sample grid](https://github.com/SelfishGene/SFHQ-dataset) by David Beniaguev
-([license](previews/SFHQ-LICENSE.txt)). They do not process or upload a user's video.
+The examples in [previews](previews/) show a desk scene made for this bot in code, without a person, edited
+by the bot's own render graph. They do not process or upload a user's video. The face in `tests/face.mp4` is a
+synthetic portrait from the [SFHQ sample grid](https://github.com/SelfishGene/SFHQ-dataset) by David Beniaguev
+([license](tests/face-SFHQ-LICENSE.txt)).
 
 **Audio modes**
 
@@ -280,6 +286,7 @@ editorbot/
 ├── autostart.py      # Windows: start.bat opens after signing in
 ├── start.bat / start.sh  # Start the bot through run.py (Windows / Linux, macOS)
 ├── fonts/            # Bundled caption families and their SIL OFL licenses
+├── sfx.py            # Light sound effects, made in code
 ├── font_widths.py    # Advance widths for the new static fonts
 ├── previews/         # Pre-rendered sample videos for the Telegram picker
 ├── models/           # YuNet face detector (MIT, OpenCV Zoo) for face-aware framing

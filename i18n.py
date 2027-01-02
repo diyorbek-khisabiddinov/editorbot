@@ -350,6 +350,8 @@ _T: dict[str, tuple[str, str, str, str]] = {
     "col.orange": ("🟠 To'q sariq", "🟠 Оранжевый", "🟠 Қызғылт сары", "🟠 Orange"),
     "col.cyan": ("🔵 Moviy", "🔵 Голубой", "🔵 Көгілдір", "🔵 Cyan"),
     "col.pink": ("🩷 Pushti", "🩷 Розовый", "🩷 Қызғылт", "🩷 Pink"),
+    "col.lime": ("🍏 Laym", "🍏 Лайм", "🍏 Лайм", "🍏 Lime"),
+    "col.white": ("⚪️ Oq", "⚪️ Белый", "⚪️ Ақ", "⚪️ White"),
     "pos.bottom": ("⬇️ Pastda", "⬇️ Внизу", "⬇️ Төменде", "⬇️ Bottom"),
     "pos.middle": ("⏺ O'rtada", "⏺ По центру", "⏺ Ортада", "⏺ Middle"),
     "pos.top": ("⬆️ Tepada", "⬆️ Вверху", "⬆️ Жоғарыда", "⬆️ Top"),
@@ -396,6 +398,7 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Шуды күштірек азайтып, сөзді айқындайды және дыбыс деңгейін теңестіреді.",
         "Stronger noise removal, voice EQ and loudness levelling.",
     ),
+    "tg.sfx": ("🔔 Ovoz effektlari", "🔔 Звуковые эффекты", "🔔 Дыбыс эффектілері", "🔔 Sound effects"),
     "tg.color": ("🌈 Yorqin ranglar", "🌈 Яркие цвета", "🌈 Жарқын түстер", "🌈 Vivid colors"),
     "tg.srt": ("📄 SRT fayl", "📄 Файл SRT", "📄 SRT файлы", "📄 SRT file"),
     "tg.hook": ("🪝 Sarlavha + post matni", "🪝 Заголовок + текст поста", "🪝 Тақырып + пост мәтіні", "🪝 Hook + post text"),
@@ -412,10 +415,16 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "cuts “umm”, “uh” and similar sounds",
     ),
     "tgd.zoom": (
-        "kesishlarda yaqinlashtiradi — video jonliroq",
-        "приближение на склейках — видео живее",
-        "қиылған жерлерде жақындатады — бейне серпіндірек",
-        "punch-in zoom on cuts for a livelier video",
+        "kamera sekin yaqinlashadi, jonli uslublarda kadr almashadi",
+        "камера медленно приближается, в живых стилях меняется план",
+        "камера баяу жақындайды, серпінді стильдерде кадр ауысады",
+        "the camera moves in slowly, lively styles also switch shots",
+    ),
+    "tgd.sfx": (
+        "ayrim uslublarda ovoz ostida past effektlar",
+        "тихие эффекты под голосом в некоторых стилях",
+        "кейбір стильдерде дауыс астындағы жай эффектілер",
+        "quiet effects under the voice in some styles",
     ),
     "tgd.color": (
         "rang va kontrastni biroz oshiradi",
@@ -488,14 +497,14 @@ _T: dict[str, tuple[str, str, str, str]] = {
         "Бот тақырып пен сөйлеу қарқынына сай 8 стильдің бірін таңдайды.",
         "The bot picks one of 8 styles based on topic and speaking pace.",
     ),
-    "prd.premium": ("Ekspert videosi uchun. Mayin zoom, muhim so‘z rangli.", "Для экспертов. Плавный зум и акцент на главном.", "Сарапшыға. Баяу жақындау, негізгі сөз түспен белгіленеді.", "Expert tips with a gentle zoom and a key word in color."),
-    "prd.viral": ("Tezkor maslahatlar uchun. Katta harflar, qisqa pauzalar.", "Для быстрых советов. Крупные буквы, короткие паузы.", "Жылдам кеңестерге. Ірі әріптер, қысқа үзілістер.", "Quick tips with bold capitals and short pauses."),
-    "prd.podcast": ("Suhbat uchun. Tabiiy pauzalar, sokin oq matn.", "Для бесед. Естественные паузы и белые фразы.", "Сұхбатқа. Табиғи үзілістер, ақ мәтін.", "Conversations with natural pauses and steady white captions."),
-    "prd.cinematic": ("Hikoya uchun. Yumshoq ranglar, sekin paydo bo‘ladigan matn.", "Для историй. Мягкие цвета и плавное появление текста.", "Әңгімеге. Жұмсақ реңктер, баяу шығатын мәтін.", "Storytelling with muted colors and slow fades."),
-    "prd.business": ("Taqdimot uchun. Raqamlar va muhim so‘zlar ajralib turadi.", "Для презентаций. Акцент на цифрах и ключевых словах.", "Таныстырылымға. Сандар мен негізгі сөздер ерекшеленеді.", "Presentations with highlighted numbers and key words."),
+    "prd.premium": ("Ekspert videosi uchun. Sekin zoom, muhim so‘z katta va nafis shriftda.", "Для экспертов. Медленный зум, главное слово крупно и изящно.", "Сарапшыға. Баяу жақындау, негізгі сөз ірі әрі әсем қаріппен.", "Expert tips with a slow zoom and the key word large in an elegant face."),
+    "prd.viral": ("Tezkor maslahatlar uchun. Bitta juda katta so‘z, tez kadrlar, yengil ovoz effektlari.", "Для быстрых советов. Одно огромное слово, быстрые планы, лёгкие звуки.", "Жылдам кеңестерге. Бір өте үлкен сөз, жылдам кадрлар, жеңіл дыбыстар.", "Quick tips with one huge word, fast shots and light sounds."),
+    "prd.podcast": ("Suhbat uchun. Tabiiy pauzalar, sokin oq matn, sekin kamera.", "Для бесед. Естественные паузы, белые фразы, медленная камера.", "Сұхбатқа. Табиғи үзілістер, ақ мәтін, баяу камера.", "Conversations with natural pauses, steady white captions and a slow camera."),
+    "prd.cinematic": ("Hikoya uchun. Yumshoq ranglar, sekin kamera, so‘zma-so‘z chiqadigan matn.", "Для историй. Мягкие цвета, медленная камера, текст слово за словом.", "Әңгімеге. Жұмсақ реңктер, баяу камера, сөзбе-сөз шығатын мәтін.", "Storytelling with muted colors, a slow camera and words that appear as you speak."),
+    "prd.business": ("Taqdimot uchun. Raqamlar va muhim so‘zlar ikki barobar katta.", "Для презентаций. Цифры и ключевые слова вдвое крупнее.", "Таныстырылымға. Сандар мен негізгі сөздер екі есе үлкен.", "Presentations with numbers and key words twice the size."),
     "prd.vlog": ("Kundalik video uchun. Aytilgan so‘z ortida rangli fon.", "Для влога. Цветная подложка под текущим словом.", "Влогқа. Айтылған сөздің астында түсті фон.", "Daily videos with a colored highlight behind each spoken word."),
     "prd.stories": ("Stories uchun. Yarim shaffof fonda oson o‘qiladigan matn.", "Для сторис. Чёткий текст на полупрозрачном фоне.", "Сториске. Мөлдірлеу фонда анық мәтін.", "Stories with easy-to-read text on a translucent background."),
-    "prd.luxury": ("Mahsulot namoyishi uchun. Nafis shrift, oltin urg‘u.", "Для показа товаров. Изящный шрифт, золотой акцент.", "Өнімді көрсетуге. Әсем қаріп пен алтын түсті екпін.", "Product showcases with elegant lettering and gold accents."),
+    "prd.luxury": ("Mahsulot namoyishi uchun. Nafis shrift, katta oltin so‘z, sekin kamera.", "Для показа товаров. Изящный шрифт, крупное золотое слово, медленная камера.", "Өнімді көрсетуге. Әсем қаріп, ірі алтын сөз, баяу камера.", "Product showcases with elegant lettering, one large gold word and a slow camera."),
     # presets
     "pr.reels_dynamic": ("🔥 Dinamik", "🔥 Динамичный", "🔥 Серпінді", "🔥 Dynamic"),
     "pr.pro": ("💎 Pro", "💎 Pro", "💎 Pro", "💎 Pro"),
@@ -1782,7 +1791,7 @@ _FIELD_PREFIX = {
     "language": "sp",
 }
 
-TOGGLES: tuple[str, ...] = ("smart_cut", "fillers", "zoom", "color", "srt", "hook")
+TOGGLES: tuple[str, ...] = ("smart_cut", "fillers", "zoom", "sfx", "color", "srt", "hook")
 
 
 def fmt_dur(sec: float) -> str:
@@ -1847,7 +1856,7 @@ def settings_block(opts: EditOptions, lang: str | None, *, has_ai: bool = True) 
     lines.append(f"{t(lang, 'f.audio_mode')}: {option_title(lang, 'audio_mode', opts.audio_mode)}")
     lines.append(f"{t(lang, 'f.aspect')}: {option_title(lang, 'aspect', opts.aspect)}")
     lines.append(f"{t(lang, 'f.language')}: {option_title(lang, 'language', opts.language)}")
-    fields = ("srt", "hook") if opts.auto_style else TOGGLES
+    fields = ("sfx", "srt", "hook") if opts.auto_style else TOGGLES
     extras = [t(lang, f"tg.{f}") for f in fields if getattr(opts, f) and (has_ai or f != "hook")]
     lines.append(f"{t(lang, 'f.extras')}: {', '.join(extras) if extras else t(lang, 'none')}")
     return "\n".join(lines)

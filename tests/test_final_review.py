@@ -161,8 +161,9 @@ class TimingTests(unittest.TestCase):
                 style = EditOptions(captions="viral", motion=mode).caption_style
                 write_ass_subtitles(build_cues(words, style, 1.5), style, path)
                 output = path.read_text(encoding="utf-8")
-                self.assertEqual(r"\fscx76" in output, mode == "auto")
-                self.assertEqual(r"\fscx80" in output, mode == "pop")
+                # The stressed word grows into its place by itself; other rows only when "pop" is chosen.
+                self.assertEqual(r"\fscx84" in output, mode != "off")
+                self.assertEqual(r"\fscx90" in output, mode != "off")
 
     def test_restarts_and_unique_meanings(self):
         for phrase in (
@@ -283,7 +284,7 @@ class ClipTests(unittest.IsolatedAsyncioTestCase):
                     "-stream_loop",
                     "-1",
                     "-i",
-                    str(ROOT / "previews/minimal.mp4"),
+                    str(ROOT / "tests/face.mp4"),
                     "-f",
                     "lavfi",
                     "-i",

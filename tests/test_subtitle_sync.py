@@ -85,8 +85,10 @@ class TimingTests(unittest.TestCase):
                     continue
                 if style.active == "keyword":
                     self.assertEqual(len(active), 1)
-                    self.assertIn(tag + "}" + "Ikki", active[0][-1])
-                    self.assertEqual(active[0][1:3], ["0:00:00.15", "0:00:01.05"])
+                    self.assertEqual(re.sub(r"\{[^}]*\}", "", active[0][-1]).lower(), "ikki")
+                    if style.mode != "word":  # the phrase is there as a whole, its words fade in on time
+                        self.assertEqual(active[0][1:3], ["0:00:00.15", "0:00:01.05"])
+                        self.assertIn(r"\t(390,500,", active[0][-1])
                     continue
                 self.assertEqual([(ev[1], ev[2]) for ev in active],
                                  [("0:00:00.20", "0:00:00.40"), ("0:00:00.60", "0:00:00.80")])
