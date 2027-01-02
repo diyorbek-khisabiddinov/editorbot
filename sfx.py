@@ -94,7 +94,7 @@ def write_track(path: Path, effects: list[Effect], duration: float, voice_db: fl
     import numpy as np
 
     base = DEFAULT_VOICE_DB if voice_db is None else min(-10.0, max(-45.0, voice_db))
-    track = np.zeros(max(1, round(duration * RATE)), dtype=np.float64)
+    track = np.zeros(max(1, round(duration * RATE)), dtype="<i2")  # whole minutes of silence: keep them small
     placed = 0
     for effect in effects:
         x = sound(effect.kind) * 10 ** ((base + effect.level) / 20)
@@ -103,14 +103,15 @@ def write_track(path: Path, effects: list[Effect], duration: float, voice_db: fl
         start = max(0, start)
         x = x[:len(track) - start]
         if len(x):
-            track[start:start + len(x)] += x
+            here = track[start:start + len(x)]
+            here[:] = np.clip(here + x * 32767, -29490, 29490)  # 0.9 of full scale
             placed += 1
     if not placed:
         return False
     with wave.open(str(path), "wb") as out:
         out.setparams((channels, 2, RATE, 0, "NONE", "NONE"))
-        samples = (np.clip(track, -0.9, 0.9) * 32767).astype("<i2")
-        out.writeframes(np.repeat(samples, channels).tobytes())
+        for i in range(0, len(track), RATE * 30):
+            out.writeframesraw(np.repeat(track[i:i + RATE * 30], channels).tobytes())
     return True
 
 
